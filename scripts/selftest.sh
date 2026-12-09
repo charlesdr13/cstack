@@ -3160,6 +3160,15 @@ rb_check "main thread (no agent_type) is ignored" allow Read "$(jq -nc --arg p "
 # a marker planted outside the temp root unlocks nothing
 : > "$CL/repo/.charles-review-box"
 rb_check "reviewer Read under a planted marker" deny Read "$(jq -nc --arg p "$CL/repo/tracked" '{file_path:$p}')" "$rb_reviewer"
+# the box may sit under a different temp root than the hook's TMPDIR
+RBALT="$CL/alt-tmp/charles-review.abc123"; mkdir -p "$RBALT/sub"; : > "$RBALT/.charles-review-box"; printf 'p\n' > "$RBALT/plan.md"; printf 'p\n' > "$RBALT/sub/x.md"
+TMPDIR="$CL/elsewhere" rb_check "reviewer Read in a box under another temp root" allow Read "$(jq -nc --arg p "$RBALT/plan.md" '{file_path:$p}')" "$rb_reviewer"
+TMPDIR="$CL/elsewhere" rb_check "reviewer Read in a subdir of that box" allow Read "$(jq -nc --arg p "$RBALT/sub/x.md" '{file_path:$p}')" "$rb_reviewer"
+TMPDIR="$CL/elsewhere" rb_check "reviewer Read climbing out of that box" deny Read "$(jq -nc --arg p "$RBALT/../../repo/tracked" '{file_path:$p}')" "$rb_reviewer"
+mkdir -p "$CL/alt-tmp/charles-review.nomark"; printf 'p\n' > "$CL/alt-tmp/charles-review.nomark/plan.md"
+TMPDIR="$CL/elsewhere" rb_check "reviewer Read in a charles-review.* dir with no marker" deny Read "$(jq -nc --arg p "$CL/alt-tmp/charles-review.nomark/plan.md" '{file_path:$p}')" "$rb_reviewer"
+ln -sfn "$CL/repo" "$RBALT/link"
+TMPDIR="$CL/elsewhere" rb_check "reviewer Read through a symlink out of the box" deny Read "$(jq -nc --arg p "$RBALT/link/tracked" '{file_path:$p}')" "$rb_reviewer"
 rb_check "reviewer Grep with no path" deny Grep '{"pattern":"x"}' "$rb_reviewer"
 rb_check "reviewer Glob inside its box" allow Glob "$(jq -nc --arg p "$cl_box" '{path:$p,pattern:"*.md"}')" "$rb_reviewer"
 rb_check "reviewer Glob climbing out with .." deny Glob "$(jq -nc --arg p "$cl_box" '{path:$p,pattern:"../*/changes.diff"}')" "$rb_reviewer"
@@ -6388,7 +6397,7 @@ chmod +x "$BOX/ship-gh"
 ship_new() { # fresh repo + run + config + gh state
   S="$BOX/ship-$1"; mkdir -p "$S/bin" "$S/contents" "$S/cfg/cstack" "$S/repo/docs/specs"
   cp "$BOX/ship-gh" "$S/bin/gh"
-  printf '# plan\n\nmerge: go\n' > "$S/repo/docs/specs/p.md"
+  printf '# plan\n\nmerge: go\n\n## Sign-off\n\n- [x] fixture\n' > "$S/repo/docs/specs/p.md"
   RUNID="$(bash "$RS" init "$S/repo" feature g --spec docs/specs/p.md)"; RUNMD="$S/repo/.charles/runs/$RUNID/RUN.md"
   bash "$RS" phase "$S/repo" --run "$RUNID" review "PASS; open: 0" >/dev/null 2>&1
   jq -nc --arg r "$RUNID" '{event:"end",lane:"review",rc:0,flow_run_id:$r,run:"rv-1"}' >> "$S/repo/.charles/dispatches.jsonl"
@@ -6598,7 +6607,8 @@ NS="$(ls -1 "$S/repo/.charles/runs" | grep -v "$RUNID")"; bash "$RS" phase "$S/r
 jq -nc --arg r "$NS" '{event:"end",lane:"review",rc:0,flow_run_id:$r,run:"rv-ns"}' >> "$S/repo/.charles/dispatches.jsonl"
 ship_case "run with no spec holds" "HOLD: no plan bound" 1 --run "$NS"
 ship_new r9c; printf '# plan\n\nmerge: hold show the client first\n' > "$S/repo/docs/specs/p.md"; ship_case "plan merge: hold holds with the reason" "HOLD: plan says merge: hold (show the client first)" 1
-ship_new r9d; printf '# plan\n\n```\nmerge: hold inside a fence\n```\n' > "$S/repo/docs/specs/p.md"; ship_case "merge: hold inside a fence is ignored" "MERGE abc123" 0
+ship_new r9e; printf '# plan\n\nmerge: go\n' > "$S/repo/docs/specs/p.md"; ship_case "plan with no Sign-off section holds" "HOLD: plan docs/specs/p.md has no ## Sign-off section (add it before merging)" 1
+ship_new r9d; printf '# plan\n\n```\nmerge: hold inside a fence\n```\n\n## Sign-off\n\n- [x] x\n' > "$S/repo/docs/specs/p.md"; ship_case "merge: hold inside a fence is ignored" "MERGE abc123" 0
 
 # R14 public repo names no private repository
 ship_bad="$(cd "$REPO_ROOT" && { git ls-files; git ls-files --others --exclude-standard; } 2>/dev/null | sort -u | xargs grep -hoE 'allow = \[[^]]*\]' 2>/dev/null | grep -oE "\"[^\"]*\"|'[^']*'" | grep -viE "^[\"']example-org(/|[\"'])" | head -3)"

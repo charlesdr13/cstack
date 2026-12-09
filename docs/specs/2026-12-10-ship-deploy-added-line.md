@@ -6,3 +6,9 @@
 
 Scope: scripts/ship.sh, scripts/selftest.sh. No version bump (PR #24 owns 3.4.1).
 Green: `bash scripts/selftest.sh && bash scripts/doctor.sh`
+
+## Sign-off
+
+- [x] **R1** deploy hold only for an added DEPLOY_RE line — merged as 75be3eb, ship selftest cases
+- [x] **R2** removed-or-renamed hold unchanged — existing ship cases pass
+- [x] **R3** selftest: base-only deploy mention merges, added deploy line holds — selftest (PR #25)
