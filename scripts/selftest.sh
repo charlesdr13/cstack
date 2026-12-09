@@ -6177,6 +6177,20 @@ else
   echo "  FAIL  a run with no recorded spec must close as before (rc=$a5_none_rc): $a5_none_out"; fail=$((fail+1))
 fi
 
+# A shipped run's close must not append to the merged plan (it would dirty the tree)
+A5_SHIP="$BOX/a5-shipped"; mkdir -p "$A5_SHIP/docs/specs"; git init -q "$A5_SHIP"
+printf '# Plan\n\n## Sign-off\n\n- [x] done\n' > "$A5_SHIP/docs/specs/p.md"
+A5_SHIP_ID="$(bash "$RS" init "$A5_SHIP" fast g --spec docs/specs/p.md)"
+bash "$RS" phase "$A5_SHIP" --run "$A5_SHIP_ID" ship "$(printf 'pr: u\nhead: h\nmerge commit: m\nrevert: x')" >/dev/null 2>&1
+a5_ship_before="$(cksum < "$A5_SHIP/docs/specs/p.md")"
+bash "$RS" close "$A5_SHIP" "shipped outcome" --spec docs/specs/p.md >/dev/null 2>&1
+if [ "$(cksum < "$A5_SHIP/docs/specs/p.md")" = "$a5_ship_before" ] \
+  && grep -qF 'shipped outcome' "$A5_SHIP/.charles/runs/$A5_SHIP_ID/RUN.md"; then
+  echo "  PASS  close of a shipped run leaves the plan untouched, outcome in RUN.md"; pass=$((pass+1))
+else
+  echo "  FAIL  close of a shipped run must not append to the plan"; fail=$((fail+1))
+fi
+
 # --- A1 close attribution ------------------------------------------------------
 # One close-time fixture covers foreign, closing-run, legacy, and watchdog end
 # records together; no real lane is needed for the receipt census.
