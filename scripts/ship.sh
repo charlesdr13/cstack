@@ -282,6 +282,8 @@ check_workflows_and_paths() { # R6 + R7
   [ "$nfiles" -ge 3000 ] && hold "too many files to read"
   # R7 part 1: every base-branch workflow (any trigger), plus one hop down into the repo files it names
   load_tree
+  # a file the PR adds is not in the base tree, yet a base workflow may name it: count it as a path
+  jq -r '.[].filename' <<<"$FILES" >> "$TMPD/blobs"
   INVOKED=""
   base_list .github/workflows; rc=$?
   [ "$rc" -eq 0 ] || LIST=""
