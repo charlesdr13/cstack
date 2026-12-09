@@ -282,6 +282,8 @@ check_workflows_and_paths() { # R6 + R7
   [ "$nfiles" -ge 3000 ] && hold "too many files to read"
   # R7 part 1: every base-branch workflow (any trigger), plus one hop down into the repo files it names
   load_tree
+  # a file the PR adds is not in the base tree, yet a base workflow may name it: count it as a path
+  jq -r '.[].filename' <<<"$FILES" >> "$TMPD/blobs"
   INVOKED=""
   base_list .github/workflows; rc=$?
   [ "$rc" -eq 0 ] || LIST=""
@@ -313,7 +315,10 @@ check_workflows_and_paths() { # R6 + R7
       # a file CI runs is risky only when the PR's version deploys or publishes (or is gone)
       if [ -n "$hit" ]; then
         base_read "$f" "$(jf .headRefOid)" || hold "risky path: $f (CI runs it; removed or renamed)"
-        grep -qiE "$DEPLOY_RE" <<<"$BF" && hold "risky path: $f (CI runs it; deploy step)"
+        HF="$BF"; base_read "$f" || BF=""
+        # holds only on a deploy line the PR adds (lines already in the base version are not new)
+        added="$(grep -iE "$DEPLOY_RE" <<<"$HF" | grep -vxFf <(printf '%s\n' "$BF"))"  # no grep -q: SIGPIPE under pipefail would skip the hold
+        [ -n "$added" ] && hold "risky path: $f (CI runs it; deploy step)"
       fi
     done <<<"$INVOKED"
   done < <(jq -r '.[] | .filename, (.previous_filename // empty)' <<<"$FILES")
