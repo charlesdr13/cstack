@@ -182,6 +182,7 @@ RUN_SELECTOR="${CHARLES_RUN:-}"
 RUN_SELECTOR_SET=0
 if [ -n "$RUN_SELECTOR" ]; then RUN_SELECTOR_SET=1; fi
 VALIDATE_ONLY=0
+HEADLESS=0           # --headless: engine=claude runs `claude -p` itself (parallel-chunks has no Agent hooks)
 FALLBACK=1
 STATE_DIR="${CHARLES_STATE_DIR:-$HOME/.cache/cstack}"
 DS_SCRIPT="$HOME/.claude/skills/codex-deepseek/scripts/codex-ds.sh"
@@ -201,6 +202,7 @@ while [ $# -gt 0 ]; do
     --run)       [ $# -ge 2 ] || { echo "codex-run.sh: --run requires a run id" >&2; exit 2; }; [ -n "$2" ] || { echo "codex-run.sh: --run requires a run id" >&2; exit 2; }; RUN_SELECTOR="$2"; RUN_SELECTOR_SET=1; shift 2 ;;
     --req)       [ $# -ge 2 ] || { echo "codex-run.sh: --req requires identifiers" >&2; exit 2; }; REQ="$2"; REQ_SET=1; shift 2 ;;
     --validate-only) VALIDATE_ONLY=1; shift ;;
+    --headless)  HEADLESS=1; shift ;;
     --read-only) SANDBOX="read-only"; shift ;;
     --allow-main-tree) ALLOW_MAIN_TREE=1; shift ;;
     --resume)    RESUME=1; shift ;;
@@ -991,6 +993,17 @@ charles-req: $REQ"; else extra="charles-req: $REQ"; fi
   print_spawn_block "$LANE" "$extra"
 }
 
+# engine=claude without an orchestrator's Agent call (parallel-chunks children):
+# no hook will run the subagent or write its end event, so do both here.
+run_claude_headless() {
+  local prompt rc=0
+  prompt="$(spawn_claude_lane | sed '1,/^PROMPT:$/d')"
+  (cd "$DIR" && timeout -k 30s "$TIMEOUT" claude -p --agent cstack:claude-implementer \
+    --permission-mode bypassPermissions "$prompt" < /dev/null) || rc=$?
+  log_dispatch claude "$rc" "" "" sonnet
+  return "$rc"
+}
+
 # grok has no "max" reasoning effort — passing it exits non-zero with a usage
 # error, so it is translated rather than forwarded blind. Shared by run_grok
 # and the review-lane grok fork so both report the same translated value.
@@ -1353,7 +1366,8 @@ elif [ "$ENGINE" = "grok" ]; then
 elif [ "$ENGINE" = "omp" ]; then
   command -v omp >/dev/null || { echo "codex-run.sh: omp CLI not on PATH" >&2; exit 127; }
 elif [ "$ENGINE" = "claude" ]; then
-  :
+  [ "$HEADLESS" -eq 0 ] || [ "$LANE" != "implement" ] || command -v claude >/dev/null \
+    || { echo "codex-run.sh: claude CLI not on PATH" >&2; exit 127; }
 else
   command -v codex >/dev/null || { echo "codex-run.sh: codex CLI not on PATH" >&2; exit 127; }
 fi
@@ -1411,7 +1425,11 @@ if [ "$LANE" = "review" ]; then
 elif [ "$ENGINE" = "claude" ]; then
   # No process to run and nothing to fall back from: the SPAWN block IS the
   # dispatch. The orchestrating session spawns the subagent after this exits.
-  spawn_claude_lane; RC=0
+  if [ "$HEADLESS" -eq 1 ] && [ "$LANE" = "implement" ]; then
+    set +e; run_claude_headless; RC=$?; set -e
+  else
+    spawn_claude_lane; RC=0
+  fi
 else
   orig_effort="$EFFORT"
   set +e; dispatch "$ENGINE"; RC=$?; set -e

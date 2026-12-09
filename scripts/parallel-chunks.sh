@@ -233,7 +233,9 @@ declare -a CH_WT=() CH_NAME=() CH_PID=() CH_RC=() CH_KEEP=() CH_STATUS=()
 
 return_worktree() {
   local wt="$1"
-  ( cd -- "$REPO" && treehouse return "$wt" ) >/dev/null 2>&1
+  # --force: treehouse >=3.1 refuses a dirty worktree with no tty; only merged or
+  # empty chunks reach here (kept ones never do), so discarding is safe
+  ( cd -- "$REPO" && treehouse return "$wt" --force ) >/dev/null 2>&1
 }
 
 cleanup() {
@@ -336,7 +338,7 @@ echo "dispatching $n chunks in parallel"
 for i in "${!CH_WT[@]}"; do
   task="$(jq -r ".[$i].task" "$SPEC")"
   files="$(jq -r ".[$i].files | join(\", \")" "$SPEC")"
-  child_args=(--lane implement --dir "${CH_WT[$i]}" --timeout "$TIMEOUT")
+  child_args=(--lane implement --dir "${CH_WT[$i]}" --timeout "$TIMEOUT" --headless)
   child_args+=("${RUN_ARGS[@]}")
   [ -z "$PLAN" ] || child_args+=(--plan "$PLAN")
   reqs="$(jq -r ".[$i].req // [] | join(\",\")" "$SPEC")"
