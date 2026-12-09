@@ -655,9 +655,14 @@ close)
     shipped="$(grep -c '^- \[x\] ' <<<"$signoff" || true)"
   fi
   deferred="$(grep -c '^- \[[^]]*\] \*\*DEFERRED\*\*' "$d/RUN.md" 2>/dev/null || true)"
+  # decided before the outcome text lands in RUN.md, so free text cannot fake a receipt
+  grep -q '^merge commit: ' "$d/RUN.md" && run_shipped=1 || run_shipped=0
   printf '\n## Outcome\n\n%s\n\nclosed: %s\n' "$outcome" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$d/RUN.md"
   # the durable half: the outcome goes next to the committed plan it resolves
-  if [ -n "$spec" ] && [ -f "$spec_path" ]; then
+  # A run ship.sh merged has no branch left to carry a plan edit: it would only dirty the tree. Its outcome stays in RUN.md.
+  if [ -n "$spec" ] && [ -f "$spec_path" ] && [ "$run_shipped" -eq 1 ]; then
+    echo "run shipped: outcome kept in RUN.md, $spec left untouched"
+  elif [ -n "$spec" ] && [ -f "$spec_path" ]; then
     printf '\n## Run outcome — %s\n\n%s\n' "$(date -u +%Y-%m-%d)" "$outcome" >> "$spec_path"
     echo "appended outcome to $spec"
   fi
