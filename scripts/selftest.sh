@@ -139,6 +139,7 @@ parallel_fixture "$PD/rename-repo" "$PD/rename-alpha" true
 parallel_fixture "$PD/bad-receipt-repo" "$PD/bad-receipt-alpha" true
 parallel_fixture "$PD/space-repo" "$PD/space-alpha" false '' 'space file'
 parallel_fixture "$PD/r10-repo" "$PD/r10-alpha" true
+parallel_fixture "$PD/claude-repo" "$PD/claude-alpha" true
 parallel_swap_fixture "$PD/swap-repo" "$PD/swap-alpha"
 parallel_fixture "$PD/shared-clean-repo" "$PD/shared-clean-alpha" true '' shared
 parallel_fixture "$PD/shared-conflict-repo" "$PD/shared-conflict-alpha" true '' shared
@@ -157,6 +158,7 @@ git -C "$PD/delete-repo" worktree add -q "$PD/delete-beta" HEAD
 git -C "$PD/rename-repo" worktree add -q "$PD/rename-beta" HEAD
 git -C "$PD/bad-receipt-repo" worktree add -q "$PD/bad-receipt-beta" HEAD
 git -C "$PD/r10-repo" worktree add -q "$PD/r10-beta" HEAD
+git -C "$PD/claude-repo" worktree add -q "$PD/claude-beta" HEAD
 git -C "$PD/shared-clean-repo" worktree add -q "$PD/shared-clean-beta" HEAD
 git -C "$PD/shared-conflict-repo" worktree add -q "$PD/shared-conflict-beta" HEAD
 git -C "$PD/shared-exec-repo" worktree add -q "$PD/shared-exec-beta" HEAD
@@ -248,6 +250,8 @@ case "\${1:-}" in
       rename-repo:chunk-beta) printf '%s\n' "$PD/rename-beta" ;;
       r10-repo:chunk-alpha) printf '%s\n' "$PD/r10-alpha" ;;
       r10-repo:chunk-beta) printf '%s\n' "$PD/r10-beta" ;;
+      claude-repo:chunk-alpha) printf '%s\n' "$PD/claude-alpha" ;;
+      claude-repo:chunk-beta) printf '%s\n' "$PD/claude-beta" ;;
       shared-clean-repo:chunk-alpha) printf '%s\n' "$PD/shared-clean-alpha" ;;
       shared-clean-repo:chunk-beta) printf '%s\n' "$PD/shared-clean-beta" ;;
       shared-conflict-repo:chunk-alpha) printf '%s\n' "$PD/shared-conflict-alpha" ;;
@@ -436,6 +440,42 @@ else
 fi
 
 : > "$PD/good-returns"
+# Issue #16: engine=claude runs no process in codex-run, so chunks used to be
+# REJECTED. A stub `claude -p` stands in for the headless implementer.
+cat > "$PD/bin/claude" <<'EOF2'
+#!/usr/bin/env bash
+case "$PWD" in
+  */claude-alpha) printf 'alpha merged\n' > alpha ;;
+  */claude-beta) printf 'beta merged\n' > beta ;;
+  *) exit 1 ;;
+esac
+printf '%s\n' "$*" > "${CLAUDE_ARGV_DIR:?}/${PWD##*/}"
+EOF2
+chmod +x "$PD/bin/claude"
+: > "$PD/claude-returns"
+mkdir -p "$PD/claude-argv"
+claude_out="$(PATH="$PD/bin:$PATH" CLAUDE_ARGV_DIR="$PD/claude-argv" CHARLES_PARALLEL_MIN_CHUNKS=2 CHARLES_DEFAULT_ENGINE=claude CHARLES_RETURN_RECORD="$PD/claude-returns" CHARLES_STATE_DIR="$PD/state" bash "$PARALLEL" "$PD/claude-repo" "$PD/spec.json" 2>&1)"; claude_rc=$?
+claude_log="$PD/claude-repo/.charles/dispatches.jsonl"
+if [ "$claude_rc" -eq 0 ] && [ "$(cat "$PD/claude-repo/alpha")" = "alpha merged" ] \
+  && [ "$(cat "$PD/claude-repo/beta")" = "beta merged" ] \
+  && [ "$(jq -r 'select(.event == "start" and .engine == "claude") | .run' "$claude_log" | sort -u | wc -l)" -eq 2 ] \
+  && [ "$(jq -sc '[.[] | select(.event == "end" and .engine == "claude" and .rc == 0) | .run] | group_by(.) | map(length)' "$claude_log")" = "[1,1]" ] \
+  && grep -q -- '--agent cstack:claude-implementer' "$PD/claude-argv/claude-alpha" \
+  && grep -q "charles-dir: $PD/claude-alpha" "$PD/claude-argv/claude-alpha"; then
+  echo "  PASS  engine=claude: two chunks run headless, land, merge and close their receipts"; pass=$((pass+1))
+else
+  echo "  FAIL  engine=claude must land two chunks with start+end receipts (rc=$claude_rc): $claude_out"; fail=$((fail+1))
+fi
+
+# R2: --headless without a claude CLI refuses before any start event.
+mkdir -p "$PD/noclaude-repo" && ( cd "$PD/noclaude-repo" && git init -q ) >/dev/null 2>&1
+nc_out="$(PATH="/usr/bin:/bin" CHARLES_STATE_DIR="$PD/nc-state" bash "${PARALLEL%/*}/codex-run.sh" --lane implement --engine claude --headless --dir "$PD/noclaude-repo" --allow-main-tree "t" 2>&1)"; nc_rc=$?
+if [ "$nc_rc" -eq 127 ] && grep -qF 'claude CLI not on PATH' <<<"$nc_out" && [ ! -s "$PD/noclaude-repo/.charles/dispatches.jsonl" ]; then
+  echo "  PASS  --headless without claude refuses with 127 before any start event"; pass=$((pass+1))
+else
+  echo "  FAIL  --headless without claude must exit 127 with no start (rc=$nc_rc): $nc_out"; fail=$((fail+1))
+fi
+
 good_out="$(PATH="$PD/bin:$PATH" CHARLES_PARALLEL_MIN_CHUNKS=2 CHARLES_RETURN_RECORD="$PD/good-returns" CHARLES_STATE_DIR="$PD/state" bash "$PARALLEL" "$PD/good-repo" "$PD/spec.json" 2>&1)"; good_rc=$?
 good_runs="$(jq -r '.run // empty' "$PD/good-repo/.charles/dispatches.jsonl" 2>/dev/null | sort -u)"
 good_run_output=1

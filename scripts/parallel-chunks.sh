@@ -336,7 +336,7 @@ echo "dispatching $n chunks in parallel"
 for i in "${!CH_WT[@]}"; do
   task="$(jq -r ".[$i].task" "$SPEC")"
   files="$(jq -r ".[$i].files | join(\", \")" "$SPEC")"
-  child_args=(--lane implement --dir "${CH_WT[$i]}" --timeout "$TIMEOUT")
+  child_args=(--lane implement --dir "${CH_WT[$i]}" --timeout "$TIMEOUT" --headless)
   child_args+=("${RUN_ARGS[@]}")
   [ -z "$PLAN" ] || child_args+=(--plan "$PLAN")
   reqs="$(jq -r ".[$i].req // [] | join(\",\")" "$SPEC")"
