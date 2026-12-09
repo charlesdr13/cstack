@@ -39,11 +39,16 @@ SCRIPTS="$(dirname "$(readlink -f "$(command -v codex-run)")")"
    (foreground, outer timeout 600; background with `--timeout 2700` for a heavy
    diff). Exit 3 is an empty diff: a `FAILED` item. Verify findings against source;
    run one more implement cycle in the same worktree only for verified gaps.
-6. **Green, sign off, close.** `"$SCRIPTS/green.sh" "$(pwd)"`, complete `## Sign-off`,
-   `"$SCRIPTS/run-state.sh" close "$(pwd)" "<outcome>" --spec docs/specs/<plan>.md`.
+6. **Green, sign off, commit, ship, close.** `"$SCRIPTS/green.sh" "$(pwd)"`, complete
+   `## Sign-off`, commit on a feature branch, push, open the PR, run
+   `"$SCRIPTS/ship.sh" "$(pwd)" <pr> --run <id>` in the background. Close only after it
+   returns: `MERGE` then `"$SCRIPTS/run-state.sh" close "$(pwd)" "<outcome>" --spec docs/specs/<plan>.md`,
+   `HOLD` then stop with its one line; if the user says wait, kill it. The plan writes
+   `merge: hold <reason>` when told not to merge yet, to show someone first, or the repo is theirs.
+   No-mistakes repos keep their own path.
    At most two implement/review/green cycles, then a `FAILED` item and a report.
 
-Record `run-state.sh phase` at implement, review and verify (the green run). Any lane failure,
+Record `run-state.sh phase` at implement, review (`<verdict>; open: <n>`, unfixed Critical plus unfixed proven Required) and verify (the green run). Any lane failure,
 non-zero `verify-receipt.sh`, or review exit 3 records
 `"$SCRIPTS/run-state.sh" item "$(pwd)" FAILED "<what failed>"` and stops; never
 rescue a failed lane inline. Never pass `--fast` or `--effort` to a luna lane

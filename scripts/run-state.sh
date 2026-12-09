@@ -264,7 +264,7 @@ lock_run_state() {
   }
 }
 
-have_tasks() { command -v tasks-axi >/dev/null 2>&1; }
+have_tasks() { [ "${CHARLES_NO_TASKS:-}" != 1 ] && command -v tasks-axi >/dev/null 2>&1; }
 
 case "$cmd" in
 

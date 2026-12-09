@@ -263,6 +263,30 @@ with its status, so the debug loop terminates on a real exit code rather than on
 a model's recollection. With no green command set it refuses to run: a loop that
 cannot verify itself cannot honestly say it is finished.
 
+## Ship to merged
+
+After green, sign-off and the one review, the flow commits on a feature branch,
+opens the PR and runs `scripts/ship.sh`. It merges when a mechanical gate passes
+(CI green on the exact head commit, branch clean, review `open: 0`, no risky
+paths, no deploy on merge) and otherwise stops with one `HOLD: <condition>`
+line. Deploys stay your call.
+
+Merging is off until you opt in, per machine, in
+`~/.config/cstack/automerge.toml` (`$XDG_CONFIG_HOME/cstack/automerge.toml`):
+
+```toml
+enabled = true                       # false is the off switch
+allow = ["example-org/*"]            # bash globs; empty or missing allows nothing
+deny = ["example-org/shared-infra"]  # wins over allow
+risky_paths = ["^vendor/"]           # extra regexes that hold a merge
+deploy_ok = ["example-org/docs"]     # repos where a merge that deploys is fine
+```
+
+`CSTACK_AUTOMERGE=0` holds every merge for one shell. A repo's `.charles.toml`
+on its base branch can say `automerge = false` (or `deploy_on_merge = true`).
+`ship.sh <repo-dir> <pr> --check` reads one snapshot and writes nothing.
+`scripts/doctor.sh` prints the current state on one line.
+
 ---
 
 ## Proof-gated review (3.1.0)

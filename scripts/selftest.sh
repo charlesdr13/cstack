@@ -6329,5 +6329,333 @@ else
   echo "  FAIL  closing a worktree run must count its existing spec, and only that"; fail=$((fail+1))
 fi
 
+# --- ship.sh: merge gate (stubbed gh with real JSON shapes) --------------------
+SHIP="$REPO_ROOT/scripts/ship.sh"
+cat > "$BOX/ship-gh" <<'STUB'
+#!/usr/bin/env bash
+# stateful gh stub: GHS is its state dir; view.n counts `pr view` calls
+S="$GHS"; echo "$*" >> "$S/calls"; a="$*"
+ls -l /proc/$$/fd >> "$S/fds" 2>/dev/null
+rd() { cat "$S/$1" 2>/dev/null || echo "$2"; }
+case "$1 $2" in
+  "pr view")
+    case "$a" in *"--json url"*) echo "https://github.com/example-org/app/pull/7"; exit 0 ;; esac
+    [ -f "$S/view.fail_after_merge" ] && [ -f "$S/merge.called" ] && { echo "boom" >&2; exit 1; }
+    [ -f "$S/view.fail_once" ] && { rm "$S/view.fail_once"; echo "dns" >&2; exit 1; }
+    n=$(( $(rd view.n 0) + 1 )); echo "$n" > "$S/view.n"
+    jq --argjson n "$n" --argjson unk "$(rd unknown_n 0)" --argjson pend "$(rd pending_n 0)" --argjson ff "$(rd fail_from 0)" --argjson flip "$(rd head_flip 0)" '
+      (if $n <= $unk then .mergeStateStatus = "UNKNOWN" else . end)
+      | (if $n <= $pend then .statusCheckRollup += [{"__typename":"StatusContext","state":"PENDING","context":"vercel"}] else . end)
+      | (if $flip > 0 then .headRefOid = ("h" + ($n|tostring)) else . end)
+      | (if $ff > 0 and $n >= $ff then .statusCheckRollup += [{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE","name":"late","workflowName":"ci"}] else . end)' "$S/pr.json" ;;
+  "pr merge") echo "$a" > "$S/merge.called"; [ -f "$S/merge.lands" ] && cp "$S/merged.json" "$S/pr.json"; exit 0 ;;
+  "pr update-branch") echo "$a" > "$S/update.called"; [ -f "$S/update.fail" ] && exit 1; [ -f "$S/after-update.json" ] && cp "$S/after-update.json" "$S/pr.json"; exit 0 ;;
+  "repo view") case " $* " in *" -R "*) echo "unknown shorthand flag: 'R' in -R" >&2; exit 1 ;; esac; cat "$S/repo.json" ;;
+  "api user") echo me ;;
+  "api --paginate") cat "$S/files.json" ;;
+  "api repos/example-org/app/git/trees/"*|"api repos/example-org/app/git")
+    [ -f "$S/tree.fail" ] && { echo "boom" >&2; exit 1; }
+    if [ -f "$S/tree.paths" ]; then jq -Rn --argjson tr "$(rd tree.truncated false)" '[inputs] as $p | ($p | map(split("/") | . as $a | [range(1; $a|length)] | map($a[:.] | join("/"))) | add // [] | unique) as $d | {truncated:$tr, tree:([$p[]|{path:.,type:"blob"}] + [$d[]|{path:.,type:"tree"}])}' "$S/tree.paths"
+    else echo '{"truncated":false,"tree":[]}'; fi ;;
+  "api --method")
+    case "$a" in
+      *"/contents/"*) key="${a#*/contents/}"; key="${key%% *}"; key="${key//\//_}"
+        if [[ "$a" == *"ref=abc123"* ]] && [ -f "$S/contents/$key@head404" ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1
+        elif [[ "$a" == *"ref=abc123"* ]] && [ -f "$S/contents/$key@head" ]; then cat "$S/contents/$key@head"
+        elif [ -f "$S/contents/$key" ]; then cat "$S/contents/$key"
+        elif [ "$key" = docs_specs_p.md ] && [ -f "$S/repo/docs/specs/p.md" ]; then jq -n --arg c "$(base64 -w0 < "$S/repo/docs/specs/p.md")" '{type:"file",encoding:"base64",content:$c}'; else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi ;;
+    esac ;;
+  "api repos/example-org/app/compare/"*) rd behind 0 ;;
+  *) case "$a" in "api repos/example-org/app/compare/"*) rd behind 0 ;; "api repos/example-org/app/commits/"*) rd parents 1 ;; *) echo "stub gh: unhandled $a" >&2; exit 9 ;; esac ;;
+esac
+STUB
+chmod +x "$BOX/ship-gh"
+
+ship_new() { # fresh repo + run + config + gh state
+  S="$BOX/ship-$1"; mkdir -p "$S/bin" "$S/contents" "$S/cfg/cstack" "$S/repo/docs/specs"
+  cp "$BOX/ship-gh" "$S/bin/gh"
+  printf '# plan\n\nmerge: go\n' > "$S/repo/docs/specs/p.md"
+  RUNID="$(bash "$RS" init "$S/repo" feature g --spec docs/specs/p.md)"; RUNMD="$S/repo/.charles/runs/$RUNID/RUN.md"
+  bash "$RS" phase "$S/repo" --run "$RUNID" review "PASS; open: 0" >/dev/null 2>&1
+  jq -nc --arg r "$RUNID" '{event:"end",lane:"review",rc:0,flow_run_id:$r,run:"rv-1"}' >> "$S/repo/.charles/dispatches.jsonl"
+  printf 'enabled = true\n# comment\nallow = ["example-org/*"]\n' > "$S/cfg/cstack/automerge.toml"
+  jq -n '{state:"OPEN",isDraft:false,isCrossRepository:false,author:{login:"me"},reviewDecision:"",baseRefName:"main",headRefOid:"abc123",mergeStateStatus:"CLEAN",mergeCommit:null,
+    statusCheckRollup:[{__typename:"CheckRun",status:"COMPLETED",conclusion:"SUCCESS",name:"selftest",workflowName:"ci"},{__typename:"CheckRun",status:"COMPLETED",conclusion:"SKIPPED",name:"opt",workflowName:"ci"},{__typename:"StatusContext",state:"SUCCESS",context:"vercel"}]}' > "$S/pr.json"
+  jq '.state="MERGED" | .mergeCommit={oid:"mc999"}' "$S/pr.json" > "$S/merged.json"
+  echo '{"defaultBranchRef":{"name":"main"},"squashMergeAllowed":true,"mergeCommitAllowed":true,"rebaseMergeAllowed":true}' > "$S/repo.json"
+  echo '[{"filename":"docs/specs/p.md"},{"filename":"src/app.txt"}]' > "$S/files.json"
+  touch "$S/merge.lands"
+}
+ship_review_cases() {
+  ship_new rvh; bash "$RS" phase "$S/repo" --run "$RUNID" review "PASS; open: 0" >/dev/null 2>&1
+  ship_case "a hand-typed second review with one receipt holds" "HOLD: review not from the reviewer lane (1 receipts for 2 reviews)" 1
+  ship_new rvf; : > "$S/repo/.charles/dispatches.jsonl"
+  ship_case "a review with no reviewer receipt holds" "HOLD: review not from the reviewer lane (0 receipts for 1 reviews)" 1
+  ship_new rvr; jq -nc --arg r "$RUNID" '{event:"end",lane:"review",rc:1,flow_run_id:$r,run:"rv-2"}' >> "$S/repo/.charles/dispatches.jsonl"
+  bash "$RS" phase "$S/repo" --run "$RUNID" review "PASS; open: 0" >/dev/null 2>&1
+  ship_case "a failed reviewer receipt does not count" "HOLD: review not from the reviewer lane (1 receipts for 2 reviews)" 1
+}
+pr_set() { jq "$1" "$S/pr.json" > "$S/t.json" && mv "$S/t.json" "$S/pr.json"; }
+ship_put() { echo "$1" >> "$S/tree.paths"; jq -n --arg c "$(printf '%s\n' "$2" | base64 -w0)" '{type:"file",encoding:"base64",content:$c}' > "$S/contents/${1//\//_}"; }
+ship_put_dir() { local d="$1"; shift; printf '%s\n' "$@" | jq -R --arg d "$d" '{type:"file",path:($d + "/" + .)}' | jq -s . > "$S/contents/${d//\//_}"; }
+ship_go() {
+  (cd "$S" && PATH="$S/bin:$PATH" GHS="$S" XDG_CONFIG_HOME="$S/cfg" CSTACK_SHIP_TEST=1 CSTACK_SHIP_POLL=0.05 CSTACK_SHIP_SETTLE=0.05 CSTACK_SHIP_EMPTY_GRACE=1 \
+    bash "$SHIP" "$S/repo" 7 "$@" 2>"$S/err")
+}
+ship_case() { # label, expected text, expected rc, extra args
+  local label="$1" want="$2" wrc="$3"; shift 3
+  SHIP_OUT="$(ship_go --timeout 3 "$@")"; SHIP_RC=$?
+  if [ "$SHIP_RC" -eq "$wrc" ] && grep -qF -- "$want" <<<"$SHIP_OUT"; then
+    echo "  PASS  ship: $label"; pass=$((pass+1))
+  else
+    echo "  FAIL  ship: $label (rc=$SHIP_RC, want $wrc / '$want'): $SHIP_OUT $(head -3 "$S/err")"; fail=$((fail+1))
+  fi
+}
+ship_ok() { # label, condition command
+  local label="$1"; shift
+  if "$@"; then echo "  PASS  ship: $label"; pass=$((pass+1)); else echo "  FAIL  ship: $label"; fail=$((fail+1)); fi
+}
+
+# R1/R10 happy path: UNKNOWN then CLEAN, a PENDING status context first, then merge with the head pinned
+ship_new happy; echo 5 > "$S/unknown_n"; echo 3 > "$S/pending_n"
+ship_case "MERGE after pending CI and UNKNOWN merge state" "MERGE abc123" 0
+ship_ok "merge call is squash and pins --match-head-commit" grep -qF -- '--squash --match-head-commit abc123' "$S/merge.called"
+ship_ok "receipt: ship phase carries url, head, merge commit and revert" \
+  grep -qF 'revert: git revert mc999' "$RUNMD"
+ship_ok "receipt: in-flight item is resolved" bash -c "! grep -q '^- \[ \] ' '$RUNMD'"
+# settle rule: a check that appears during the settle window is read before merging
+ship_new settle; echo 4 > "$S/fail_from"
+ship_case "settle re-read catches a late failing check" "HOLD: CI failed: late" 1
+ship_ok "settle: no merge call" test ! -f "$S/merge.called"
+
+# R10 merge methods
+ship_new m1; echo '{"defaultBranchRef":{"name":"main"},"squashMergeAllowed":false,"mergeCommitAllowed":true,"rebaseMergeAllowed":true}' > "$S/repo.json"
+ship_case "merge method falls back to merge" "MERGE abc123" 0
+ship_ok "merge method --merge used" grep -qF -- '--merge --match-head-commit' "$S/merge.called"
+ship_ok "revert uses -m 1 for a merge commit" grep -qF 'revert: git revert -m 1 mc999' "$RUNMD"
+ship_new m2; echo '{"defaultBranchRef":{"name":"main"},"squashMergeAllowed":false,"mergeCommitAllowed":false,"rebaseMergeAllowed":true}' > "$S/repo.json"
+ship_case "merge method falls back to rebase" "MERGE abc123" 0
+ship_ok "merge method --rebase used" grep -qF -- '--rebase' "$S/merge.called"
+
+# R10 queue / recovery and re-run
+ship_new q; rm "$S/merge.lands"
+ship_case "merge that does not land holds" "HOLD: merge did not land (OPEN)" 1
+ship_ok "did-not-land item recorded once" test "$(grep -c '^- \[ \] .*held: merge did not land' "$RUNMD")" -eq 1
+cp "$S/merged.json" "$S/pr.json"
+ship_case "queue landed it later: receipt recorded" "MERGE abc123" 0
+ship_ok "receipt resolves the did-not-land item" bash -c "! grep -q '^- \[ \] ' '$RUNMD'"
+ship_new q2; cp "$S/merged.json" "$S/pr.json"
+ship_case "an already merged PR with no own item holds" "HOLD: PR is MERGED" 1
+ship_new rerun; pr_set '.statusCheckRollup[0].conclusion="FAILURE"'
+ship_case "CI failed holds with the check name" "HOLD: CI failed: selftest" 1
+ship_ok "hold prints how to drop it" grep -qF 'run-state.sh resolve' <<<"$SHIP_OUT"
+ship_ok "hold recorded as one PENDING-DECISION" test "$(grep -c '^- \[ \] \*\*PENDING-DECISION\*\* — merge https://github.com/example-org/app/pull/7? held: CI failed: selftest$' "$RUNMD")" -eq 1
+ship_case "second hold replaces, never stacks" "HOLD: CI failed: selftest" 1
+ship_ok "still one open hold item" test "$(grep -c '^- \[ \] .*held:' "$RUNMD")" -eq 1
+pr_set '.statusCheckRollup[0].conclusion="SUCCESS"'
+ship_case "re-run after a hold is not blocked by its own item" "MERGE abc123" 0
+
+# R1 --check: no merge, no update-branch, writes nothing
+ship_new chk; ship_case "--check reads one snapshot" "WOULD MERGE abc123" 0 --check
+ship_ok "--check made no merge call" test ! -f "$S/merge.called"
+ship_ok "--check wrote no lock" test ! -e "$S/repo/.charles/ship-7.lock"
+ship_ok "--check left no phase or item" bash -c "! grep -qE 'held:|\] ship' '$RUNMD'"
+ship_new chk2; pr_set '.mergeStateStatus="BEHIND"'
+ship_case "--check holds on BEHIND without updating" "HOLD: branch behind base" 1 --check
+ship_ok "--check made no update-branch call" test ! -f "$S/update.called"
+ship_ok "--check hold writes no item" bash -c "! grep -q 'held' '$RUNMD'"
+ship_new chk3; echo 3 > "$S/pending_n"; ship_case "--check holds on pending CI" "HOLD: CI pending" 1 --check
+ship_new chk4; echo 99 > "$S/unknown_n"; ship_case "--check holds on UNKNOWN" "HOLD: merge state UNKNOWN" 1 --check
+ship_new usage; ship_ok "usage error exits 2" bash -c "bash '$SHIP' >/dev/null 2>&1; [ \$? -eq 2 ]"
+ship_new lock; mkdir -p "$S/repo/.charles"; echo $$ > "$S/repo/.charles/ship-7.lock"
+ship_case "second instance holds" "HOLD: ship.sh already running for 7" 1
+ship_ok "a held lock is left alone" test "$(cat "$S/repo/.charles/ship-7.lock")" = "$$"
+sleep 0 & dead=$!; wait "$dead"; echo "$dead" > "$S/repo/.charles/ship-7.lock"
+ship_case "a lock whose pid is dead is taken over" "MERGE abc123" 0
+ship_ok "lock removed on exit" test ! -e "$S/repo/.charles/ship-7.lock"
+
+# R2 off switch and scope
+ship_new r2a; CSTACK_AUTOMERGE=0 ship_case "CSTACK_AUTOMERGE=0 holds" "HOLD: automerge off" 1
+ship_new r2b; rm "$S/cfg/cstack/automerge.toml"; ship_case "missing config holds" "HOLD: automerge off (no config)" 1
+ship_new r2c; printf 'enabled = false\nallow = ["example-org/*"]\n' > "$S/cfg/cstack/automerge.toml"; ship_case "enabled = false holds" "HOLD: automerge off (config)" 1
+ship_new r2d; printf 'enabled = true\nallow = ["example-org/other"]\n' > "$S/cfg/cstack/automerge.toml"; ship_case "repo outside allow holds" "HOLD: repo not allowed" 1
+ship_new r2e; printf 'enabled = true\n' > "$S/cfg/cstack/automerge.toml"; ship_case "missing allow allows nothing" "HOLD: repo not allowed" 1
+ship_new r2f; printf 'enabled = true\nallow = ["example-org/*"]\ndeny = ["example-org/app"]\n' > "$S/cfg/cstack/automerge.toml"; ship_case "deny wins" "HOLD: repo denied" 1
+ship_new r2g; printf 'enabled = true\nallow = ["Example-Org/APP"]\n' > "$S/cfg/cstack/automerge.toml"; ship_case "globs compare case-insensitively" "MERGE abc123" 0
+ship_new r2h; ship_put .charles.toml 'automerge = false'; ship_case "base .charles.toml automerge = false holds" "HOLD: automerge off (.charles.toml)" 1
+ship_new r2i; echo '{"type":"dir"}' > "$S/contents/.charles.toml"; ship_case "unreadable base file holds" "HOLD: cannot read base .charles.toml" 1
+
+# R3 PR state
+ship_new r3a; pr_set '.isDraft=true'; ship_case "draft holds" "HOLD: PR is a draft" 1
+ship_new r3b; pr_set '.isCrossRepository=true'; ship_case "fork holds" "HOLD: PR is from a fork" 1
+ship_new r3c; pr_set '.author.login="someone"'; ship_case "other author holds" "HOLD: PR author is not me" 1
+ship_new r3d; pr_set '.reviewDecision="CHANGES_REQUESTED"'; ship_case "changes requested holds" "HOLD: changes requested" 1
+ship_new r3e; pr_set '.baseRefName="dev"'; ship_case "non-default base holds" "HOLD: base is not the default branch" 1
+ship_new r3f; pr_set '.state="CLOSED"'; ship_case "closed PR holds" "HOLD: PR is CLOSED" 1
+
+# R4 CI
+ship_new r4a; pr_set '.statusCheckRollup += [{"__typename":"StatusContext","state":"FAILURE","context":"vercel-deploy"}]'; ship_case "failed StatusContext holds" "HOLD: CI failed: vercel-deploy" 1
+ship_new r4b; echo 99 > "$S/pending_n"; ship_case "pending CI holds at timeout" "HOLD: CI pending" 1 --timeout 1
+ship_new r4c; pr_set '.statusCheckRollup=[]'; ship_case "empty rollup holds no CI after the grace" "HOLD: no CI" 1
+ship_new r4d; pr_set '.statusCheckRollup=[{"__typename":"StatusContext","state":"EXPECTED","context":"req"}]'; ship_case "EXPECTED status counts as pending" "HOLD: CI pending" 1 --timeout 1
+ship_new r4e; pr_set '.statusCheckRollup=[range(100)|{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS","name":("c"+tostring)}]'; ship_case "100 checks hold" "HOLD: too many checks to read" 1
+ship_new r4f; pr_set '.statusCheckRollup[0].status="IN_PROGRESS"|.statusCheckRollup[0].conclusion=null'; ship_case "in-progress CheckRun is pending" "HOLD: CI pending" 1 --timeout 1
+
+# R5 merge state
+ship_new r5a; echo 999 > "$S/unknown_n"; ship_case "UNKNOWN holds at timeout" "HOLD: merge state UNKNOWN" 1 --timeout 3
+ship_new r5b; pr_set '.mergeStateStatus="DIRTY"'; ship_case "DIRTY holds merge conflicts" "HOLD: merge conflicts" 1
+ship_new r5c; pr_set '.mergeStateStatus="BLOCKED"'; ship_case "BLOCKED holds branch protection" "HOLD: branch protection blocks merge" 1
+ship_new r5d; pr_set '.mergeStateStatus="UNSTABLE"'; ship_case "other states hold by name" "HOLD: merge state UNSTABLE" 1
+ship_new r5e; pr_set '.mergeStateStatus="BEHIND"'; jq '.mergeStateStatus="CLEAN"|.headRefOid="def456"' "$S/pr.json" > "$S/after-update.json"
+ship_case "BEHIND updates the branch once, re-gates the new head, merges it" "MERGE def456" 0
+ship_ok "update-branch called" test -f "$S/update.called"
+ship_ok "merge pins the new head" grep -qF -- '--match-head-commit def456' "$S/merge.called"
+ship_new r5f; pr_set '.mergeStateStatus="BEHIND"'; jq '.headRefOid="def456"' "$S/pr.json" > "$S/after-update.json"
+ship_case "still behind after the update holds" "HOLD: branch behind base" 1
+ship_new r5g; echo 4 > "$S/behind"; ship_case "behind_by > 0 on a CLEAN PR counts as behind" "HOLD: branch behind base" 1 --check
+ship_new r5h; pr_set '.mergeStateStatus="BEHIND"'; touch "$S/update.fail"; ship_case "update-branch failure holds" "HOLD: update-branch failed" 1
+
+# R6 risky paths
+ship_new r6a; echo '[{"filename":"docs/specs/p.md"},{"filename":"src/auth/login.ts"}]' > "$S/files.json"; ship_case "auth path holds" "HOLD: risky path: src/auth/login.ts" 1
+ship_new r6b; echo '[{"filename":"docs/specs/p.md"},{"filename":"db/migrations/001.sql"}]' > "$S/files.json"; ship_case "migration holds" "HOLD: risky path: db/migrations/001.sql" 1
+ship_new r6c; echo '[{"filename":"docs/specs/p.md"},{"filename":"src/new.txt","previous_filename":".github/workflows/ci.yml"}]' > "$S/files.json"; ship_case "a rename out of .github holds" "HOLD: risky path: .github/workflows/ci.yml" 1
+ship_new r6d; echo '[{"filename":"docs/specs/p.md"},{"filename":"scripts/build.sh"}]' > "$S/files.json"
+ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'name: ci\njobs:\n  t:\n    steps:\n      - run: bash scripts/build.sh'; ship_put scripts/build.sh 'echo build'
+ship_case "a harmless change to a file a workflow invokes merges" "MERGE abc123" 0
+ship_new r6e; echo '[{"filename":"docs/specs/p.md"},{"filename":"scripts/build.sh"}]' > "$S/files.json"
+ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'name: ci\njobs:\n  t:\n    steps:\n      - run: bash scripts/build.sh'; ship_put scripts/build.sh 'echo build'
+jq -n --arg c "$(printf 'npm publish\n' | base64 -w0)" '{type:"file",encoding:"base64",content:$c}' > "$S/contents/scripts_build.sh@head"
+ship_case "an invoked file whose PR version publishes holds" "HOLD: risky path: scripts/build.sh (CI runs it; deploy step)" 1
+ship_new r6e2; jq -n '[{filename:"docs/specs/p.md"}] + [range(3000)|{filename:("f"+tostring)}]' > "$S/files.json"; ship_case "3000 files hold" "HOLD: too many files to read" 1
+ship_new r6f; printf 'enabled = true\nallow = ["example-org/*"]\nrisky_paths = ["^vendor/"]\n' > "$S/cfg/cstack/automerge.toml"
+echo '[{"filename":"docs/specs/p.md"},{"filename":"vendor/x.c"}]' > "$S/files.json"; ship_case "config risky_paths holds" "HOLD: risky path: vendor/x.c" 1
+
+# R7 deploy on merge
+ship_new r7a; ship_put_dir .github/workflows deploy.yml; ship_put .github/workflows/deploy.yml $'on: push\njobs:\n  d:\n    steps:\n      - run: npx wrangler deploy'
+ship_case "a deploying workflow holds" "HOLD: merging deploys (.github/workflows/deploy.yml)" 1
+printf 'enabled = true\nallow = ["example-org/*"]\ndeploy_ok = ["example-org/app"]\n' > "$S/cfg/cstack/automerge.toml"
+ship_case "deploy_ok lets it through" "MERGE abc123" 0
+ship_new r7b; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'jobs:\n  t:\n    steps:\n      - run: ./scripts/rel.sh'; ship_put scripts/rel.sh 'npm publish'
+ship_case "a deploy one hop down holds" "HOLD: merging deploys (scripts/rel.sh)" 1
+ship_new r7c; ship_put .charles.toml 'deploy_on_merge = true'; ship_case "deploy_on_merge = true holds" "HOLD: merging deploys (.charles.toml)" 1
+
+# R8 run state
+ship_new r8a; git -C "$S/repo" init -q; git -C "$S/repo" remote add no-mistakes /nowhere; ship_case "no-mistakes repo holds" "HOLD: no-mistakes repo" 1
+ship_new r8b; sed -i 's/^- flow: feature/- flow: release/' "$RUNMD"; ship_case "release flow holds" "HOLD: flow is release" 1
+ship_new r8c; sed -i '/review/,+3d' "$RUNMD"; ship_case "no review phase holds" "HOLD: no review recorded" 1
+ship_new r8d; bash "$RS" phase "$S/repo" --run "$RUNID" review $'CANNOT TELL\nPASS; open: 0' >/dev/null 2>&1; ship_case "CANNOT TELL holds" "HOLD: review has open findings" 1
+ship_new r8e; bash "$RS" phase "$S/repo" --run "$RUNID" review "PASS; open: 2" >/dev/null 2>&1; ship_case "open: 2 holds" "HOLD: review has open findings" 1
+ship_new r8f; bash "$RS" phase "$S/repo" --run "$RUNID" review "PASS; open: 10" >/dev/null 2>&1; ship_case "open: 10 is not open: 0" "HOLD: review has open findings" 1
+ship_new r8g; CHARLES_NO_TASKS=1 bash "$RS" item "$S/repo" --run "$RUNID" FAILED "lane died" >/dev/null 2>&1; ship_case "open FAILED item holds" "HOLD: open item: FAILED" 1
+ship_new r8h; CHARLES_NO_TASKS=1 bash "$RS" item "$S/repo" --run "$RUNID" PENDING-DECISION "which colour?" >/dev/null 2>&1; ship_case "foreign PENDING-DECISION holds" "HOLD: open item: PENDING-DECISION" 1
+ship_new r8i; CHARLES_NO_TASKS=1 bash "$RS" item "$S/repo" --run "$RUNID" DEFERRED "later" >/dev/null 2>&1; ship_case "DEFERRED does not block" "MERGE abc123" 0
+ship_new r8j; bash "$RS" init "$S/repo" feature other >/dev/null; ship_case "several open runs hold" "HOLD: several open runs; pass --run" 1
+ship_case "--run picks the run" "MERGE abc123" 0 --run "$RUNID"
+ship_new r8k; bash "$RS" close "$S/repo" done --force >/dev/null 2>&1; ship_case "no open run holds" "HOLD: no cstack run" 1
+
+ship_review_cases
+ship_new r6g; echo '[{"filename":"docs/specs/p.md"},{"filename":"scripts/build.sh"}]' > "$S/files.json"
+ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'name: ci\njobs:\n  t:\n    steps:\n      - run: bash scripts/build.sh'; ship_put scripts/build.sh 'echo build'; touch "$S/contents/scripts_build.sh@head404"
+ship_case "a CI-invoked file removed by the PR holds" "HOLD: risky path: scripts/build.sh (CI runs it; removed or renamed)" 1
+ship_new r6h; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'name: ci\njobs:\n  t:\n    steps:\n      - run: npm test'; ship_put package.json '{"scripts":{"test":"jest && npm publish"}}'
+ship_case "npm test following package.json to npm publish holds" "HOLD: merging deploys (package.json)" 1
+ship_new r6i; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'name: ci\njobs:\n  t:\n    steps:\n      - run: cd tools && ./release.sh'; ship_put tools/release.sh 'npm publish'
+ship_case "cd dir && ./script is followed one hop" "HOLD: merging deploys (tools/release.sh)" 1
+ship_new r9s; jq -n --arg c "$(printf '# plan\n\nmerge: hold wait for sign-off\n' | base64 -w0)" '{type:"file",encoding:"base64",content:$c}' > "$S/contents/docs_specs_p.md@head"
+ship_case "merge: hold in the PR's plan holds even when the local copy says go" "HOLD: plan says merge: hold (wait for sign-off)" 1
+ship_new blip; touch "$S/view.fail_once"; ship_case "one failed PR read is retried, then merges" "MERGE abc123" 0
+
+# R9 plan binding
+ship_new r9a; echo '[{"filename":"src/app.txt"}]' > "$S/files.json"; ship_case "PR without the run's spec holds" "HOLD: PR is not this run's" 1
+ship_new r9b; bash "$RS" init "$S/repo" feature nospec >/dev/null; bash "$RS" close "$S/repo" x --run "$RUNID" --force >/dev/null 2>&1
+NS="$(ls -1 "$S/repo/.charles/runs" | grep -v "$RUNID")"; bash "$RS" phase "$S/repo" --run "$NS" review "PASS; open: 0" >/dev/null 2>&1
+jq -nc --arg r "$NS" '{event:"end",lane:"review",rc:0,flow_run_id:$r,run:"rv-ns"}' >> "$S/repo/.charles/dispatches.jsonl"
+ship_case "run with no spec holds" "HOLD: no plan bound" 1 --run "$NS"
+ship_new r9c; printf '# plan\n\nmerge: hold show the client first\n' > "$S/repo/docs/specs/p.md"; ship_case "plan merge: hold holds with the reason" "HOLD: plan says merge: hold (show the client first)" 1
+ship_new r9d; printf '# plan\n\n```\nmerge: hold inside a fence\n```\n' > "$S/repo/docs/specs/p.md"; ship_case "merge: hold inside a fence is ignored" "MERGE abc123" 0
+
+# R14 public repo names no private repository
+ship_bad="$(cd "$REPO_ROOT" && { git ls-files; git ls-files --others --exclude-standard; } 2>/dev/null | sort -u | xargs grep -hoE 'allow = \[[^]]*\]' 2>/dev/null | grep -oE "\"[^\"]*\"|'[^']*'" | grep -viE "^[\"']example-org(/|[\"'])" | head -3)"
+ship_ok "no committed allow list names anything but example-org" test -z "$ship_bad"
+
+# R13 doctor prints one automerge line and survives a missing config
+ship_new dr; DR="$REPO_ROOT/scripts/doctor.sh"
+dr_run() { (cd "$S/repo" && XDG_CONFIG_HOME="$S/cfg" bash "$DR" 2>&1 | grep 'automerge:'); }
+ship_ok "doctor: automerge on with 1 allow glob" grep -qF 'automerge: on, 1 allow glob(s)' <<<"$(dr_run)"
+printf 'enabled = false\n' > "$S/cfg/cstack/automerge.toml"; ship_ok "doctor: automerge off" grep -qF 'automerge: off' <<<"$(dr_run)"
+rm "$S/cfg/cstack/automerge.toml"; ship_ok "doctor: no config" grep -qF 'automerge: no config' <<<"$(dr_run)"
+
+# --- ship.sh fix slice ---------------------------------------------------------
+ship_new f1; ship_put_dir .github/workflows ci.yml; echo '{"message":"boom"}' > "$S/contents/.github_workflows"
+ship_case "a non-array workflow listing holds instead of merging" "HOLD: cannot read base .github/workflows" 1
+ship_ok "listing hold: no merge call" test ! -f "$S/merge.called"
+ship_new f2a; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'jobs:\n  t:\n    steps:\n      - run: bash release.sh'; ship_put release.sh 'npm publish'
+ship_case "a script called without a slash is read (bash release.sh)" "HOLD: merging deploys (release.sh)" 1
+ship_new f2b; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'jobs:\n  t:\n    steps:\n      - run: python publish.py'; ship_put publish.py 'twine upload dist/*'
+ship_case "python publish.py is read" "HOLD: merging deploys (publish.py)" 1
+ship_new f2c; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'jobs:\n  t:\n    steps:\n      - uses: ./.github/actions/setup'; ship_put .github/actions/setup/action.yml 'name: setup'
+ship_case "a harmless local composite action does not hold" "MERGE abc123" 0
+ship_new f2d; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'jobs:\n  t:\n    steps:\n      - uses: ./.github/actions/setup'; ship_put .github/actions/setup/action.yml 'run: kubectl apply -f x'
+ship_case "a deploying local action holds" "HOLD: merging deploys (.github/actions/setup/action.yml)" 1
+ship_new f2e; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'jobs:\n  t:\n    steps:\n      - run: make ship'; ship_put Makefile 'ship:\n\tflyctl deploy'
+ship_case "make adds the Makefile" "HOLD: merging deploys (Makefile)" 1
+ship_new f2f; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'jobs:\n  t:\n    steps:\n      - run: bash release.sh'; ship_put release.sh 'echo hi'
+echo '[{"filename":"docs/specs/p.md"},{"filename":"release.sh"}]' > "$S/files.json"; ship_case "a PR touching a harmless invoked bare script merges" "MERGE abc123" 0
+ship_new f2g; ship_put README.md x; echo true > "$S/tree.truncated"; ship_case "a truncated base tree holds" "HOLD: too many files to read" 1
+ship_new f2h; touch "$S/tree.fail"; ship_case "an unreadable base tree holds" "HOLD: cannot read base tree" 1
+ship_new f3a; printf 'enabled = true\nallow = ["example-org/other"] # "example-org/*"\n' > "$S/cfg/cstack/automerge.toml"; ship_case "comment text after a quote is not config" "HOLD: repo not allowed" 1
+ship_new f3b; printf "enabled = true\nallow = ['example-org/*']\n" > "$S/cfg/cstack/automerge.toml"; ship_case "single-quoted allow entries work" "MERGE abc123" 0
+ship_new f3c; printf "enabled = true\nallow = ['example-org/*']\ndeny = ['example-org/app']\n" > "$S/cfg/cstack/automerge.toml"; ship_case "single-quoted deny entries work" "HOLD: repo denied" 1
+ship_new f3d; printf 'enabled = "False"\nallow = ["example-org/*"]\n' > "$S/cfg/cstack/automerge.toml"; ship_case 'enabled = "False" is off' "HOLD: automerge off (config)" 1
+ship_new f3e; printf 'enabled = off\nallow = ["example-org/*"]\n' > "$S/cfg/cstack/automerge.toml"; ship_case "enabled = off is a bad value, not on" "HOLD: bad config: enabled" 1
+ship_new f3f; ship_put .charles.toml 'automerge = maybe'; ship_case "bad automerge in .charles.toml holds" "HOLD: bad config: automerge" 1
+ship_new f3g; ship_put .charles.toml 'deploy_on_merge = yes'; ship_case "bad deploy_on_merge holds" "HOLD: bad config: deploy_on_merge" 1
+ship_new f3h; ship_put .charles.toml "automerge = 'FALSE'  # no"; ship_case "quoted, upper-case false in .charles.toml holds off" "HOLD: automerge off (.charles.toml)" 1
+printf 'enabled = "false"\n' > "$S/cfg/cstack/automerge.toml"; ship_ok "doctor: quoted false is off" grep -qF 'automerge: off' <<<"$(dr_run)"
+printf 'enabled = off\n' > "$S/cfg/cstack/automerge.toml"; ship_ok "doctor: bad value reported" grep -qF 'bad config: enabled' <<<"$(dr_run)"
+ship_new f4; printf 'enabled = true\nallow = ["example-org/*"]\nrisky_paths = ["(unclosed"]\n' > "$S/cfg/cstack/automerge.toml"; ship_case "an invalid risky_paths regex holds" "HOLD: bad config: risky_paths" 1
+ship_new f5; echo x > "$S/behind"; ship_case "non-numeric behind_by holds" "HOLD: cannot compare with base" 1
+ship_new f5b; : > "$S/behind"; ship_case "empty behind_by holds" "HOLD: cannot compare with base" 1
+ship_new f6; chmod a-w "$S/repo/.charles/runs/$RUNID"
+if [ "$(id -u)" -ne 0 ]; then
+  ship_case "an unrecordable in-flight item holds before merging" "HOLD: cannot record in-flight item" 1
+  ship_ok "no merge call when the item cannot be recorded" test ! -f "$S/merge.called"
+fi
+chmod u+w "$S/repo/.charles/runs/$RUNID"
+ship_new f8a; ship_case "first run merges" "MERGE abc123" 0
+cp "$S/merged.json" "$S/pr.json"; ship_case "a re-run on a merged PR does not print MERGE again" "HOLD: PR is MERGED" 1
+ship_new f8b; echo 1 > "$S/head_flip"; T_START=$SECONDS; ship_case "a head that keeps changing still times out" "HOLD: CI pending" 1 --timeout 1
+ship_new f8c; echo '[{"filename":"other/docs/specs/p.md"}]' > "$S/files.json"; ship_case "spec binding is the exact path, not a suffix" "HOLD: PR is not this run's" 1
+
+# --- ship.sh fix slice 2 -------------------------------------------------------
+cfg_case() { # label, config text, expected hold
+  ship_new "$1"; printf "$2" > "$S/cfg/cstack/automerge.toml"; ship_case "$1" "$3" 1
+}
+cfg_case "multi-line deny array holds" 'enabled = true\nallow = ["example-org/*"]\ndeny = [\n  "example-org/app",\n]\n' "HOLD: bad config: deny"
+cfg_case "unquoted allow entry holds" 'enabled = true\nallow = [example-org/*]\n' "HOLD: bad config: allow"
+cfg_case "duplicate deny key holds" 'enabled = true\nallow = ["example-org/*"]\ndeny = ["example-org/x"]\ndeny = ["example-org/y"]\n' "HOLD: bad config: deny"
+cfg_case "unquoted deploy_ok entry holds" 'enabled = true\nallow = ["example-org/*"]\ndeploy_ok = [example-org/app]\n' "HOLD: bad config: deploy_ok"
+cfg_case "non-array risky_paths holds" 'enabled = true\nallow = ["example-org/*"]\nrisky_paths = "^vendor/"\n' "HOLD: bad config: risky_paths"
+cfg_case "duplicate enabled key holds" 'enabled = true\nenabled = true\nallow = ["example-org/*"]\n' "HOLD: bad config: enabled"
+wf_case() { # name, workflow step text, extra file path, extra file text, expected hold
+  ship_new "$1"; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml "$2"; ship_put "$3" "$4"
+  ship_case "$1" "$5" 1
+}
+wf_case "working-directory + ./release.sh is read" $'jobs:\n  t:\n    steps:\n      - working-directory: tools\n        run: ./release.sh' tools/release.sh 'npm publish' "HOLD: merging deploys (tools/release.sh)"
+wf_case "\$GITHUB_WORKSPACE script is read" $'jobs:\n  t:\n    steps:\n      - run: bash $GITHUB_WORKSPACE/scripts/x.sh' scripts/x.sh 'npm publish' "HOLD: merging deploys (scripts/x.sh)"
+wf_case "github.workspace expression script is read" $'jobs:\n  t:\n    steps:\n      - run: bash ${{ github.workspace }}/scripts/y.sh' scripts/y.sh 'npm publish' "HOLD: merging deploys (scripts/y.sh)"
+wf_case "npm run follows package.json" $'jobs:\n  t:\n    steps:\n      - run: npm run release' package.json '{"scripts":{"release":"npm publish"}}' "HOLD: merging deploys (package.json)"
+wf_case "yarn follows package.json" $'jobs:\n  t:\n    steps:\n      - run: yarn release' package.json '{"scripts":{"release":"npm publish"}}' "HOLD: merging deploys (package.json)"
+ship_new g3; rm "$S/merge.lands"; touch "$S/view.fail_after_merge"
+ship_case "a failing re-read after merge says so" "HOLD: cannot read PR after merge" 1
+ship_ok "post-merge read failure keeps the in-flight item open" grep -q '^- \[ \] .*held: merge did not land (in flight)$' "$RUNMD"
+ship_ok "post-merge read failure does not supersede it" bash -c "! grep -q 'superseded' '$RUNMD'"
+ship_new g4; ship_case "lock is not inherited by children" "MERGE abc123" 0
+ship_ok "no child holds a lock fd" bash -c "! grep -q 'ship-7.lock' '$S/fds'"
+ship_new g5; pr_set '.statusCheckRollup += [{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE","name":""}]'; ship_case "a failing check with an empty name still holds" "HOLD: CI failed" 1
+ship_new g6; echo 1 > "$S/head_flip"; ship_case "--check holds when the head moves" "HOLD: head moved" 1 --check
+ship_new g7; CHARLES_NO_TASKS=1 bash "$RS" item "$S/repo" --run "$RUNID" BLOCKED-HUMAN "need a key" >/dev/null 2>&1; ship_case "open BLOCKED-HUMAN item holds" "HOLD: open item: BLOCKED-HUMAN" 1
+ship_new g8; sed -i 's/^- flow: feature/- flow: ops/' "$RUNMD"; ship_case "ops flow holds" "HOLD: flow is ops" 1
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
