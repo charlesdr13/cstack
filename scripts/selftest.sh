@@ -6526,6 +6526,18 @@ ship_new r6e; echo '[{"filename":"docs/specs/p.md"},{"filename":"scripts/build.s
 ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'name: ci\njobs:\n  t:\n    steps:\n      - run: bash scripts/build.sh'; ship_put scripts/build.sh 'echo build'
 jq -n --arg c "$(printf 'npm publish\n' | base64 -w0)" '{type:"file",encoding:"base64",content:$c}' > "$S/contents/scripts_build.sh@head"
 ship_case "an invoked file whose PR version publishes holds" "HOLD: risky path: scripts/build.sh (CI runs it; deploy step)" 1
+ship_new r6j; printf 'enabled = true\nallow = ["example-org/*"]\ndeploy_ok = ["example-org/app"]\n' > "$S/cfg/cstack/automerge.toml"; echo '[{"filename":"docs/specs/p.md"},{"filename":"scripts/build.sh"}]' > "$S/files.json"
+ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'name: ci\njobs:\n  t:\n    steps:\n      - run: bash scripts/build.sh'; ship_put scripts/build.sh $'# deploy fixture\necho build'
+jq -n --arg c "$(printf '# deploy fixture\necho build more\n' | base64 -w0)" '{type:"file",encoding:"base64",content:$c}' > "$S/contents/scripts_build.sh@head"
+ship_case "an edit to a CI-run file whose base already mentions deploy, adding no deploy line, merges" "MERGE abc123" 0
+ship_new r6k; printf 'enabled = true\nallow = ["example-org/*"]\ndeploy_ok = ["example-org/app"]\n' > "$S/cfg/cstack/automerge.toml"; echo '[{"filename":"docs/specs/p.md"},{"filename":"scripts/build.sh"}]' > "$S/files.json"
+ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'name: ci\njobs:\n  t:\n    steps:\n      - run: bash scripts/build.sh'; ship_put scripts/build.sh $'# deploy fixture\necho build'
+jq -n --arg c "$(printf '# deploy fixture\necho build\nnpm publish\n' | base64 -w0)" '{type:"file",encoding:"base64",content:$c}' > "$S/contents/scripts_build.sh@head"
+ship_case "an edit that adds a deploy line to a CI-run file holds" "HOLD: risky path: scripts/build.sh (CI runs it; deploy step)" 1
+ship_new r6l; echo '[{"filename":"docs/specs/p.md"},{"filename":"scripts/build.sh"}]' > "$S/files.json"
+ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'name: ci\njobs:\n  t:\n    steps:\n      - run: bash scripts/build.sh'
+jq -n --arg c "$(printf 'npm publish\n' | base64 -w0)" '{type:"file",encoding:"base64",content:$c}' > "$S/contents/scripts_build.sh@head"
+ship_case "a new CI-run file (absent in base) with a deploy line holds" "HOLD: risky path: scripts/build.sh (CI runs it; deploy step)" 1
 ship_new r6e2; jq -n '[{filename:"docs/specs/p.md"}] + [range(3000)|{filename:("f"+tostring)}]' > "$S/files.json"; ship_case "3000 files hold" "HOLD: too many files to read" 1
 ship_new r6f; printf 'enabled = true\nallow = ["example-org/*"]\nrisky_paths = ["^vendor/"]\n' > "$S/cfg/cstack/automerge.toml"
 echo '[{"filename":"docs/specs/p.md"},{"filename":"vendor/x.c"}]' > "$S/files.json"; ship_case "config risky_paths holds" "HOLD: risky path: vendor/x.c" 1
