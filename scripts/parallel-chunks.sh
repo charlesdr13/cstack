@@ -233,7 +233,9 @@ declare -a CH_WT=() CH_NAME=() CH_PID=() CH_RC=() CH_KEEP=() CH_STATUS=()
 
 return_worktree() {
   local wt="$1"
-  ( cd -- "$REPO" && treehouse return "$wt" ) >/dev/null 2>&1
+  # --force: treehouse >=3.1 refuses a dirty worktree with no tty; only merged or
+  # empty chunks reach here (kept ones never do), so discarding is safe
+  ( cd -- "$REPO" && treehouse return "$wt" --force ) >/dev/null 2>&1
 }
 
 cleanup() {

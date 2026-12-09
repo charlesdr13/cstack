@@ -271,7 +271,7 @@ case "\${1:-}" in
       *) exit 1 ;;
     esac
     ;;
-  return) printf '%s\n' "\${2:-}" >> "\${CHARLES_RETURN_RECORD:?}" ;;
+  return) [ "\${3:-}" = --force ] || exit 1; printf '%s\n' "\${2:-}" >> "\${CHARLES_RETURN_RECORD:?}" ;;  # real treehouse refuses dirty trees without a tty
   *) exit 1 ;;
 esac
 EOF
