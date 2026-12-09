@@ -7,10 +7,11 @@
       "grill": {"next": ["grill", "implement"], "proof": "Grill verdict"},
       "implement": {"next": ["review"], "proof": "implementation receipt"},
       "review": {"next": ["implement", "verify"], "proof": "review receipt"},
-      "verify": {"next": ["close"], "proof": "green output"}
+      "verify": {"next": ["close", "ship"], "proof": "green output"},
+      "ship": {"next": ["close"], "proof": "ship.sh MERGE receipt or HOLD line"}
     },
     "first": "brainstorm",
-    "terminal": ["verify"]
+    "terminal": ["verify", "ship"]
   },
   "debug": {
     "phases": {
@@ -19,10 +20,11 @@
       "plan": {"next": ["implement"], "proof": "plan in docs/specs"},
       "implement": {"next": ["review"], "proof": "implementation receipt"},
       "review": {"next": ["implement", "verify"], "proof": "review receipt"},
-      "verify": {"next": ["close"], "proof": "green output"}
+      "verify": {"next": ["close", "ship"], "proof": "green output"},
+      "ship": {"next": ["close"], "proof": "ship.sh MERGE receipt or HOLD line"}
     },
     "first": "diagnose",
-    "terminal": ["verify"]
+    "terminal": ["verify", "ship"]
   },
   "polish": {
     "phases": {
@@ -31,10 +33,11 @@
       "grill": {"next": ["grill", "implement"], "proof": "Grill verdict"},
       "implement": {"next": ["review"], "proof": "implementation receipt"},
       "review": {"next": ["implement", "verify"], "proof": "review receipt"},
-      "verify": {"next": ["close"], "proof": "green output"}
+      "verify": {"next": ["close", "ship"], "proof": "green output"},
+      "ship": {"next": ["close"], "proof": "ship.sh MERGE receipt or HOLD line"}
     },
     "first": "explore",
-    "terminal": ["verify"]
+    "terminal": ["verify", "ship"]
   },
   "ui": {
     "phases": {
@@ -43,10 +46,11 @@
       "audit": {"next": ["plan"], "proof": "mechanical audit receipt"},
       "plan": {"next": ["verify"], "proof": "scope plan in docs/specs"},
       "verify": {"next": ["review"], "proof": "green output and accessibility check"},
-      "review": {"next": ["close"], "proof": "scope review receipt"}
+      "review": {"next": ["close", "ship"], "proof": "scope review receipt"},
+      "ship": {"next": ["close"], "proof": "ship.sh MERGE receipt or HOLD line"}
     },
     "first": "baseline",
-    "terminal": ["review"]
+    "terminal": ["review", "ship"]
   },
   "release": {
     "phases": {
@@ -75,9 +79,10 @@
       "grill": {"next": ["grill", "implement"], "proof": "Grill verdict"},
       "implement": {"next": ["review"], "proof": "implementation receipt"},
       "review": {"next": ["implement", "verify"], "proof": "review receipt"},
-      "verify": {"next": ["close"], "proof": "green output"}
+      "verify": {"next": ["close", "ship"], "proof": "green output"},
+      "ship": {"next": ["close"], "proof": "ship.sh MERGE receipt or HOLD line"}
     },
     "first": "explore",
-    "terminal": ["verify"]
+    "terminal": ["verify", "ship"]
   }
 }

@@ -71,6 +71,16 @@ else
   say WARN "not opted in — run /cstack:init to enable the hook and flows here"
 fi
 have tasks-axi && say OK "tasks-axi (open items)" || say WARN "tasks-axi missing — open items stay in RUN.md instead"
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/automerge-cfg.sh"
+amc="${XDG_CONFIG_HOME:-$HOME/.config}/cstack/automerge.toml"
+if [ ! -f "$amc" ]; then say OK "automerge: no config (ship.sh holds every merge)"
+else
+  case "$(am_bool enabled <"$amc")" in
+    false) say OK "automerge: off" ;;
+    bad) say WARN "automerge: bad config: enabled (ship.sh holds every merge)" ;;
+    *) say OK "automerge: on, $(am_arr allow <"$amc" | wc -l) allow glob(s)" ;;
+  esac
+fi
 if [ -d "$PWD/.charles/runs" ]; then
   open_n=0
   for d in "$PWD"/.charles/runs/*/; do

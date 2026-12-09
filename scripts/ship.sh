@@ -1,0 +1,432 @@
+#!/usr/bin/env bash
+# ship.sh — merge a PR when a mechanical gate passes, else stop with one line.
+#
+#   ship.sh <repo-dir> <pr> [--run ID] [--timeout SECS] [--check]
+#
+# Prints `MERGE <sha>` (`WOULD MERGE <sha>` under --check) and exits 0, or
+# `HOLD: <condition>` and exits 1. Exit 2 is a usage error. Needs gh and jq.
+set -uo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
+. "$SCRIPT_DIR/run-common.sh"
+RSH="$SCRIPT_DIR/run-state.sh"
+. "$SCRIPT_DIR/automerge-cfg.sh"
+
+REPO_DIR=""; PR=""; RUN_ARG=""; TIMEOUT=1800; CHECK=0; HOLD_NOWRITE=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --run) [ $# -ge 2 ] || { echo "ship.sh: --run needs an id" >&2; exit 2; }; RUN_ARG="$2"; shift 2 ;;
+    --timeout) [ $# -ge 2 ] || { echo "ship.sh: --timeout needs seconds" >&2; exit 2; }; TIMEOUT="$2"; shift 2 ;;
+    --check) CHECK=1; shift ;;
+    -*) echo "ship.sh: unknown option '$1'" >&2; exit 2 ;;
+    *) if [ -z "$REPO_DIR" ]; then REPO_DIR="$1"; elif [ -z "$PR" ]; then PR="$1"; else echo "ship.sh: extra argument '$1'" >&2; exit 2; fi; shift ;;
+  esac
+done
+[ -d "$REPO_DIR" ] && [ -n "$PR" ] || { echo "usage: ship.sh <repo-dir> <pr> [--run ID] [--timeout SECS] [--check]" >&2; exit 2; }
+case "$TIMEOUT" in ''|*[!0-9]*) echo "ship.sh: --timeout must be whole seconds" >&2; exit 2 ;; esac
+command -v jq >/dev/null 2>&1 || { echo "ship.sh: jq is required" >&2; exit 2; }
+
+POLL=20; SETTLE=30; EMPTY_GRACE=120
+if [ "${CSTACK_SHIP_TEST:-}" = 1 ]; then
+  POLL="${CSTACK_SHIP_POLL:-$POLL}"; SETTLE="${CSTACK_SHIP_SETTLE:-$SETTLE}"; EMPTY_GRACE="${CSTACK_SHIP_EMPTY_GRACE:-$EMPTY_GRACE}"
+fi
+
+DIR="$(charles_run_root "$REPO_DIR")" || { echo "ship.sh: cannot resolve $REPO_DIR" >&2; exit 2; }
+URL=""; REPO=""; NUM=""; RUN=""; RUN_ERR=""; J=""; REPOJ=""; UPDATED=0; T0=$SECONDS
+
+rs() { CHARLES_NO_TASKS=1 CHARLES_RUN= command bash "$RSH" "$@"; }
+
+TMPD="$(mktemp -d)"; LOCK=""
+cleanup() { rm -rf "$TMPD"; [ -z "$LOCK" ] || rm -f "$LOCK"; }
+trap cleanup EXIT
+trap 'exit 143' TERM INT
+
+hold() {
+  echo "HOLD: $1"
+  if [ "$CHECK" -eq 0 ] && [ -n "$RUN" ] && [ -n "$URL" ] && [ "${HOLD_NOWRITE:-0}" -eq 0 ]; then
+    rs resolve "$REPO_DIR" --run "$RUN" "merge $URL? held:" "superseded" >/dev/null 2>&1
+    rs item "$REPO_DIR" --run "$RUN" PENDING-DECISION "merge $URL? held: $1" >/dev/null 2>&1 || true
+    echo "  drop: run-state.sh resolve $REPO_DIR --run $RUN \"merge $URL? held:\" \"<note>\""
+  fi
+  exit 1
+}
+
+jf() { jq -r "$1" <<<"$J"; }
+timed_out() { [ $((SECONDS - T0)) -ge "$TIMEOUT" ]; }
+
+# ---- PR identity -----------------------------------------------------------
+URL=""; for _ in 1 2 3; do URL="$(cd "$REPO_DIR" && gh pr view "$PR" --json url -q .url 2>/dev/null)" && break; URL=""; sleep "${CSTACK_SHIP_POLL:-5}"; done
+if [[ "$URL" =~ ^https?://[^/]+/([^/]+/[^/]+)/pull/([0-9]+)$ ]]; then
+  REPO="${BASH_REMATCH[1]}"; NUM="${BASH_REMATCH[2]}"
+else
+  hold "cannot read PR $PR"
+fi
+
+# ---- lock: a pid file, so a killed ship.sh cannot leave children holding it ---
+# Check-and-write runs under a short flock on a guard file (fd 9, closed right after),
+# so two instances cannot both take over a dead pid.
+if [ "$CHECK" -eq 0 ]; then
+  mkdir -p "$DIR/.charles" || { echo "ship.sh: cannot create $DIR/.charles" >&2; exit 2; }
+  L="$DIR/.charles/ship-$NUM.lock"; busy=0
+  exec 9>"$L.guard" && flock -w 5 9 || { echo "ship.sh: cannot take the lock guard $L.guard" >&2; exit 2; }
+  if ! ( set -C; echo $$ > "$L" ) 2>/dev/null; then
+    lpid=""; read -r lpid < "$L" 2>/dev/null
+    if [[ "$lpid" =~ ^[0-9]+$ ]] && kill -0 "$lpid" 2>/dev/null; then busy=1
+    else echo $$ > "$L" || { echo "ship.sh: cannot take lock $L" >&2; exit 2; }; fi
+  fi
+  exec 9>&-
+  [ "$busy" -eq 0 ] || { HOLD_NOWRITE=1; hold "ship.sh already running for $NUM"; }
+  LOCK="$L"
+fi
+
+# ---- run (R8, first half) --------------------------------------------------
+find_run() {
+  local runs="$DIR/.charles/runs" d n=0 found=""
+  if [ -n "$RUN_ARG" ]; then
+    case "$RUN_ARG" in */*|.|..) RUN_ERR="no cstack run"; return ;; esac
+    if [ -f "$runs/$RUN_ARG/RUN.md" ] && ! grep -q '^## Outcome' "$runs/$RUN_ARG/RUN.md"; then RUN="$RUN_ARG"; else RUN_ERR="no cstack run"; fi
+    return
+  fi
+  for d in "$runs"/*/; do
+    [ -f "$d/RUN.md" ] || continue
+    grep -q '^## Outcome' "$d/RUN.md" && continue
+    n=$((n+1)); found="$(basename "$d")"
+  done
+  if [ "$n" -eq 1 ]; then RUN="$found"; elif [ "$n" -eq 0 ]; then RUN_ERR="no cstack run"; else RUN_ERR="several open runs; pass --run"; fi
+}
+find_run
+RUNMD=""; [ -n "$RUN" ] && RUNMD="$DIR/.charles/runs/$RUN/RUN.md"
+
+try_fetch() {
+  J="$(gh pr view "$NUM" -R "$REPO" --json state,isDraft,isCrossRepository,author,reviewDecision,baseRefName,headRefOid,mergeStateStatus,statusCheckRollup,mergeCommit 2>/dev/null)" \
+    && jq -e . >/dev/null 2>&1 <<<"$J"
+}
+fetch_pr() { # a network blip must not stop an ask: 3 tries, POLL apart
+  local _; for _ in 1 2; do try_fetch && return 0; sleep "$POLL"; done
+  try_fetch || hold "cannot read PR"
+}
+
+# ---- receipt (R10) ---------------------------------------------------------
+receipt() { # $1 head sha, $2 merge commit, $3 merge method when known
+  local head="$1" mc="$2" parents m=""
+  if [ "${3:-}" = --merge ]; then m="-m 1 "
+  elif [ -z "${3:-}" ]; then # landed later by a queue: read the commit
+    parents="$(gh api "repos/$REPO/commits/$mc" -q '.parents | length' 2>/dev/null)" || parents=1
+    [ "${parents:-1}" -gt 1 ] && m="-m 1 "
+  fi
+  rs resolve "$REPO_DIR" --run "$RUN" "merge $URL? held:" "merged" >/dev/null 2>&1
+  rs phase "$REPO_DIR" --run "$RUN" ship "$(printf 'pr: %s\nhead: %s\nmerge commit: %s\nrevert: git revert %s%s' "$URL" "$head" "$mc" "$m" "$mc")" >/dev/null 2>&1 \
+    || echo "ship.sh: WARN could not record the ship phase" >&2
+  echo "MERGE $head"
+  exit 0
+}
+
+fetch_pr
+if [ "$(jf .state)" = MERGED ]; then
+  [ -n "$RUN" ] || hold "PR is MERGED"
+  openitems="$(grep '^- \[ \] ' "$RUNMD" 2>/dev/null)"
+  if [ "$CHECK" -eq 0 ] && grep -qF -- "merge $URL? held: merge did not land" <<<"$openitems"; then
+    receipt "$(jf .headRefOid)" "$(jf '.mergeCommit.oid // ""')"
+  fi
+  hold "PR is MERGED"
+fi
+
+# ---- config (R2) -----------------------------------------------------------
+CFG="${XDG_CONFIG_HOME:-$HOME/.config}/cstack/automerge.toml"
+glob_match() { # $1 value, remaining globs on stdin
+  local v="${1,,}" p
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    p="${p,,}"
+    # shellcheck disable=SC2254
+    case "$v" in $p) return 0 ;; esac
+  done
+  return 1
+}
+
+# GET a file from the base branch. 0 found (decoded in BF), 1 no such file; holds when unreadable.
+BF=""
+base_read() { # $1 path [$2 ref, default the base branch]
+  local out rc
+  out="$(gh api --method GET "repos/$REPO/contents/$1" -f "ref=${2:-$BASE}" 2>&1)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    case "$out" in *404*|*"Not Found"*) return 1 ;; esac
+    hold "cannot read base $1"
+  fi
+  jq -e '.type == "file" and .encoding == "base64"' >/dev/null 2>&1 <<<"$out" || hold "cannot read base $1"
+  BF="$(jq -r .content <<<"$out" | base64 -d 2>/dev/null)" || hold "cannot read base $1"
+  return 0
+}
+LIST=""
+base_list() { # LIST = file paths in a base directory; 0 listed, 1 none; holds when unreadable
+  local out rc; LIST=""
+  out="$(gh api --method GET "repos/$REPO/contents/$1" -f "ref=$BASE" 2>&1)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    case "$out" in *404*|*"Not Found"*) return 1 ;; esac
+    hold "cannot read base $1"
+  fi
+  jq -e 'type == "array"' >/dev/null 2>&1 <<<"$out" || hold "cannot read base $1"
+  LIST="$(jq -r '.[] | select(.type == "file") | .path' <<<"$out")"
+}
+
+# whole base tree once: BLOBS/TREES files in $TMPD
+load_tree() {
+  local out
+  out="$(gh api "repos/$REPO/git/trees/$BASE?recursive=1" 2>/dev/null)" && jq -e '.tree | type == "array"' >/dev/null 2>&1 <<<"$out" || hold "cannot read base tree"
+  [ "$(jq -r '.truncated' <<<"$out")" = true ] && hold "too many files to read"
+  jq -r '.tree[] | select(.type == "blob") | .path' <<<"$out" > "$TMPD/blobs"
+  jq -r '.tree[] | select(.type == "tree") | .path' <<<"$out" > "$TMPD/trees"
+}
+# repo paths a text names: every delimited token that is a blob (also under a working-directory);
+# a directory adds its action.yml; `make` adds Makefile; npm/pnpm run and yarn add package.json
+named_paths() {
+  local text; text="$(sed -E 's#\$\{\{[[:space:]]*github\.workspace[[:space:]]*\}\}/##g; s#\$\{?GITHUB_WORKSPACE\}?/##g')"
+  sed -nE 's/^[[:space:]-]*working-directory:[[:space:]]*//p' <<<"$text" | tr -d "\"'" | sed 's#^\./##; s#/$##; s/[[:space:]]*#.*$//' > "$TMPD/wds"
+  grep -oE '(^|[;&|[:space:]])cd[[:space:]]+[^;&|[:space:]]+' <<<"$text" | awk '{print $NF}' | tr -d "\"'" | sed 's#^\./##; s#/$##' >> "$TMPD/wds"
+  tr -s ' \t\r\n"\047;(),|&`<>=' '\n' <<<"$text" | sed 's#^\./##; s#/$##' | awk -v bf="$TMPD/blobs" -v tf="$TMPD/trees" -v wf="$TMPD/wds" '
+    function try(p) { if (p in b) print p; if (p in t) { if ((p "/action.yml") in b) print p "/action.yml"; if ((p "/action.yaml") in b) print p "/action.yaml" } }
+    function tryall(x,  i) { try(x); for (i = 1; i <= n; i++) try(wd[i] "/" x) }
+    BEGIN { while ((getline l < bf) > 0) b[l] = 1; while ((getline l < tf) > 0) t[l] = 1; while ((getline l < wf) > 0) wd[++n] = l }
+    $0 == "" { next }
+    { tryall($0)
+      if ($0 == "make") tryall("Makefile")
+      if ($0 ~ /^(npm|pnpm|yarn|bun|npx)$/) tryall("package.json")
+      prev = $0 }' | sort -u
+}
+
+CT=""; BASE=""; DEPLOY_RE='deploy|wrangler|kubectl|helm|flux|docker push|docker/build-push-action|ghcr\.io|vercel|netlify|flyctl|railway|npm publish|twine upload|cargo publish|terraform apply|pulumi up|gcloud|aws s3'
+
+check_scope() { # R2
+  local k
+  [ "${CSTACK_AUTOMERGE:-}" = 0 ] && hold "automerge off (CSTACK_AUTOMERGE=0)"
+  [ -f "$CFG" ] || hold "automerge off (no config)"
+  case "$(am_bool enabled <"$CFG")" in false) hold "automerge off (config)" ;; bad) hold "bad config: enabled" ;; esac
+  for k in allow deny risky_paths deploy_ok; do am_arr_ok "$k" <"$CFG" || hold "bad config: $k"; done
+  glob_match "$REPO" < <(am_arr allow <"$CFG") || hold "repo not allowed ($REPO)"
+  glob_match "$REPO" < <(am_arr deny <"$CFG") && hold "repo denied ($REPO)"
+  CT=""
+  if base_read .charles.toml; then
+    CT="$BF"
+    case "$(am_bool automerge <<<"$CT")" in false) hold "automerge off (.charles.toml)" ;; bad) hold "bad config: automerge" ;; esac
+  fi
+}
+
+check_pr() { # R3
+  local st me def
+  st="$(jf .state)"; [ "$st" = OPEN ] || hold "PR is $st"
+  [ "$(jf .isDraft)" = false ] || hold "PR is a draft"
+  [ "$(jf .isCrossRepository)" = false ] || hold "PR is from a fork"
+  me="$(gh api user -q .login 2>/dev/null)" && [ -n "$me" ] || hold "cannot read gh user"
+  [ "$(jf .author.login)" = "$me" ] || hold "PR author is not $me"
+  [ "$(jf .reviewDecision)" = CHANGES_REQUESTED ] && hold "changes requested"
+  REPOJ="$(gh repo view "$REPO" --json defaultBranchRef,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed 2>/dev/null)" || hold "cannot read repo"
+  def="$(jq -r '.defaultBranchRef.name // ""' <<<"$REPOJ")"
+  [ -n "$def" ] && [ "$BASE" = "$def" ] || hold "base is not the default branch"
+}
+
+check_run() { # R8 second half
+  local flow rev last pend
+  git -C "$REPO_DIR" remote get-url no-mistakes >/dev/null 2>&1 && hold "no-mistakes repo: use its pipeline"
+  [ -n "$RUN" ] || hold "$RUN_ERR"
+  flow="$(sed -n 's/^- flow: //p' "$RUNMD" | head -1)"
+  case "$flow" in release|ops) hold "flow is $flow" ;; esac
+  # last fenced block under the last review phase
+  rev="$(awk '
+    /^## Open items/ { exit }
+    /^- \[[^]]*\] review/ { seen=1; inrev=1; fence=0; have=0; blk=""; next }
+    /^- \[/ { inrev=0 }
+    inrev && /^  ```/ { if (fence) { fence=0; have=1; last=blk } else { fence=1; blk="" } next }
+    inrev && fence { blk = (blk == "" ? $0 : blk "\n" $0) }
+    END { if (!seen) print "NONE"; else if (!have) print "EMPTY"; else print last }' "$RUNMD")"
+  [ "$rev" != NONE ] || hold "no review recorded"
+  last="$(tail -n 1 <<<"$rev")"
+  if grep -q 'CANNOT TELL' <<<"$rev" || [ "$rev" = EMPTY ] || ! grep -qE '(^|; )open: 0[[:space:]]*$' <<<"$last"; then
+    hold "review has open findings"
+  fi
+  # a review line anyone can type; the reviewer lane's receipt is written by a hook, not the model
+  # shortcut: counts, not pairs; a re-dispatched review recorded once leaves one spare receipt; pair by ts if that bites
+  local nphase nrcpt
+  nphase="$(grep -cE '^- \[[^]]*\] review' "$RUNMD")"
+  nrcpt="$(jq -rR --arg r "$RUN" 'fromjson? | select(.event=="end" and .lane=="review" and .rc==0 and .flow_run_id==$r) | .run' "$DIR/.charles/dispatches.jsonl" 2>/dev/null | sort -u | wc -l)"
+  [ "$nrcpt" -ge "$nphase" ] || hold "review not from the reviewer lane ($nrcpt receipts for $nphase reviews)"
+  grep -qE '^- \[ \] \*\*(FAILED|BLOCKED-HUMAN)\*\*' "$RUNMD" && hold "open item: $(grep -E '^- \[ \] \*\*(FAILED|BLOCKED-HUMAN)\*\*' "$RUNMD" | head -1 | sed -E 's/^- \[ \] \*\*([A-Z-]+)\*\*.*/\1/')"
+  pend="$(grep -E '^- \[ \] \*\*PENDING-DECISION\*\*' "$RUNMD")"
+  [ -n "$pend" ] && grep -qvE '\*\* — merge [^ ]+\? held:' <<<"$pend" && hold "open item: PENDING-DECISION"
+}
+
+FILES=""
+check_plan() { # R9
+  local spec f hit="" sp reason rel root
+  spec="$(sed -n 's/^- spec: //p' "$RUNMD" | head -1)"
+  [ -n "$spec" ] || hold "no plan bound"
+  FILES="$(gh api --paginate "repos/$REPO/pulls/$NUM/files" 2>/dev/null | jq -s 'add // []')" && jq -e 'type == "array"' >/dev/null 2>&1 <<<"$FILES" || hold "cannot read PR files"
+  # repo-relative form of the spec: strip the run root or any checkout of it
+  rel="${spec#./}"
+  if [[ "$spec" == /* ]]; then
+    while IFS= read -r root; do
+      [ -n "$root" ] && [[ "$spec" == "$root"/* ]] && { rel="${spec#"$root"/}"; break; }
+    done < <({ git -C "$REPO_DIR" rev-parse --show-toplevel; printf '%s\n' "$DIR"; git -C "$REPO_DIR" worktree list --porcelain | sed -n 's/^worktree //p'; } 2>/dev/null)
+  fi
+  jq -e --arg r "$rel" 'any(.[]; .filename == $r)' >/dev/null 2>&1 <<<"$FILES" && hit=1
+  [ -n "$hit" ] || hold "PR is not this run's"
+  # the PR's copy, not a local one: a run root can hold an older plan than the worktree the PR carries
+  base_read "$rel" "$(jf .headRefOid)" || hold "cannot read plan $spec"
+  reason="$(awk '/^```/ { f = !f; next } !f && /^merge: hold/ { sub(/^merge: hold[[:space:]:,-]*/, ""); print "H " $0; exit }' <<<"$BF")"
+  [ -z "$reason" ] || hold "plan says merge: hold (${reason#H })"
+}
+
+INVOKED=""
+check_workflows_and_paths() { # R6 + R7
+  local nfiles f wf cand dir hit deploy_ok=0 risky_re extra deploy_hit="" tdeploy rc
+  nfiles="$(jq 'length' <<<"$FILES")"
+  [ "$nfiles" -ge 3000 ] && hold "too many files to read"
+  # R7 part 1: every base-branch workflow (any trigger), plus one hop down into the repo files it names
+  load_tree
+  INVOKED=""
+  base_list .github/workflows; rc=$?
+  [ "$rc" -eq 0 ] || LIST=""
+  while IFS= read -r wf; do
+    [ -n "$wf" ] || continue
+    case "$wf" in *.yml|*.yaml) ;; *) continue ;; esac
+    base_read "$wf" || continue
+    [ -z "$deploy_hit" ] && grep -qiE "$DEPLOY_RE" <<<"$BF" && deploy_hit="$wf"
+    while IFS= read -r cand; do
+      [ -n "$cand" ] || continue
+      INVOKED="$INVOKED"$'\n'"$cand"
+      [ -n "$deploy_hit" ] && continue
+      if base_read "$cand"; then grep -qiE "$DEPLOY_RE" <<<"$BF" && deploy_hit="$cand"; fi
+    done < <(named_paths <<<"$BF")
+  done <<<"$LIST"
+  # R6
+  extra="$(am_arr risky_paths <"$CFG" | paste -sd'|' -)"
+  risky_re='(^|/)migrations?/|(^|/)supabase/|schema\.prisma$|\.sql$|auth|billing|payment|^\.github/|\.tf$|(^|/)(k8s|flux|helm|charts)/|(^|/)\.env|(^|/)\.charles\.toml$|(^|/)CODEOWNERS$'
+  [ -n "$extra" ] && risky_re="$risky_re|$extra"
+  grep -E "$risky_re" </dev/null >/dev/null 2>&1; [ $? -eq 2 ] && hold "bad config: risky_paths"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if grep -qiE "$risky_re" <<<"$f"; then hold "risky path: $f"; fi
+    while IFS= read -r cand; do
+      [ -n "$cand" ] || continue
+      hit=""
+      case "$cand" in */action.yml|*/action.yaml) dir="${cand%/*}"; [[ "$f" == "$dir"/* ]] && hit=1 ;; esac
+      [ "$f" = "$cand" ] && hit=1
+      # a file CI runs is risky only when the PR's version deploys or publishes (or is gone)
+      if [ -n "$hit" ]; then
+        base_read "$f" "$(jf .headRefOid)" || hold "risky path: $f (CI runs it; removed or renamed)"
+        grep -qiE "$DEPLOY_RE" <<<"$BF" && hold "risky path: $f (CI runs it; deploy step)"
+      fi
+    done <<<"$INVOKED"
+  done < <(jq -r '.[] | .filename, (.previous_filename // empty)' <<<"$FILES")
+  # R7
+  glob_match "$REPO" < <(am_arr deploy_ok <"$CFG") && deploy_ok=1
+  tdeploy="$(am_bool deploy_on_merge <<<"$CT")"
+  [ "$tdeploy" = bad ] && hold "bad config: deploy_on_merge"
+  if [ "$deploy_ok" -eq 0 ]; then
+    [ "$tdeploy" = true ] && hold "merging deploys (.charles.toml)"
+    [ -z "$deploy_hit" ] || hold "merging deploys ($deploy_hit)"
+  fi
+}
+
+cheap_checks() {
+  BASE="$(jf .baseRefName)"
+  check_scope; check_pr; check_run; check_plan; check_workflows_and_paths
+}
+
+# ---- CI (R4) ---------------------------------------------------------------
+ci_eval() {
+  local out
+  out="$(jq -r '
+    (.statusCheckRollup // []) as $r |
+    def nm: ((.name // .context // "") | if . == "" then "?" else . end);
+    def res: if .__typename == "StatusContext"
+        then (if .state == "SUCCESS" then "pass" elif (.state == "PENDING" or .state == "EXPECTED") then "pending" else "fail" end)
+        else (if .status != "COMPLETED" then "pending"
+              elif (.conclusion | IN("SUCCESS", "NEUTRAL", "SKIPPED")) then "pass" else "fail" end) end;
+    [($r | length),
+     ([$r[] | select(res == "fail")] | length),
+     ([$r[] | select(res == "fail") | nm] | .[0] // ""),
+     (if ([$r[] | select(res == "pending")] | length) > 0 then 1 else 0 end),
+     ([$r[] | nm] | unique | join(","))] | .[]' <<<"$J")" || hold "cannot read checks"
+  { read -r CI_N; read -r CI_NFAIL; read -r CI_FAIL; read -r CI_PEND; read -r CI_NAMES; } <<<"$out"
+}
+
+# ---- the gate (R4, R5, R10) ------------------------------------------------
+while :; do
+  fetch_pr; HEAD="$(jf .headRefOid)"
+  cheap_checks
+  CI0=$SECONDS; settled=""
+  while :; do
+    fetch_pr
+    if [ "$(jf .headRefOid)" != "$HEAD" ]; then
+      [ "$CHECK" -eq 0 ] || hold "head moved"
+      timed_out && hold "CI pending"; sleep "$POLL"; continue 2
+    fi
+    [ "$(jf .state)" = OPEN ] || hold "PR is $(jf .state)"
+    ci_eval
+    [ "$CI_N" -ge 100 ] && hold "too many checks to read"
+    [ "$CI_NFAIL" -eq 0 ] || hold "CI failed: $CI_FAIL"
+    if [ "$CI_N" -eq 0 ]; then
+      [ "$CHECK" -eq 0 ] || hold "CI pending"
+      [ $((SECONDS - CI0)) -lt "$EMPTY_GRACE" ] || hold "no CI"
+      timed_out && hold "CI pending"
+      sleep "$POLL"; continue
+    fi
+    if [ "$CI_PEND" -eq 1 ]; then
+      [ "$CHECK" -eq 0 ] || hold "CI pending"
+      timed_out && hold "CI pending"
+      sleep "$POLL"; continue
+    fi
+    if [ "$CHECK" -eq 0 ] && [ "$settled" != "$CI_NAMES" ]; then
+      timed_out && hold "CI pending"
+      settled="$CI_NAMES"; sleep "$SETTLE"; continue
+    fi
+    ms="$(jf .mergeStateStatus)"
+    case "$ms" in CLEAN|HAS_HOOKS)
+      behind="$(gh api "repos/$REPO/compare/$BASE...$HEAD" -q .behind_by 2>/dev/null)" || hold "cannot compare with base"
+      [[ "$behind" =~ ^[0-9]+$ ]] || hold "cannot compare with base"
+      [ "$behind" -gt 0 ] && ms=BEHIND ;;
+    esac
+    case "$ms" in
+      CLEAN|HAS_HOOKS) break ;;
+      UNKNOWN)
+        [ "$CHECK" -eq 0 ] || hold "merge state UNKNOWN"
+        timed_out && hold "merge state UNKNOWN"
+        sleep "$POLL"; continue ;;
+      BEHIND)
+        { [ "$CHECK" -eq 1 ] || [ "$UPDATED" -eq 1 ]; } && hold "branch behind base"
+        gh pr update-branch "$NUM" -R "$REPO" >/dev/null 2>&1 || hold "update-branch failed"
+        UPDATED=1
+        while :; do
+          sleep "$POLL"; fetch_pr
+          [ "$(jf .headRefOid)" != "$HEAD" ] && continue 2
+          timed_out && hold "branch behind base"
+        done ;;
+      DIRTY) hold "merge conflicts" ;;
+      BLOCKED) hold "branch protection blocks merge" ;;
+      *) hold "merge state $ms" ;;
+    esac
+  done
+  [ "$CHECK" -eq 0 ] || { echo "WOULD MERGE $HEAD"; exit 0; }
+  fetch_pr
+  [ "$(jf .headRefOid)" = "$HEAD" ] || { timed_out && hold "CI pending"; sleep "$POLL"; continue; }
+  cheap_checks
+  break
+done
+
+# ---- merge -----------------------------------------------------------------
+if [ "$(jq -r .squashMergeAllowed <<<"$REPOJ")" = true ]; then METHOD=--squash
+elif [ "$(jq -r .mergeCommitAllowed <<<"$REPOJ")" = true ]; then METHOD=--merge
+elif [ "$(jq -r .rebaseMergeAllowed <<<"$REPOJ")" = true ]; then METHOD=--rebase
+else hold "no merge method allowed"; fi
+
+# recorded first so a kill mid-merge is recoverable by the receipt path
+rs resolve "$REPO_DIR" --run "$RUN" "merge $URL? held:" "superseded" >/dev/null 2>&1
+rs item "$REPO_DIR" --run "$RUN" PENDING-DECISION "merge $URL? held: merge did not land (in flight)" >/dev/null 2>&1 \
+  || hold "cannot record in-flight item"
+gh pr merge "$NUM" -R "$REPO" "$METHOD" --match-head-commit "$HEAD" >&2 || echo "ship.sh: gh pr merge failed" >&2
+# a failed re-read must not touch run state: the in-flight item is what lets a re-run write the receipt
+ok=0; for _ in 1 2 3 4 5; do try_fetch && { ok=1; break; }; sleep "$POLL"; done
+[ "$ok" -eq 1 ] || { echo "HOLD: cannot read PR after merge"; exit 1; }
+st="$(jf .state)"
+[ "$st" = MERGED ] || hold "merge did not land ($st)"
+receipt "$HEAD" "$(jf '.mergeCommit.oid // ""')" "$METHOD"

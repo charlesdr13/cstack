@@ -5,9 +5,8 @@ description: Use FIRST, before brainstorming, debugging or TDD skills, for any b
 
 # The flow
 
-Default loop: **plan, implement, one isolated review, green, close.** The
-orchestrator reads code and makes small edits itself. Lanes exist for breadth and
-parallelism, not as a toll booth.
+Default loop: **plan, implement, one isolated review, green, ship.** The orchestrator
+reads code and makes small edits itself; lanes are for breadth and parallelism.
 
 Small asks skip the flow; a small, low-risk bug fix takes the short path at the top of `commands/debug.md`. `SCRIPTS="$(dirname "$(readlink -f "$(command -v codex-run)")")"`
 (no `codex-run` on PATH: stop, "run cstack's scripts/install-skills.sh"). No `.charles.toml`?
@@ -59,32 +58,33 @@ Feature, debug, polish and fast-flow run the loop below; each command says only 
    `/no-mistakes` with the plan's goal and requirements as `--intent`; its review,
    tests and CI are the gate, and any later fix goes back through it. Then
    `run-state.sh phase "$(pwd)" review "no-mistakes: passed, <PR url>"`.
-6. **Green, sign off, close.** `green.sh`, complete `## Sign-off`, `run-state.sh close`.
+6. **Green, sign off, ship, close.** `green.sh`, `## Sign-off`, commit on a feature branch,
+   push, open the PR, `ship.sh "$(pwd)" <pr> --run <id>` in the background. Close after it
+   returns: `MERGE` then `run-state.sh close`, `HOLD` then stop with its line; "wait" kills
+   it. The plan says `merge: hold <reason>` if told not to merge yet, to show someone
+   first, or the repo is theirs. No-mistakes repos keep their own path.
 
-Record `run-state.sh phase` at implement, review and verify (the green run), with real output
-(`47 passed, 0 failed`, not "tests pass"). A discovery you cannot finish now is
-`run-state.sh defer "$(pwd)" "<text>"`, not a new dispatch.
+Record `run-state.sh phase` at implement, review (`<verdict>; open: <n>`: unfixed Critical plus
+unfixed proven Required) and verify (the green run), with real output (`47 passed, 0 failed`).
+A discovery you cannot finish now is `run-state.sh defer "$(pwd)" "<text>"`, not a dispatch.
 
 On demand, not by default:
 
 - **Grill** (`grill-rounds`): money, auth/security, migrations or destructive
   changes, 10+ requirements, or when the user asks. A missing grill verdict only
   warns; record `Grill waived: <reason>` in the plan when you skip it.
-- **Two parallel reviewers** (sol and terra): only for security- or
-  concurrency-sensitive work. They overlap little; take the union.
+- **Two parallel reviewers** (sol and terra): only for security- or concurrency work; take the union.
 
 ## Plans
 
 Write requirements: what must be true when done, which files are in scope, what
 must keep working (the green command), and a nearby file to copy conventions from.
 Checkable against a diff ("tighten card spacing"), never a step ("edit Card.tsx").
-The reviewer grades the diff against this plan.
 
 Requirement IDs are top-level bullets: `-`, optionally `[ ]`, `[x]`, or `[X]`, then `**ID` terminated by `**`, whitespace, or a dot followed by a non-digit or end of line. Example: `- [ ] **R1** — ...`. IDs below `## Sign-off` do not count for dispatch.
 
-For 2+ parallel-compatible slices, write `docs/specs/<plan>.chunks.json` once the
-plan is settled and commit it with the plan: `[{"name":"api","files":["src/a.ts"],"req":["R1"],"task":"..."}]`.
-No manifest for a single slice.
+For 2+ parallel-compatible slices, commit `docs/specs/<plan>.chunks.json` with the plan:
+`[{"name":"api","files":["src/a.ts"],"req":["R1"],"task":"..."}]`. None for a single slice.
 
 ## Lanes
 
@@ -221,8 +221,8 @@ not finished. Runs idle for 7 days are abandoned automatically at session start.
 
 `close` runs `flow-status.sh` and refuses (exit 5) on findings from this run:
 implements with no later review, runs left open. Repo-wide backlog, a missing grill
-verdict and changes no lane produced are NOTEs, not blockers. Run it before telling
-the user you are done; `--force` closes anyway, deliberately.
+verdict and changes no lane produced are NOTEs. Run it before saying you are done;
+`--force` closes anyway.
 
 **Sign-off.** Add `## Sign-off` to the plan, one line per requirement, copied
 exactly, with pasted evidence:
