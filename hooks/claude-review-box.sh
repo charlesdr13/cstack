@@ -33,19 +33,22 @@ case "$tool" in
   *) deny "claude-reviewer is isolated to its review box: only Read, Grep and Glob are allowed." ;;
 esac
 
-# A box is a charles-review.* dir directly under the temp root (where
-# codex-run.sh's mktemp puts it) holding the marker. A marker anywhere else —
-# $HOME, a worktree — unlocks nothing. A path that does not resolve or does
-# not exist is a miss: "a missing path is denied".
+# A box is the nearest charles-review.* ancestor of the path that holds the
+# marker, wherever codex-run.sh's mktemp put it (TMPDIR may differ between the
+# two). The path is resolved first, so '..' and symlinks cannot climb out; a
+# marker in a dir not named charles-review.* — $HOME, a worktree — unlocks
+# nothing (a marked charles-review.* dir anywhere does unlock itself). A path that does not resolve or does not exist is a miss: "a missing
+# path is denied".
 in_box() {
-  local p="$1" resolved tmp box
+  local p="$1" d
   [ -n "$p" ] || return 1
-  resolved="$(realpath -m "$p" 2>/dev/null)" || return 1
-  [ -e "$resolved" ] || return 1
-  tmp="$(realpath -m "${TMPDIR:-/tmp}")"
-  case "$resolved" in "$tmp"/charles-review.*) ;; *) return 1 ;; esac
-  box="${resolved#"$tmp"/}"; box="$tmp/${box%%/*}"
-  [ -f "$box/.charles-review-box" ]
+  d="$(realpath -m "$p" 2>/dev/null)" || return 1
+  [ -e "$d" ] || return 1
+  while [ "$d" != "/" ]; do
+    case "${d##*/}" in charles-review.*) [ -f "$d/.charles-review-box" ]; return ;; esac
+    d="${d%/*}"; [ -n "$d" ] || d="/"
+  done
+  return 1
 }
 
 # file_path (Read), path (Grep/Glob), and an absolute glob pattern (Glob) are

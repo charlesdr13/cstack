@@ -273,6 +273,8 @@ check_plan() { # R9
   base_read "$rel" "$(jf .headRefOid)" || hold "cannot read plan $spec"
   reason="$(awk '/^```/ { f = !f; next } !f && /^merge: hold/ { sub(/^merge: hold[[:space:]:,-]*/, ""); print "H " $0; exit }' <<<"$BF")"
   [ -z "$reason" ] || hold "plan says merge: hold (${reason#H })"
+  # run-state.sh close refuses a plan with no Sign-off, which would strand the shipped run
+  grep -q '^## Sign-off$' <<<"$BF" || hold "plan $rel has no ## Sign-off section (add it before merging)"
 }
 
 INVOKED=""
