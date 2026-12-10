@@ -345,7 +345,10 @@ phase)
   flow="$(sed -n 's/^- flow: //p' "$d/RUN.md" | head -1)"
   if flow_ready "$flow"; then
     canonical="$(flow_match "$flow" "$phase")"
-    [ -n "$canonical" ] || echo "run-state.sh: WARN unmapped phase '$phase' for flow '$flow' — recording anyway" >&2
+    if [ -z "$canonical" ]; then
+      echo "run-state.sh: '$phase' is not a phase of the $flow flow; valid phases: $(jq -r --arg f "$flow" '.[$f].phases | keys_unsorted | join(", ")' "$FLOW_FILE")" >&2
+      exit 2
+    fi
   fi
   # insert under ## Phases so phases stay in order and items stay below
   tmp="$(mktemp)"
