@@ -350,6 +350,10 @@ phase)
       exit 2
     fi
   fi
+  if [ "${canonical:-}" = review ]; then
+    grep -qE '(^|; )open: [0-9]+[[:space:]]*$' <<<"${proof##*$'\n'}" || { echo "run-state.sh: review proof must end in '<verdict>; open: <n>'" >&2; exit 2; }
+    charles_has_worktree_implement "$DIR" "$(basename "$d")" || { echo "run-state.sh: dispatch the implement lane (cstack:claude-implementer) in a linked worktree before the review phase" >&2; exit 2; }
+  fi
   # insert under ## Phases so phases stay in order and items stay below
   tmp="$(mktemp)"
   awk -v p="- [$(date -u +%H:%M)Z] ${phase}" -v pr="$proof" '
