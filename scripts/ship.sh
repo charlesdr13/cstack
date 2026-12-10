@@ -305,13 +305,25 @@ check_workflows_and_paths() { # R6 + R7
     done < <(named_paths <<<"$BF")
   done <<<"$LIST"
   # R6
+  # default-deny: a root .charles.toml edit passes only when every changed line is blank, a comment or a *_timeout key
+  toml_timeout_only() {
+    local patch line
+    [ "$(jq -r --arg f "$1" '.[] | select(.filename==$f) | .status' <<<"$FILES")" = modified ] || return 1
+    patch="$(jq -r --arg f "$1" '.[] | select(.filename==$f) | .patch // empty' <<<"$FILES")"
+    [ -n "$patch" ] || return 1
+    while IFS= read -r line; do
+      case "$line" in [+-]*) ;; *) continue ;; esac
+      line="${line:1}"
+      [[ "$line" =~ ^[[:space:]]*(#.*)?$ || "$line" =~ ^[A-Za-z0-9_]*_timeout[[:space:]]*=[[:space:]]*[0-9]+[[:space:]]*(#.*)?$ ]] || return 1
+    done <<<"$patch"
+  }
   extra="$(am_arr risky_paths <"$CFG" | paste -sd'|' -)"
   risky_re='(^|/)migrations?/|(^|/)supabase/|schema\.prisma$|\.sql$|auth|billing|payment|^\.github/|\.tf$|(^|/)(k8s|flux|helm|charts)/|(^|/)\.env|(^|/)\.charles\.toml$|(^|/)CODEOWNERS$'
   [ -n "$extra" ] && risky_re="$risky_re|$extra"
   grep -E "$risky_re" </dev/null >/dev/null 2>&1; [ $? -eq 2 ] && hold "bad config: risky_paths"
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    if grep -qiE "$risky_re" <<<"$f"; then hold "risky path: $f"; fi
+    if grep -qiE "$risky_re" <<<"$f" && ! { [ "$f" = .charles.toml ] && { [ -z "$extra" ] || ! grep -qiE "$extra" <<<"$f"; } && toml_timeout_only "$f"; }; then hold "risky path: $f"; fi
     while IFS= read -r cand; do
       [ -n "$cand" ] || continue
       hit=""
