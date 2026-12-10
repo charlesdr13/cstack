@@ -957,8 +957,8 @@ for ((r11_n=1; r11_n<${#r11_a}; r11_n++)); do
   if [[ "$r11_b" != "$r11_candidate"* ]]; then r11_prefix="$r11_candidate"; break; fi
 done
 cp "$R11/.charles/runs/$r11_b/RUN.md" "$R11/r11-beta.before"
-r11_phase_out="$(bash "$RS" phase "$R11" "selected phase" --run "$r11_prefix" 2>&1)"; r11_phase_rc=$?
-if [ "$r11_phase_rc" -eq 0 ] && grep -qF 'selected phase' "$R11/.charles/runs/$r11_a/RUN.md" \
+r11_phase_out="$(bash "$RS" phase "$R11" "plan selected phase" --run "$r11_prefix" 2>&1)"; r11_phase_rc=$?
+if [ "$r11_phase_rc" -eq 0 ] && grep -qF 'plan selected phase' "$R11/.charles/runs/$r11_a/RUN.md" \
   && cmp -s "$R11/.charles/runs/$r11_b/RUN.md" "$R11/r11-beta.before"; then
   echo "  PASS  phase prefix writes only to the selected run"; pass=$((pass+1))
 else
@@ -1109,7 +1109,7 @@ done
 ) &
 race_spec_pid=$!
 (
-  bash "$RS" phase "$RACESTATE" "serialized phase" --run "$race_run" > "$RACESTATE/phase.out" 2>&1
+  bash "$RS" phase "$RACESTATE" "plan serialized phase" --run "$race_run" > "$RACESTATE/phase.out" 2>&1
   printf '%s\n' "$?" > "$RACESTATE/phase.rc"
   : > "$RACESTATE/phase.done"
 ) &
@@ -1125,7 +1125,7 @@ wait "$race_phase_pid" 2>/dev/null
 if [ "$race_ready" -eq 1 ] && [ "$race_waiting" -eq 1 ] \
   && [ "$(cat "$RACESTATE/spec.rc" 2>/dev/null)" = 0 ] \
   && [ "$(cat "$RACESTATE/phase.rc" 2>/dev/null)" = 0 ] \
-  && grep -qF 'serialized phase' "$RACESTATE/.charles/runs/$race_run/RUN.md" \
+  && grep -qF 'plan serialized phase' "$RACESTATE/.charles/runs/$race_run/RUN.md" \
   && grep -qF -- '- spec: docs/specs/race.md' "$RACESTATE/.charles/runs/$race_run/RUN.md"; then
   echo "  PASS  spec binding serializes with concurrent phase writes"; pass=$((pass+1))
 else
@@ -1506,11 +1506,11 @@ rm -f "$REQWT/lane-ran"
 req_wt_out="$(PATH="$REQWT/bin:$PATH" CHARLES_STATE_DIR="$REQWT/state" \
   CHARLES_LANE_MARKER="$REQWT/lane-ran" bash "$RUN_SH" --lane implement --dir "$REQWT/worktree" \
   --run open-run --no-fallback --timeout 2 "scope" 2>&1)"; req_wt_rc=$?
-wt_state_out="$(bash "$RS" phase "$REQWT/worktree" "worktree state phase" --run open-run 2>&1)"; wt_state_rc=$?
+wt_state_out="$(bash "$RS" phase "$REQWT/worktree" "plan worktree state phase" --run open-run 2>&1)"; wt_state_rc=$?
 if [ "$req_wt_rc" -eq 2 ] && grep -qF 'docs/specs/plan.md' <<<"$req_wt_out" \
   && [ ! -s "$REQWT/worktree/.charles/dispatches.jsonl" ] && [ ! -e "$REQWT/lane-ran" ] \
-  && [ "$wt_state_rc" -eq 0 ] && grep -qF 'worktree state phase' "$REQWT/main/.charles/runs/open-run/RUN.md" \
-  && ! grep -qF 'worktree state phase' "$REQWT/worktree/.charles/runs/open-run/RUN.md" 2>/dev/null; then
+  && [ "$wt_state_rc" -eq 0 ] && grep -qF 'plan worktree state phase' "$REQWT/main/.charles/runs/open-run/RUN.md" \
+  && ! grep -qF 'plan worktree state phase' "$REQWT/worktree/.charles/runs/open-run/RUN.md" 2>/dev/null; then
   echo "  PASS  worktree run-state and codex-run select the main repo run"; pass=$((pass+1))
 else
   echo "  FAIL  worktree selectors must honor the main repo open run (codex=$req_wt_rc state=$wt_state_rc)"; fail=$((fail+1))
@@ -1644,9 +1644,9 @@ if [ "$req_rc" -eq 0 ] \
 else
   echo "  FAIL  codex-run must accept a unique mid-id substring (rc=$req_rc)"; fail=$((fail+1))
 fi
-state_sub_out="$(CHARLES_RUN= bash "$RS" phase "$REQAMB" "mid-id phase" --run alpha-20260821 2>&1)"; state_sub_rc=$?
-if [ "$state_sub_rc" -eq 0 ] && grep -qF 'mid-id phase' "$REQAMB/.charles/runs/run-alpha-20260821/RUN.md" \
-  && ! grep -qF 'mid-id phase' "$REQAMB/.charles/runs/run-beta-20260821/RUN.md"; then
+state_sub_out="$(CHARLES_RUN= bash "$RS" phase "$REQAMB" "plan mid-id phase" --run alpha-20260821 2>&1)"; state_sub_rc=$?
+if [ "$state_sub_rc" -eq 0 ] && grep -qF 'plan mid-id phase' "$REQAMB/.charles/runs/run-alpha-20260821/RUN.md" \
+  && ! grep -qF 'plan mid-id phase' "$REQAMB/.charles/runs/run-beta-20260821/RUN.md"; then
   echo "  PASS  mid-id substring selects a unique run in run-state"; pass=$((pass+1))
 else
   echo "  FAIL  run-state must accept a unique mid-id substring (rc=$state_sub_rc)"; fail=$((fail+1))
@@ -1673,13 +1673,13 @@ printf '# Run run-target\n\n- flow: feature\n- spec: docs/specs/target.md\n\n## 
   > "$REQEXACT/.charles/runs/run-target/RUN.md"
 printf '# Run prefix-run-target-suffix\n\n- flow: feature\n- spec: docs/specs/other.md\n\n## Phases\n\n## Open items\n\n## Rollback\n\n' \
   > "$REQEXACT/.charles/runs/prefix-run-target-suffix/RUN.md"
-exact_state_out="$(CHARLES_RUN= bash "$RS" phase "$REQEXACT" "exact target" --run run-target 2>&1)"; exact_state_rc=$?
+exact_state_out="$(CHARLES_RUN= bash "$RS" phase "$REQEXACT" "plan exact target" --run run-target 2>&1)"; exact_state_rc=$?
 exact_codex_out="$(CHARLES_RUN= PATH="$REQEXACT/bin:$PATH" CHARLES_STATE_DIR="$REQEXACT/state" \
   bash "$RUN_SH" --lane implement --dir "$REQEXACT" --run run-target --req R1 \
   --no-fallback --timeout 2 "scope" 2>&1)"; exact_codex_rc=$?
 if [ "$exact_state_rc" -eq 0 ] && [ "$exact_codex_rc" -eq 0 ] \
-  && grep -qF 'exact target' "$REQEXACT/.charles/runs/run-target/RUN.md" \
-  && ! grep -qF 'exact target' "$REQEXACT/.charles/runs/prefix-run-target-suffix/RUN.md"; then
+  && grep -qF 'plan exact target' "$REQEXACT/.charles/runs/run-target/RUN.md" \
+  && ! grep -qF 'plan exact target' "$REQEXACT/.charles/runs/prefix-run-target-suffix/RUN.md"; then
   echo "  PASS  exact full id wins over a longer matching substring in both selectors"; pass=$((pass+1))
 else
   echo "  FAIL  exact full id must win over a longer matching substring (run-state=$exact_state_rc codex=$exact_codex_rc)"; fail=$((fail+1))
@@ -2357,17 +2357,19 @@ fi
 
 UNKNOWN="$BOX/flow-unknown"; mkdir -p "$UNKNOWN"
 bash "$RS" init "$UNKNOWN" debug "unknown phase" >/dev/null 2>&1
-unknown_stdout="$(bash "$RS" phase "$UNKNOWN" "mystery-step" 2>"$UNKNOWN/phase.err")"
+bash "$RS" phase "$UNKNOWN" "green" >/dev/null 2>"$UNKNOWN/phase.err"; unknown_rc=$?
 unknown_show="$(bash "$RS" show "$UNKNOWN" 2>/dev/null)"
-if grep -qi 'WARN.*unmapped' "$UNKNOWN/phase.err"; then
-  echo "  PASS  unknown phase warns on stderr"; pass=$((pass+1))
+if [ "$unknown_rc" -eq 2 ] \
+  && [ "$(wc -l <"$UNKNOWN/phase.err")" -eq 1 ] \
+  && grep -q "'green' is not a phase of the debug flow; valid phases: diagnose, explore, plan, implement, review, verify, ship" "$UNKNOWN/phase.err"; then
+  echo "  PASS  phase outside the flow is refused with the valid phases"; pass=$((pass+1))
 else
-  echo "  FAIL  unknown phase should warn on stderr"; fail=$((fail+1))
+  echo "  FAIL  phase outside the flow must be refused (rc=$unknown_rc)"; fail=$((fail+1))
 fi
-if grep -q 'mystery-step' <<<"$unknown_stdout$unknown_show"; then
-  echo "  PASS  unknown phase is still recorded"; pass=$((pass+1))
+if ! grep -q 'green' <<<"$unknown_show"; then
+  echo "  PASS  refused phase is not recorded"; pass=$((pass+1))
 else
-  echo "  FAIL  unknown phase should still be recorded"; fail=$((fail+1))
+  echo "  FAIL  refused phase must not be recorded"; fail=$((fail+1))
 fi
 
 TERMINAL="$BOX/flow-terminal"; mkdir -p "$TERMINAL"
@@ -6119,10 +6121,10 @@ if [ "$a4_multi_rc" -eq 2 ] \
 else
   echo "  FAIL  mutating run-state verb must name both ambiguous runs (rc=$a4_multi_rc): $a4_multi_out"; fail=$((fail+1))
 fi
-a4_selected_out="$(bash "$RS" phase "$A4" "selected phase" --run run-a 2>&1)"; a4_selected_rc=$?
+a4_selected_out="$(bash "$RS" phase "$A4" "plan selected phase" --run run-a 2>&1)"; a4_selected_rc=$?
 if [ "$a4_selected_rc" -eq 0 ] \
-  && grep -qF 'selected phase' "$A4/.charles/runs/run-a/RUN.md" \
-  && ! grep -qF 'selected phase' "$A4/.charles/runs/run-b/RUN.md"; then
+  && grep -qF 'plan selected phase' "$A4/.charles/runs/run-a/RUN.md" \
+  && ! grep -qF 'plan selected phase' "$A4/.charles/runs/run-b/RUN.md"; then
   echo "  PASS  mutating run-state verb succeeds with --run"; pass=$((pass+1))
 else
   echo "  FAIL  --run must select only the requested run (rc=$a4_selected_rc): $a4_selected_out"; fail=$((fail+1))
@@ -6130,8 +6132,8 @@ fi
 A4_SINGLE="$BOX/a4-single"; mkdir -p "$A4_SINGLE/.charles/runs/only-run"
 printf '# Run only-run\n\n- flow: feature\n\n## Phases\n\n## Open items\n\n## Rollback\n\n' \
   > "$A4_SINGLE/.charles/runs/only-run/RUN.md"
-a4_single_out="$(bash "$RS" phase "$A4_SINGLE" "single open phase" 2>&1)"; a4_single_rc=$?
-if [ "$a4_single_rc" -eq 0 ] && grep -qF 'single open phase' "$A4_SINGLE/.charles/runs/only-run/RUN.md"; then
+a4_single_out="$(bash "$RS" phase "$A4_SINGLE" "plan single open phase" 2>&1)"; a4_single_rc=$?
+if [ "$a4_single_rc" -eq 0 ] && grep -qF 'plan single open phase' "$A4_SINGLE/.charles/runs/only-run/RUN.md"; then
   echo "  PASS  mutating run-state verb keeps the single-open-run behavior"; pass=$((pass+1))
 else
   echo "  FAIL  one open run must still accept the mutating verb (rc=$a4_single_rc): $a4_single_out"; fail=$((fail+1))
