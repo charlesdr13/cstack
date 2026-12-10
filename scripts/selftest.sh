@@ -2372,6 +2372,30 @@ else
   echo "  FAIL  refused phase must not be recorded"; fail=$((fail+1))
 fi
 
+RVG="$BOX/flow-review-gate"; mkdir -p "$RVG"
+rvg_id="$(bash "$RS" init "$RVG" feature "review gate")"
+rvg_try() { bash "$RS" phase "$RVG" review "$1" >/dev/null 2>"$RVG/err"; echo $?; }
+rvg_bad="$(rvg_try 'PASS; open: 0')"
+if [ "$rvg_bad" -eq 2 ] && [ "$(wc -l <"$RVG/err")" -eq 1 ] && grep -q 'cstack:claude-implementer' "$RVG/err" \
+  && ! grep -q '\] review' "$RVG/.charles/runs/$rvg_id/RUN.md"; then
+  echo "  PASS  review phase is refused without a worktree implement receipt"; pass=$((pass+1))
+else
+  echo "  FAIL  review phase must be refused without a worktree implement receipt (rc=$rvg_bad)"; fail=$((fail+1))
+fi
+jq -nc --arg r "$rvg_id" '{event:"end",lane:"implement",rc:0,flow_run_id:$r,run:"im",dir:"/rvg-gone-wt"}' >> "$RVG/.charles/dispatches.jsonl"
+rvg_fmt="$(rvg_try 'PASS; open 0 (notes)')"
+if [ "$rvg_fmt" -eq 2 ] && grep -q '<verdict>; open: <n>' "$RVG/err" && ! grep -q '\] review' "$RVG/.charles/runs/$rvg_id/RUN.md"; then
+  echo "  PASS  review proof without a trailing open: <n> is refused"; pass=$((pass+1))
+else
+  echo "  FAIL  review proof must end in open: <n> (rc=$rvg_fmt)"; fail=$((fail+1))
+fi
+rvg_ok="$(rvg_try 'PASS; open: 0')"
+if [ "$rvg_ok" -eq 0 ] && grep -q '\] review' "$RVG/.charles/runs/$rvg_id/RUN.md"; then
+  echo "  PASS  review phase records with a receipt and a well-formed proof"; pass=$((pass+1))
+else
+  echo "  FAIL  review phase must record with a receipt and good proof (rc=$rvg_ok)"; fail=$((fail+1))
+fi
+
 TERMINAL="$BOX/flow-terminal"; mkdir -p "$TERMINAL"
 bash "$RS" init "$TERMINAL" feature "terminal phase" >/dev/null 2>&1
 bash "$RS" phase "$TERMINAL" verify >/dev/null 2>&1
@@ -5158,7 +5182,8 @@ nm_case() { # <name> <with_remote> <review proof, empty = no review phase> <veri
     [ "$2" = 1 ] && git remote add no-mistakes https://example.invalid/x.git ) >/dev/null 2>&1
   CHARLES_STATE_DIR="$st" bash "$RS" init "$d" feature "nm $1" >/dev/null 2>&1
   CHARLES_STATE_DIR="$st" bash "$RS" phase "$d" implement "1 file changed" >/dev/null 2>&1
-  [ -n "$3" ] && CHARLES_STATE_DIR="$st" bash "$RS" phase "$d" review "$3" >/dev/null 2>&1
+  jq -nc --arg r "$(basename "$(ls -d "$d"/.charles/runs/*/ | head -1)")" '{event:"end",lane:"implement",rc:0,flow_run_id:$r,run:"nm-im",dir:"/nm-gone-wt"}' >> "$d/.charles/dispatches.jsonl"
+  [ -n "$3" ] && CHARLES_STATE_DIR="$st" bash "$RS" phase "$d" review "$3; open: 0" >/dev/null 2>&1
   CHARLES_STATE_DIR="$st" bash "$RS" phase "$d" verify "$4" >/dev/null 2>&1
   printf '{"ts":"%s","lane":"implement","engine":"luna","model":"m","rc":0,"run":"/nm","task":"t"}\n' \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$d/.charles/dispatches.jsonl"
@@ -6401,9 +6426,9 @@ ship_new() { # fresh repo + run + config + gh state
   cp "$BOX/ship-gh" "$S/bin/gh"
   printf '# plan\n\nmerge: go\n\n## Sign-off\n\n- [x] fixture\n' > "$S/repo/docs/specs/p.md"
   RUNID="$(bash "$RS" init "$S/repo" feature g --spec docs/specs/p.md)"; RUNMD="$S/repo/.charles/runs/$RUNID/RUN.md"
+  jq -nc --arg r "$RUNID" --arg d "$S/gone-wt" '{event:"end",lane:"implement",rc:0,flow_run_id:$r,run:"im-1",dir:$d}' >> "$S/repo/.charles/dispatches.jsonl"
   bash "$RS" phase "$S/repo" --run "$RUNID" review "PASS; open: 0" >/dev/null 2>&1
   jq -nc --arg r "$RUNID" '{event:"end",lane:"review",rc:0,flow_run_id:$r,run:"rv-1"}' >> "$S/repo/.charles/dispatches.jsonl"
-  jq -nc --arg r "$RUNID" --arg d "$S/gone-wt" '{event:"end",lane:"implement",rc:0,flow_run_id:$r,run:"im-1",dir:$d}' >> "$S/repo/.charles/dispatches.jsonl"
   printf 'enabled = true\n# comment\nallow = ["example-org/*"]\n' > "$S/cfg/cstack/automerge.toml"
   jq -n '{state:"OPEN",isDraft:false,isCrossRepository:false,author:{login:"me"},reviewDecision:"",baseRefName:"main",headRefOid:"abc123",mergeStateStatus:"CLEAN",mergeCommit:null,
     statusCheckRollup:[{__typename:"CheckRun",status:"COMPLETED",conclusion:"SUCCESS",name:"selftest",workflowName:"ci"},{__typename:"CheckRun",status:"COMPLETED",conclusion:"SKIPPED",name:"opt",workflowName:"ci"},{__typename:"StatusContext",state:"SUCCESS",context:"vercel"}]}' > "$S/pr.json"
@@ -6617,9 +6642,10 @@ ship_new blip; touch "$S/view.fail_once"; ship_case "one failed PR read is retri
 # R9 plan binding
 ship_new r9a; echo '[{"filename":"src/app.txt"}]' > "$S/files.json"; ship_case "PR without the run's spec holds" "HOLD: PR is not this run's" 1
 ship_new r9b; bash "$RS" init "$S/repo" feature nospec >/dev/null; bash "$RS" close "$S/repo" x --run "$RUNID" --force >/dev/null 2>&1
-NS="$(ls -1 "$S/repo/.charles/runs" | grep -v "$RUNID")"; bash "$RS" phase "$S/repo" --run "$NS" review "PASS; open: 0" >/dev/null 2>&1
-jq -nc --arg r "$NS" '{event:"end",lane:"review",rc:0,flow_run_id:$r,run:"rv-ns"}' >> "$S/repo/.charles/dispatches.jsonl"
+NS="$(ls -1 "$S/repo/.charles/runs" | grep -v "$RUNID")"
 jq -nc --arg r "$NS" --arg d "$S/gone-wt" '{event:"end",lane:"implement",rc:0,flow_run_id:$r,run:"im-ns",dir:$d}' >> "$S/repo/.charles/dispatches.jsonl"
+bash "$RS" phase "$S/repo" --run "$NS" review "PASS; open: 0" >/dev/null 2>&1
+jq -nc --arg r "$NS" '{event:"end",lane:"review",rc:0,flow_run_id:$r,run:"rv-ns"}' >> "$S/repo/.charles/dispatches.jsonl"
 ship_case "run with no spec holds" "HOLD: no plan bound" 1 --run "$NS"
 ship_new r9c; printf '# plan\n\nmerge: hold show the client first\n' > "$S/repo/docs/specs/p.md"; ship_case "plan merge: hold holds with the reason" "HOLD: plan says merge: hold (show the client first)" 1
 ship_new r9e; printf '# plan\n\nmerge: go\n' > "$S/repo/docs/specs/p.md"; ship_case "plan with no Sign-off section holds" "HOLD: plan docs/specs/p.md has no ## Sign-off section (add it before merging)" 1

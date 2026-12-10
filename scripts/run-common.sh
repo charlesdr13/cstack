@@ -29,3 +29,19 @@ charles_in_repo() {
   done < <(printf '%s\n' "$1"; git -C "$1" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
   return 1
 }
+
+# True when run $2 under run root $1 has an implement-lane end receipt (rc 0) from a
+# linked worktree, or from a gone dir that is not the run root.
+charles_has_worktree_implement() {
+  local DIR="$1" RUN="$2" d ok=""
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    if [ -d "$d" ]; then
+      [ "$(cd "$d" && pwd -P)" = "$DIR" ] && continue
+      [ "$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null)" != "$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ] && ok=1
+    else
+      [ "$d" = "$DIR" ] || ok=1
+    fi
+  done < <(jq -rR --arg r "$RUN" 'fromjson? | select(.event=="end" and .lane=="implement" and .rc==0 and .flow_run_id==$r) | .dir // empty' "$DIR/.charles/dispatches.jsonl" 2>/dev/null)
+  [ -n "$ok" ]
+}

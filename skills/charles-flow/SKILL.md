@@ -39,9 +39,9 @@ Feature, debug, polish and fast-flow run the loop below; each command says only 
    `docs/specs/YYYY-MM-DD-<topic>.md`, as checkable requirements (see Plans); no
    separate implementation plan.
 3. **Open the run.** `run-state.sh init "$(pwd)" <flow> "<goal>" --spec docs/specs/<plan>.md`.
-4. **Implement.** Small, obvious edits: do them yourself. Anything bigger goes to
-   implement lanes, one per disjoint slice, in parallel worktrees when there are
-   2 or more (see Parallel). Dispatch with `--req <IDs>`.
+4. **Implement.** Always through the implement lane (`cstack:claude-implementer`) in a
+   linked worktree, one per disjoint slice, in parallel worktrees when there are
+   2 or more (see Parallel). Dispatch with `--req <IDs>`. `phase review` is refused without it.
 5. **Review once.** One isolated review per run after the last implement, never one
    per lane (plus one per fix slice, below). A GAPS verdict that only asks for more
    tests becomes a `DEFERRED` item. Never feed the reviewer the implementer's output.
@@ -64,7 +64,7 @@ Feature, debug, polish and fast-flow run the loop below; each command says only 
    it. The plan says `merge: hold <reason>` if told not to merge yet, to show someone
    first, or the repo is theirs. No-mistakes repos keep their own path.
 
-Record `run-state.sh phase` at implement, review (`<verdict>; open: <n>`: unfixed Critical plus
+Record `run-state.sh phase` at implement, review (proof must end `<verdict>; open: <n>`, else refused: unfixed Critical plus
 unfixed proven Required) and verify (the green run), with real output (`47 passed, 0 failed`).
 A discovery you cannot finish now is `run-state.sh defer "$(pwd)" "<text>"`, not a dispatch.
 

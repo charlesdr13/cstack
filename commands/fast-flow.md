@@ -24,8 +24,8 @@ SCRIPTS="$(dirname "$(readlink -f "$(command -v codex-run)")")"
    requirements, scope, green command. Open the run:
    `"$SCRIPTS/run-state.sh" init "$(pwd)" fast "<goal>" --spec docs/specs/<plan>.md`.
    No `.chunks.json`; if it needs 2+ chunks, route to `:feature`.
-4. **Implement.** A small obvious edit: do it yourself. Otherwise one lane in a
-   worktree (`treehouse get --lease --lease-holder fast-flow`, or
+4. **Implement.** Always one implement lane (`cstack:claude-implementer`; `run-state.sh phase review`
+   is refused without its worktree receipt) in a worktree (`treehouse get --lease --lease-holder fast-flow`, or
    `git worktree add .claude/worktrees/fast-<ts> HEAD`), via a Bash call with
    `run_in_background: true`, no `--run` (the worktree has no run directory):
    `CHARLES_FAST_MODE=1 codex-run --lane implement --dir "$WT" --plan "$(pwd)/<plan>" --req <all R IDs> --timeout 2700 "<brief naming ponytail>"`.
@@ -48,7 +48,7 @@ SCRIPTS="$(dirname "$(readlink -f "$(command -v codex-run)")")"
    No-mistakes repos keep their own path.
    At most two implement/review/green cycles, then a `FAILED` item and a report.
 
-Record `run-state.sh phase` at implement, review (`<verdict>; open: <n>`, unfixed Critical plus unfixed proven Required) and verify (the green run). Any lane failure,
+Record `run-state.sh phase` at implement, review (proof must end `<verdict>; open: <n>`, else refused; unfixed Critical plus unfixed proven Required) and verify (the green run). Any lane failure,
 non-zero `verify-receipt.sh`, or review exit 3 records
 `"$SCRIPTS/run-state.sh" item "$(pwd)" FAILED "<what failed>"` and stops; never
 rescue a failed lane inline. Never pass `--fast` or `--effort` to a luna lane
