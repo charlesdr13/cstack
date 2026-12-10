@@ -6401,6 +6401,7 @@ ship_new() { # fresh repo + run + config + gh state
   RUNID="$(bash "$RS" init "$S/repo" feature g --spec docs/specs/p.md)"; RUNMD="$S/repo/.charles/runs/$RUNID/RUN.md"
   bash "$RS" phase "$S/repo" --run "$RUNID" review "PASS; open: 0" >/dev/null 2>&1
   jq -nc --arg r "$RUNID" '{event:"end",lane:"review",rc:0,flow_run_id:$r,run:"rv-1"}' >> "$S/repo/.charles/dispatches.jsonl"
+  jq -nc --arg r "$RUNID" --arg d "$S/gone-wt" '{event:"end",lane:"implement",rc:0,flow_run_id:$r,run:"im-1",dir:$d}' >> "$S/repo/.charles/dispatches.jsonl"
   printf 'enabled = true\n# comment\nallow = ["example-org/*"]\n' > "$S/cfg/cstack/automerge.toml"
   jq -n '{state:"OPEN",isDraft:false,isCrossRepository:false,author:{login:"me"},reviewDecision:"",baseRefName:"main",headRefOid:"abc123",mergeStateStatus:"CLEAN",mergeCommit:null,
     statusCheckRollup:[{__typename:"CheckRun",status:"COMPLETED",conclusion:"SUCCESS",name:"selftest",workflowName:"ci"},{__typename:"CheckRun",status:"COMPLETED",conclusion:"SKIPPED",name:"opt",workflowName:"ci"},{__typename:"StatusContext",state:"SUCCESS",context:"vercel"}]}' > "$S/pr.json"
@@ -6417,6 +6418,17 @@ ship_review_cases() {
   ship_new rvr; jq -nc --arg r "$RUNID" '{event:"end",lane:"review",rc:1,flow_run_id:$r,run:"rv-2"}' >> "$S/repo/.charles/dispatches.jsonl"
   bash "$RS" phase "$S/repo" --run "$RUNID" review "PASS; open: 0" >/dev/null 2>&1
   ship_case "a failed reviewer receipt does not count" "HOLD: review not from the reviewer lane (1 receipts for 2 reviews)" 1
+  ship_new imn; jq -c 'select(.lane!="implement")' "$S/repo/.charles/dispatches.jsonl" > "$S/d" && mv "$S/d" "$S/repo/.charles/dispatches.jsonl"
+  ship_case "no implement receipt holds" "HOLD: no implement-lane receipt from a worktree" 1
+  ship_new imm; jq -c 'if .lane=="implement" then .dir=$d else . end' --arg d "$S/repo" "$S/repo/.charles/dispatches.jsonl" > "$S/d" && mv "$S/d" "$S/repo/.charles/dispatches.jsonl"
+  ship_case "an implement receipt from the run root holds" "HOLD: no implement-lane receipt from a worktree" 1
+  ship_new imr; git init -q "$S/mc" && git -C "$S/mc" -c user.name=t -c user.email=t@t commit -q --allow-empty -m i && git -C "$S/mc" worktree add -q "$S/lw" -b lw
+  jq -c 'if .lane=="implement" then .dir=$d else . end' --arg d "$S/mc" "$S/repo/.charles/dispatches.jsonl" > "$S/d" && mv "$S/d" "$S/repo/.charles/dispatches.jsonl"
+  ship_case "an implement receipt from a main checkout holds" "HOLD: no implement-lane receipt from a worktree" 1
+  git init -q --separate-git-dir="$S/sg" "$S/sw"; jq -c 'if .lane=="implement" then .dir=$d else . end' --arg d "$S/sw" "$S/repo/.charles/dispatches.jsonl" > "$S/d" && mv "$S/d" "$S/repo/.charles/dispatches.jsonl"
+  ship_case "an implement receipt from a separate-git-dir checkout holds" "HOLD: no implement-lane receipt from a worktree" 1
+  jq -c 'if .lane=="implement" then .dir=$d else . end' --arg d "$S/lw" "$S/repo/.charles/dispatches.jsonl" > "$S/d" && mv "$S/d" "$S/repo/.charles/dispatches.jsonl"
+  ship_case "an implement receipt from a linked worktree passes" "MERGE abc123" 0
 }
 pr_set() { jq "$1" "$S/pr.json" > "$S/t.json" && mv "$S/t.json" "$S/pr.json"; }
 ship_put() { echo "$1" >> "$S/tree.paths"; jq -n --arg c "$(printf '%s\n' "$2" | base64 -w0)" '{type:"file",encoding:"base64",content:$c}' > "$S/contents/${1//\//_}"; }
@@ -6605,6 +6617,7 @@ ship_new r9a; echo '[{"filename":"src/app.txt"}]' > "$S/files.json"; ship_case "
 ship_new r9b; bash "$RS" init "$S/repo" feature nospec >/dev/null; bash "$RS" close "$S/repo" x --run "$RUNID" --force >/dev/null 2>&1
 NS="$(ls -1 "$S/repo/.charles/runs" | grep -v "$RUNID")"; bash "$RS" phase "$S/repo" --run "$NS" review "PASS; open: 0" >/dev/null 2>&1
 jq -nc --arg r "$NS" '{event:"end",lane:"review",rc:0,flow_run_id:$r,run:"rv-ns"}' >> "$S/repo/.charles/dispatches.jsonl"
+jq -nc --arg r "$NS" --arg d "$S/gone-wt" '{event:"end",lane:"implement",rc:0,flow_run_id:$r,run:"im-ns",dir:$d}' >> "$S/repo/.charles/dispatches.jsonl"
 ship_case "run with no spec holds" "HOLD: no plan bound" 1 --run "$NS"
 ship_new r9c; printf '# plan\n\nmerge: hold show the client first\n' > "$S/repo/docs/specs/p.md"; ship_case "plan merge: hold holds with the reason" "HOLD: plan says merge: hold (show the client first)" 1
 ship_new r9e; printf '# plan\n\nmerge: go\n' > "$S/repo/docs/specs/p.md"; ship_case "plan with no Sign-off section holds" "HOLD: plan docs/specs/p.md has no ## Sign-off section (add it before merging)" 1
