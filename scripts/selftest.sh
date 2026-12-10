@@ -6668,6 +6668,8 @@ jq -nc --arg r "$NS" '{event:"end",lane:"review",rc:0,flow_run_id:$r,run:"rv-ns"
 ship_case "run with no spec holds" "HOLD: no plan bound" 1 --run "$NS"
 ship_new r9c; printf '# plan\n\nmerge: hold show the client first\n' > "$S/repo/docs/specs/p.md"; ship_case "plan merge: hold holds with the reason" "HOLD: plan says merge: hold (show the client first)" 1
 ship_new r9e; printf '# plan\n\nmerge: go\n' > "$S/repo/docs/specs/p.md"; ship_case "plan with no Sign-off section holds" "HOLD: plan docs/specs/p.md has no ## Sign-off section (add it before merging)" 1
+ship_new r9f; printf '# plan\n\nmerge: go\n\n## Sign-off\n\n- [x] a\n- [ ] b\n' > "$S/repo/docs/specs/p.md"; ship_case "unticked Sign-off box holds" "HOLD: plan docs/specs/p.md has an unticked ## Sign-off box (tick it before merging)" 1
+ship_new r9g; printf '# plan\n\n- [ ] outside\n\n## Sign-off\n\n- [x] a\n\n## Notes\n\n- [ ] later\n' > "$S/repo/docs/specs/p.md"; ship_case "unticked box outside Sign-off does not hold" "MERGE abc123" 0
 ship_new r9d; printf '# plan\n\n```\nmerge: hold inside a fence\n```\n\n## Sign-off\n\n- [x] x\n' > "$S/repo/docs/specs/p.md"; ship_case "merge: hold inside a fence is ignored" "MERGE abc123" 0
 
 # R14 public repo names no private repository

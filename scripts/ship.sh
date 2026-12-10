@@ -277,6 +277,7 @@ check_plan() { # R9
   [ -z "$reason" ] || hold "plan says merge: hold (${reason#H })"
   # run-state.sh close refuses a plan with no Sign-off, which would strand the shipped run
   grep -q '^## Sign-off$' <<<"$BF" || hold "plan $rel has no ## Sign-off section (add it before merging)"
+  sed -n '/^## Sign-off$/,/^## /p' <<<"$BF" | grep -q '^- \[ \] ' && hold "plan $rel has an unticked ## Sign-off box (tick it before merging)"
 }
 
 INVOKED=""
