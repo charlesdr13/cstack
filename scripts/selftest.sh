@@ -2396,6 +2396,25 @@ else
   echo "  FAIL  review phase must record with a receipt and good proof (rc=$rvg_ok)"; fail=$((fail+1))
 fi
 
+# the gate holds for a receipt whose dir is the run root, and for a suffixed phase name
+RVR="$BOX/flow-review-root"; mkdir -p "$RVR"
+rvr_id="$(bash "$RS" init "$RVR" feature "review gate root")"
+jq -nc --arg r "$rvr_id" --arg d "$(cd "$RVR" && pwd -P)" '{event:"end",lane:"implement",rc:0,flow_run_id:$r,run:"im",dir:$d}' >> "$RVR/.charles/dispatches.jsonl"
+rvr_err="$(bash "$RS" phase "$RVR" review 'PASS; open: 0' 2>&1 >/dev/null)"; rvr_rc=$?
+if [ "$rvr_rc" -eq 2 ] && [ -s "$RVR/.charles/dispatches.jsonl" ] && [ -f "$RVR/.charles/runs/$rvr_id/RUN.md" ] && [[ "$rvr_err" == *"linked worktree"* ]] && ! grep -q '\] review' "$RVR/.charles/runs/$rvr_id/RUN.md"; then
+  echo "  PASS  review phase is refused when the implement receipt is the run root"; pass=$((pass+1))
+else
+  echo "  FAIL  review phase must be refused for a run-root implement receipt (rc=$rvr_rc)"; fail=$((fail+1))
+fi
+RV2="$BOX/flow-review-two"; mkdir -p "$RV2"
+rv2_id="$(bash "$RS" init "$RV2" feature "review gate suffix")"
+rv2_err="$(bash "$RS" phase "$RV2" 'review 2' 'PASS; open: 0' 2>&1 >/dev/null)"; rv2_rc=$?
+if [ "$rv2_rc" -eq 2 ] && [ -f "$RV2/.charles/runs/$rv2_id/RUN.md" ] && [[ "$rv2_err" == *"linked worktree"* ]] && ! grep -q '\] review' "$RV2/.charles/runs/$rv2_id/RUN.md"; then
+  echo "  PASS  'review 2' is refused without a worktree implement receipt"; pass=$((pass+1))
+else
+  echo "  FAIL  'review 2' must be refused without a worktree implement receipt (rc=$rv2_rc)"; fail=$((fail+1))
+fi
+
 TERMINAL="$BOX/flow-terminal"; mkdir -p "$TERMINAL"
 bash "$RS" init "$TERMINAL" feature "terminal phase" >/dev/null 2>&1
 bash "$RS" phase "$TERMINAL" verify >/dev/null 2>&1

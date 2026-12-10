@@ -1,6 +1,6 @@
 ---
 name: charles-flow
-description: Use FIRST, before brainstorming, debugging or TDD skills, for any bug report, feature, UI pass, or build/fix-all request in a git repo, in Claude Code, Codex or Grok. Triggers include "parallel agents", "sonnet fleet", "you be the orchestrator and reviewer", "fix all of these", "sdr flagged", "use the flow", "dispatch a fleet". Plan, implement, one isolated review, green, sign-off, close. In Claude Code its own subagents explore and implement by default (codex, grok or omp only when asked); an isolated reviewer grades the diff against the plan and only findings a run proves get fixed. Not for small asks: a quick edit is just done.
+description: Use FIRST, before brainstorming, debugging or TDD skills, for any bug report, feature, UI pass, or build/fix-all request in a git repo, in Claude Code, Codex or Grok. Triggers include "parallel agents", "sonnet fleet", "you be the orchestrator and reviewer", "fix all of these", "sdr flagged", "use the flow", "dispatch a fleet". Plan, implement, one isolated review, green, sign-off, close. In Claude Code its own subagents explore and implement by default (codex, grok or omp only when asked); an isolated reviewer grades the diff against the plan and only findings a run proves get fixed. Auto-trigger skips small asks; an explicit /cstack:* command always runs the full loop.
 ---
 
 # The flow
@@ -8,7 +8,7 @@ description: Use FIRST, before brainstorming, debugging or TDD skills, for any b
 Default loop: **plan, implement, one isolated review, green, ship.** The orchestrator
 reads code and makes small edits itself; lanes are for breadth and parallelism.
 
-Small asks skip the flow; a small, low-risk bug fix takes the short path at the top of `commands/debug.md`. `SCRIPTS="$(dirname "$(readlink -f "$(command -v codex-run)")")"`
+When this skill auto-triggers, small asks skip the flow; an explicit `/cstack:*` command always runs the full loop (run-state init, worktree implement lane, one isolated review, verify, sign-off, ship). The one exception: `/cstack:debug` on a small, low-risk bug fix takes the short path at the top of `commands/debug.md`, which still opens and closes a run. `SCRIPTS="$(dirname "$(readlink -f "$(command -v codex-run)")")"`
 (no `codex-run` on PATH: stop, "run cstack's scripts/install-skills.sh"). No `.charles.toml`?
 Run `"$SCRIPTS/init-repo.sh" "$(pwd)"` (infers green), say so in one line, carry on.
 

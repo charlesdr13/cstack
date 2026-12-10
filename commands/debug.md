@@ -4,6 +4,8 @@ description: Debug flow — a short path for small low-risk fixes, else the lean
 
 Debug: $ARGUMENTS
 
+A named command always runs the full loop; the short path below is the one exception. It keeps its own size and risk limits, but it still opens a run (`run-state.sh init`) and closes it at the end.
+
 ## Small fix: the short path
 
 Every extra turn re-reads the whole context, so a small fix skips the paperwork.
@@ -16,18 +18,17 @@ helper counts as risky when any grepped caller is in one of those areas. It also
 needs `codex-run` on PATH and a `.charles.toml`; without either, use the full loop.
 Unsure whether it is risky: it is.
 
-1. Steps 1-3 below: one command red on the exact symptom, the cause confirmed
+1. With `SCRIPTS="$(dirname "$(readlink -f "$(command -v codex-run)")")"`, open the run: `"$SCRIPTS/run-state.sh" init "$(pwd)" debug "<goal>"`. Then steps 1-3 below: one command red on the exact symptom, the cause confirmed
    from source with `file:line`.
 2. Grep every caller, write the failing test and watch it fail, fix, re-run the
    loop until green.
-3. Run `"$SCRIPTS/green.sh" "$(pwd)"` once, at the end, with
-   `SCRIPTS="$(dirname "$(readlink -f "$(command -v codex-run)")")"`.
-4. Report as below (symptom, red output, cause, fix, green output).
+3. Run `"$SCRIPTS/green.sh" "$(pwd)"` once, at the end.
+4. Close the run: `"$SCRIPTS/run-state.sh" close "$(pwd)" "<outcome>"`. Report as below (symptom, red output, cause, fix, green output).
 
-Skip on this path: loading the `charles-flow` skill, the spec doc, `run-state.sh`,
+Skip on this path: loading the `charles-flow` skill, the spec doc,
 the baseline `green.sh` and the review lane. If the fix outgrows the size or risk
 limit while you work, or the final green is red, say so in one line and switch to
-the full loop below: load the skill, write the plan, open the run, carry on.
+the full loop below: load the skill, write the plan, carry on.
 
 ## Full loop
 
