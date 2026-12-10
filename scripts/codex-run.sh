@@ -1101,7 +1101,7 @@ run_review() {
   # diff — otherwise the reviewer reports its own input as scope creep. An
   # outside plan has no pathspec in this repository.
   local plan_rel="" resolved_plan untracked_file
-  local -a excludes=(':(exclude).charles' ':(exclude).charles.toml')
+  local -a excludes=(':(exclude).charles')
   if resolved_plan="$(realpath --relative-to="$DIR" "$PLAN" 2>/dev/null)"; then
     case "$resolved_plan" in
       ..|../*) ;;
@@ -1136,7 +1136,7 @@ run_review() {
       return 4
     fi
     while IFS= read -r -d '' f; do
-      case "$f" in .charles/*|.charles.toml|"$plan_rel") continue ;; esac
+      case "$f" in .charles/*|"$plan_rel") continue ;; esac
       if git -C "$DIR" diff --no-index -- /dev/null "$f" >> "$box/changes.diff"; then
         :
       else
