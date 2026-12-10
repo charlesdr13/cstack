@@ -249,6 +249,18 @@ check_run() { # R8 second half
   nphase="$(grep -cE '^- \[[^]]*\] review' "$RUNMD")"
   nrcpt="$(jq -rR --arg r "$RUN" 'fromjson? | select(.event=="end" and .lane=="review" and .rc==0 and .flow_run_id==$r) | .run' "$DIR/.charles/dispatches.jsonl" 2>/dev/null | sort -u | wc -l)"
   [ "$nrcpt" -ge "$nphase" ] || hold "review not from the reviewer lane ($nrcpt receipts for $nphase reviews)"
+  # implement work must come from a linked worktree, not the run root
+  local d ok=""
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    if [ -d "$d" ]; then
+      [ "$(cd "$d" && pwd -P)" = "$DIR" ] && continue
+      [ "$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null)" != "$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ] && ok=1
+    else
+      [ "$d" = "$DIR" ] || ok=1
+    fi
+  done < <(jq -rR --arg r "$RUN" 'fromjson? | select(.event=="end" and .lane=="implement" and .rc==0 and .flow_run_id==$r) | .dir // empty' "$DIR/.charles/dispatches.jsonl" 2>/dev/null)
+  [ -n "$ok" ] || hold "no implement-lane receipt from a worktree"
   grep -qE '^- \[ \] \*\*(FAILED|BLOCKED-HUMAN)\*\*' "$RUNMD" && hold "open item: $(grep -E '^- \[ \] \*\*(FAILED|BLOCKED-HUMAN)\*\*' "$RUNMD" | head -1 | sed -E 's/^- \[ \] \*\*([A-Z-]+)\*\*.*/\1/')"
   pend="$(grep -E '^- \[ \] \*\*PENDING-DECISION\*\*' "$RUNMD")"
   [ -n "$pend" ] && grep -qvE '\*\* — merge [^ ]+\? held:' <<<"$pend" && hold "open item: PENDING-DECISION"
