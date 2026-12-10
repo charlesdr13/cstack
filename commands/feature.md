@@ -4,6 +4,8 @@ description: Feature flow — the lean loop (plan, implement, one review, green,
 
 Run the **lean loop** from the `charles-flow` skill on: $ARGUMENTS
 
+A named command always runs the full loop: `run-state.sh init`, an implement lane in a linked worktree, one isolated review, verify, sign-off, ship. Only an auto-triggered skill may skip it for a small ask.
+
 Differs from the default only here: write the plan first (grill only for money,
 auth/security, migrations or 10+ requirements). Implementation follows the skill's
 Parallel section: `parallel-chunks.sh` for a valid `.chunks.json` with
