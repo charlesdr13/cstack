@@ -4,3 +4,6 @@
 # What "all green" means. The debug loop runs this and stops when it passes.
 # Empty means the flow will ask you to set it before it will start a debug loop.
 green = "bash scripts/selftest.sh && bash scripts/doctor.sh"
+
+# Full green measured 426s on a loaded laptop; the 480s default timed out release.sh.
+green_timeout = 1500

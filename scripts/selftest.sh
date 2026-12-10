@@ -3749,6 +3749,8 @@ rm -rf "$cd_review_box"
 
 # an empty diff is denied — a clean worktree, no changes since HEAD (R3).
 mkdir -p "$CL/worktree/.charles"; touch "$CL/worktree/.charles.toml"
+# opt-in marker only: ignore it so the clean worktree stays empty now that review no longer excludes .charles.toml
+printf ".charles.toml\n" >> "$(git -C "$CL/worktree" rev-parse --git-path info/exclude)"
 cd_env=()
 cd_empty_out="$(cd_dispatch "cstack:claude-reviewer" "charles-plan: tracked
 
@@ -5347,10 +5349,10 @@ if [ "$outside_review_rc" -eq 0 ] && [ -s "$BOX/reviewdiff-captured.diff" ] \
   && grep -q '^+changed$' "$BOX/reviewdiff-captured.diff" \
   && ! grep -qF 'outside plan sentinel' "$BOX/reviewdiff-captured.diff" \
   && ! grep -qF 'changed charles' "$BOX/reviewdiff-captured.diff" \
-  && ! grep -qF 'changed config' "$BOX/reviewdiff-captured.diff"; then
-  echo "  PASS  outside plan keeps tracked review changes and excludes internal scratch"; pass=$((pass+1))
+  && grep -qF 'changed config' "$BOX/reviewdiff-captured.diff"; then
+  echo "  PASS  outside plan keeps tracked review changes (incl. .charles.toml) and excludes internal scratch"; pass=$((pass+1))
 else
-  echo "  FAIL  outside plan must keep tracked changes and exclude .charles files (rc=$outside_review_rc)"; fail=$((fail+1))
+  echo "  FAIL  outside plan must keep tracked changes incl. .charles.toml and exclude .charles scratch (rc=$outside_review_rc)"; fail=$((fail+1))
 fi
 
 # A failing TRACKED diff must refuse, never fall through to untracked-only.
@@ -5398,10 +5400,25 @@ if [ "$inside_review_rc" -eq 0 ] && [ -s "$BOX/reviewdiff-captured.diff" ] \
   && grep -q '^+changed$' "$BOX/reviewdiff-captured.diff" \
   && ! grep -qF 'inside plan sentinel' "$BOX/reviewdiff-captured.diff" \
   && ! grep -qF 'changed charles' "$BOX/reviewdiff-captured.diff" \
-  && ! grep -qF 'changed config' "$BOX/reviewdiff-captured.diff"; then
-  echo "  PASS  inside plan stays excluded with .charles files"; pass=$((pass+1))
+  && grep -qF 'changed config' "$BOX/reviewdiff-captured.diff"; then
+  echo "  PASS  inside plan stays excluded; .charles.toml change is kept"; pass=$((pass+1))
 else
-  echo "  FAIL  inside plan must be excluded with .charles files (rc=$inside_review_rc)"; fail=$((fail+1))
+  echo "  FAIL  inside plan must be excluded and keep the .charles.toml change (rc=$inside_review_rc)"; fail=$((fail+1))
+fi
+
+# A repo whose ONLY change is .charles.toml must still yield a reviewable diff.
+RCFG="$BOX/reviewcfg"; mkdir -p "$RCFG"
+( cd "$RCFG" && git init -q && git config user.name tester && git config user.email tester@example.invalid
+  printf 'base config\n' > .charles.toml && git add .charles.toml && git commit -qm base
+  printf 'changed config\n' > .charles.toml ) >/dev/null 2>&1
+rm -f "$BOX/review-dispatched" "$BOX/reviewdiff-captured.diff"
+cfgonly_out="$(PATH="$RDIFFBIN:$PATH" CHARLES_STATE_DIR="$RDIFF_STATE" bash "$RUN_SH" \
+  --lane review --dir "$RCFG" --plan "$BOX/outside-review-plan.md" --timeout 5 "t" 2>&1)"; cfgonly_rc=$?
+if [ "$cfgonly_rc" -eq 0 ] && grep -qF '+changed config' "$BOX/reviewdiff-captured.diff" 2>/dev/null \
+  && ! grep -qF 'nothing to review' <<<"$cfgonly_out"; then
+  echo "  PASS  a .charles.toml-only change is reviewed, not an empty diff"; pass=$((pass+1))
+else
+  echo "  FAIL  .charles.toml-only change must produce a review diff (rc=$cfgonly_rc)"; fail=$((fail+1))
 fi
 
 RDIFF_REAL_GIT="$(command -v git)"
