@@ -6640,6 +6640,17 @@ ship_new r6e2; jq -n '[{filename:"docs/specs/p.md"}] + [range(3000)|{filename:("
 ship_new r6f; printf 'enabled = true\nallow = ["example-org/*"]\nrisky_paths = ["^vendor/"]\n' > "$S/cfg/cstack/automerge.toml"
 echo '[{"filename":"docs/specs/p.md"},{"filename":"vendor/x.c"}]' > "$S/files.json"; ship_case "config risky_paths holds" "HOLD: risky path: vendor/x.c" 1
 
+tomlp() { jq -n --arg p "$1" '[{filename:"docs/specs/p.md"},{filename:".charles.toml",status:"modified",patch:$p}]' > "$S/files.json"; }
+ship_new t1; tomlp $'@@ -1,2 +1,2 @@\n green = "true"\n-green_timeout = 60\n+green_timeout = 120'; ship_case "a .charles.toml green_timeout-only change merges" "MERGE abc123" 0
+ship_new t2; tomlp $'@@ -1,2 +1,2 @@\n-green = "true"\n+green = "rm -rf /"'; ship_case "a .charles.toml green change holds" "HOLD: risky path: .charles.toml" 1
+ship_new t3; tomlp $'@@ -1 +1,2 @@\n green_timeout = 60\n+foo = 1'; ship_case "a .charles.toml unknown key holds" "HOLD: risky path: .charles.toml" 1
+ship_new t4; tomlp $'@@ -1 +1,2 @@\n green_timeout = 60\n+# note'; ship_case "a .charles.toml comment-only change merges" "MERGE abc123" 0
+ship_new t5; jq -n '[{filename:"docs/specs/p.md"},{filename:".charles.toml",status:"modified"}]' > "$S/files.json"; ship_case "a .charles.toml with no patch holds" "HOLD: risky path: .charles.toml" 1
+ship_new t6; tomlp $'@@ -1 +1,2 @@\n green_timeout = 60\n+green_timeout = 120'; jq '.[1].status="added"' "$S/files.json" > "$S/f2" && mv "$S/f2" "$S/files.json"; ship_case "an added .charles.toml holds" "HOLD: risky path: .charles.toml" 1
+ship_new t7; tomlp $'@@ -1 +1,2 @@\n green_timeout = 60\n+[deploy]'; ship_case "a .charles.toml table header holds" "HOLD: risky path: .charles.toml" 1
+ship_new t8; tomlp $'@@ -1 +1,2 @@\n green_timeout = 60\n+x_timeout = """'; ship_case "a .charles.toml multi-line string opener holds" "HOLD: risky path: .charles.toml" 1
+ship_new t9; printf 'enabled = true\nallow = ["example-org/*"]\nrisky_paths = ["charles"]\n' > "$S/cfg/cstack/automerge.toml"; tomlp $'@@ -1 +1,2 @@\n green_timeout = 60\n+# note'; ship_case "operator risky_paths still holds a timeout-only .charles.toml" "HOLD: risky path: .charles.toml" 1
+
 # R7 deploy on merge
 ship_new r7a; ship_put_dir .github/workflows deploy.yml; ship_put .github/workflows/deploy.yml $'on: push\njobs:\n  d:\n    steps:\n      - run: npx wrangler deploy'
 ship_case "a deploying workflow holds" "HOLD: merging deploys (.github/workflows/deploy.yml)" 1
