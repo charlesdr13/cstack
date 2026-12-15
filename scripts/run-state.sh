@@ -715,14 +715,14 @@ show)
   if [ -s "$log" ] && command -v jq >/dev/null; then
     echo
     echo "## Dispatches"
-    jq -r -s '
+    jq -r -nR '[inputs | fromjson?] |
       map(select((has("event") | not) or .event == "end")) |
       reduce .[] as $r ({};
         .[(($r.run // "") | tostring | split("/") | last)] = $r) |
       .[] | select(.rc != 0) |
       "  FAILED  \(.ts)  \(.lane)/\(.model)  rc=\(.rc)  \(.task[0:60])"
     ' "$log" 2>/dev/null
-    jq -r -s '
+    jq -r -nR '[inputs | fromjson?] |
       map(select((has("event") | not) or .event == "end")) |
       reduce .[] as $r ({};
         .[(($r.run // "") | tostring | split("/") | last)] = $r) |

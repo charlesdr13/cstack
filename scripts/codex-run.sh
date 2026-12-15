@@ -52,6 +52,13 @@
 
 set -euo pipefail
 
+# readlink -f first: this script is reached through a PATH symlink, and an
+# unresolved dirname points at the symlink's directory, where run-common.sh
+# does not exist. Confirmed live: sourcing died with exit 1 on every wrapper
+# dispatch until this line resolved the link.
+SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
+. "$SCRIPT_DIR/run-common.sh"
+
 if [ "${CHARLES_WATCHDOG:-0}" = "1" ]; then
   watchdog_parent="${CHARLES_WATCHDOG_PARENT:-}"
   watchdog_state_file="${CHARLES_WATCHDOG_STATE_FILE:-}"
@@ -123,8 +130,8 @@ if [ "${CHARLES_WATCHDOG:-0}" = "1" ]; then
   watchdog_end_rc=""
   watchdog_end_claim="${watchdog_done%.done}.${watchdog_engine}.end"
   if [ -r "$watchdog_log" ]; then
-    watchdog_end_rc="$(jq -r --arg r "$watchdog_run" --arg e "$watchdog_engine" \
-      'select(.event == "end" and .run == $r and .engine == $e and .rc != null) | .rc' \
+    watchdog_end_rc="$(jq -rR --arg r "$watchdog_run" --arg e "$watchdog_engine" \
+      'fromjson? | select(.event == "end" and .run == $r and .engine == $e and .rc != null) | .rc' \
       "$watchdog_log" 2>/dev/null | tail -1 || true)"
   fi
   if [[ "$watchdog_end_rc" =~ ^[0-9]+$ ]]; then
@@ -142,18 +149,11 @@ if [ "${CHARLES_WATCHDOG:-0}" = "1" ]; then
        | if $spec_path == "" then . else . + {spec_path:$spec_path} end
        | if $lane == "implement" then . + {req:($req | if . == "" then [] else split(",") end),allow_main_tree:($allow_main_tree == "1")} else . end
        | if $fallback_from != "" then . + {fallback_from:$fallback_from,primary_rc:($primary_rc|tonumber)} else . end' \
-      >> "$watchdog_log" 2>/dev/null || true
+      | charles_append_line "$watchdog_log" 2>/dev/null || true
     [ -e "$watchdog_done" ] || printf '143\n' > "$watchdog_done" 2>/dev/null || true
   fi
   exit 0
 fi
-
-# readlink -f first: this script is reached through a PATH symlink, and an
-# unresolved dirname points at the symlink's directory, where run-common.sh
-# does not exist. Confirmed live: sourcing died with exit 1 on every wrapper
-# dispatch until this line resolved the link.
-SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
-. "$SCRIPT_DIR/run-common.sh"
 
 LANE=""
 ENGINE="luna"        # used only when CHARLES_DEFAULT_ENGINE is empty; claude is the default below
@@ -687,7 +687,7 @@ append_receipt() { # append_receipt FILE < record
   local rec common gitdir main
   rec="$(cat)" || return 1
   [ -n "$rec" ] || return 0
-  printf '%s\n' "$rec" >> "$1" || return 1
+  charles_append_line "$1" <<<"$rec" || return 1
   command -v git >/dev/null 2>&1 || return 0
   local -a g=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -C "$DIR")
   common="$("${g[@]}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
@@ -696,7 +696,7 @@ append_receipt() { # append_receipt FILE < record
   [ "$gitdir" != "$common" ] && [ "$(basename "$common")" = ".git" ] || return 0
   main="$(dirname "$common")/.charles/dispatches.jsonl"
   [ "$(realpath -m "$main")" = "$(realpath -m "$1")" ] && return 0
-  mkdir -p "$(dirname "$main")" 2>/dev/null && printf '%s\n' "$rec" >> "$main" 2>/dev/null || true
+  mkdir -p "$(dirname "$main")" 2>/dev/null && charles_append_line "$main" <<<"$rec" 2>/dev/null || true
 }
 
 # --- append dispatch events: mechanical, no model cooperation required ---------
@@ -726,8 +726,8 @@ log_dispatch() { # log_dispatch ENGINE RC [FALLBACK_FROM PRIMARY_RC MODEL]
   mkdir -p "$DIR/.charles" 2>/dev/null || return 0
   local model="${5:-}" fallback_from="${3:-}" primary_rc="${4:-}"
   local end_claim="$RUN.$1.end"
-  if jq -e --arg r "$RUN_ID" --arg e "$1" \
-       'select(.event == "end" and .run == $r and .engine == $e)' \
+  if jq -eR --arg r "$RUN_ID" --arg e "$1" \
+       'fromjson? | select(.event == "end" and .run == $r and .engine == $e)' \
        "$f" >/dev/null 2>&1; then
     return 0
   fi

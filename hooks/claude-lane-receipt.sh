@@ -22,6 +22,7 @@ set -euo pipefail
 
 payload="$(cat)"
 command -v jq >/dev/null || exit 0
+. "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../scripts/run-common.sh" || exit 0
 
 # Two ways in. PostToolUse on a foreground Agent call means the subagent
 # returned. A background call (run_in_background, or one the harness
@@ -94,7 +95,7 @@ now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 end_record="$(jq -c --arg ts "$now" --arg model "$model" --argjson rc "$rc" \
   '.ts = $ts | .event = "end" | .engine = "claude" | .model = $model | .rc = $rc' \
   <<<"$start_record" 2>/dev/null)" || exit 0
-printf '%s\n' "$end_record" >> "$log" 2>/dev/null || exit 0
+charles_append_line "$log" <<<"$end_record" 2>/dev/null || exit 0
 
 # In a linked worktree codex-run mirrored the start to the main checkout's log
 # (append_receipt); mirror the end too, or close in the main checkout reports
@@ -108,6 +109,6 @@ main="$(dirname "$common")/.charles/dispatches.jsonl"
 # Only into a log that already holds this run's start and no end yet.
 seen="$(jq -rR --arg r "$run_id" 'fromjson? | select(.run == $r) | .event' "$main" 2>/dev/null || true)"
 grep -qx start <<<"$seen" && ! grep -qx end <<<"$seen" || exit 0
-printf '%s\n' "$end_record" >> "$main" 2>/dev/null || true
+charles_append_line "$main" <<<"$end_record" 2>/dev/null || true
 
 exit 0

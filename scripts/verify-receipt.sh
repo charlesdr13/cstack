@@ -55,7 +55,7 @@ while IFS= read -r record; do
       new_end_seen["$run"]=1
     fi
   fi
-done < <(jq -c 'select(type == "object" and ((has("event") | not) or .event == "start" or .event == "end"))' "$log" 2>/dev/null)
+done < <(jq -cR 'fromjson? | select(type == "object" and ((has("event") | not) or .event == "start" or .event == "end"))' "$log" 2>/dev/null)
 
 lane_status() {
   local run_id="$1" out rc

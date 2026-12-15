@@ -3342,6 +3342,53 @@ else
   echo "  FAIL  a worktree lane's end must reach the run root's log once past a torn line (main $(wt_rcpt "$WTM/.charles/dispatches.jsonl" "$wt_run3"), worktree $(wt_rcpt "$WTL/.charles/dispatches.jsonl" "$wt_run3"))"; fail=$((fail+1))
 fi
 
+# Every reader skips a torn line the way ship.sh does, instead of stopping there
+# (streaming jq) or reading nothing at all (jq -s).
+TR="$BOX/torn-readers"; make_unsourced_repo "$TR"; tr_now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+{ printf '{"ts":"%s","event":"end","task":"cut sh{"ts":"x"}\n' "$tr_now"
+  printf '{"ts":"%s","event":"start","lane":"implement","engine":"luna","run":"torn-impl","dir":"%s","task":"t"}\n' "$tr_now" "$TR"
+  printf '{"ts":"%s","event":"end","lane":"implement","engine":"luna","model":"m","rc":0,"run":"torn-impl","dir":"%s","task":"t"}\n' "$tr_now" "$TR"
+} > "$TR/.charles/dispatches.jsonl"
+tr_bad=""
+bash "$VR" "$TR" --run torn-impl >/dev/null 2>&1 || tr_bad="$tr_bad verify-receipt"
+tr_ls="$(CHARLES_STATE_DIR="$TR/state" bash "$LS" --dir "$TR" torn-impl 2>&1)"
+grep -qE 'not recorded|names no runs' <<<"$tr_ls" && tr_bad="$tr_bad lane-status"
+grep -q 'never reviewed' <<<"$(CHARLES_STATE_DIR="$TR/state" bash "$FS" "$TR" 2>&1)" || tr_bad="$tr_bad flow-status"
+CHARLES_STATE_DIR="$TR/state" bash "$US" "$TR" >/dev/null 2>&1 || tr_bad="$tr_bad unsourced"
+if [ -z "$tr_bad" ]; then
+  echo "  PASS  receipt readers skip a torn line and still see the records after it"; pass=$((pass+1))
+else
+  echo "  FAIL  receipt readers stopped at a torn line:$tr_bad"; fail=$((fail+1))
+fi
+
+# Writers: many receipts appended at once, onto a log whose last record was cut
+# with no newline (a full disk cut gtm-studio's at a 4 KiB boundary), must each
+# land as one whole line. Records over 4 KiB make an unlocked printf split its write.
+WA="$BOX/wa-main"; WAL="$BOX/wa-lane"
+( unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE; cd "$BOX" && git init -q wa-main && cd wa-main && git config user.name tester \
+    && git config user.email tester@example.invalid && git commit -q --allow-empty -m init \
+    && git worktree add -q "$WAL" -b wa-lane ) >/dev/null 2>&1
+mkdir -p "$WA/.charles" "$WAL/.charles"
+wa_task="$(head -c 6000 /dev/zero | tr '\0' x)"
+for i in $(seq 1 40); do
+  jq -nc --arg r "wa-$i" --arg d "$WAL" --arg t "$wa_task" '{ts:"2026-01-01T00:00:00Z",event:"start",lane:"explore",engine:"claude",run:$r,dir:$d,task:$t}'
+done | tee "$WAL/.charles/dispatches.jsonl" > "$WA/.charles/dispatches.jsonl"
+printf '{"ts":"cut' | tee -a "$WAL/.charles/dispatches.jsonl" >> "$WA/.charles/dispatches.jsonl"
+for i in $(seq 1 40); do
+  jq -nc --arg p "charles-run: wa-$i
+charles-dir: $WAL" '{tool_name:"Agent",tool_input:{subagent_type:"cstack:claude-explorer",prompt:$p}}' | bash "$RECEIPT" &
+done
+wait
+wa_check() { # every line but the one cut record parses, and all 40 ends are there
+  [ "$(jq -R 'fromjson? // "BAD"' "$1" | grep -c '^"BAD"$')" = 1 ] \
+    && [ "$(jq -R 'fromjson? | select(.event == "end") | .run' "$1" | sort -u | wc -l)" = 40 ]
+}
+if wa_check "$WAL/.charles/dispatches.jsonl" && wa_check "$WA/.charles/dispatches.jsonl"; then
+  echo "  PASS  40 receipts appended at once onto a cut last line each land as one whole line"; pass=$((pass+1))
+else
+  echo "  FAIL  concurrent receipt appends must each land as one whole line after a cut record"; fail=$((fail+1))
+fi
+
 # a claude preference (any source) now hands review off to claude-reviewer too —
 # no more silently pinning sol now that a claude review lane exists (R2).
 for cl_source in project environment global; do

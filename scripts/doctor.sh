@@ -144,7 +144,7 @@ fi
 
 if [ -f "$PWD/.charles/dispatches.jsonl" ]; then
   cutoff="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
-  recent="$(jq -r -s --arg cutoff "$cutoff" '
+  recent="$(jq -r -nR --arg cutoff "$cutoff" '[inputs | fromjson?] |
     map(select(.event == "end")) |
     reduce .[] as $r ({};
       .[(($r.run // "") | tostring | split("/") | last)] = $r

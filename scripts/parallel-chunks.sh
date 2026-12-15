@@ -281,7 +281,7 @@ cleanup() {
           CH_KEEP[$i]=1
           cleanup_rc=3
         elif ! mkdir -p -- "$REPO/.charles" || ! touch "$REPO/.charles/dispatches.jsonl" \
-          || ! { grep -vxF -f "$REPO/.charles/dispatches.jsonl" "$receipt" >> "$REPO/.charles/dispatches.jsonl" || [ "$?" -eq 1 ]; }; then
+          || ! { grep -vxF -f "$REPO/.charles/dispatches.jsonl" "$receipt" || [ "$?" -eq 1 ]; } | charles_append_line "$REPO/.charles/dispatches.jsonl"; then
           echo "  ${CH_NAME[$i]}: FAILED — could not aggregate $receipt" >&2
           CH_KEEP[$i]=1
           cleanup_rc=3
@@ -289,7 +289,7 @@ cleanup() {
           while IFS= read -r run; do
             [ -n "$run" ] || continue
             echo "  ${CH_NAME[$i]}: run $run"
-          done < <(jq -r 'select(.run != null) | .run' "$receipt" 2>/dev/null | sort -u)
+          done < <(jq -rR 'fromjson? | select(.run != null) | .run' "$receipt" 2>/dev/null | sort -u)
         fi
       else
         echo "  ${CH_NAME[$i]}: FAILED — missing receipt $receipt" >&2
@@ -466,6 +466,8 @@ for i in "${!CH_WT[@]}"; do
     CH_KEEP[$i]=1; rc=3
     continue
   fi
+  # Strict on purpose (as is the terminal check in cleanup): only this chunk's own
+  # run writes this receipt, so a line that does not parse is a damaged receipt.
   if ! jq -e -s \
     'any(.[]; type == "object" and (.run? | if type == "string" then length > 0 else false end))' \
     "$receipt" >/dev/null; then

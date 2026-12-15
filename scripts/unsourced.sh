@@ -37,7 +37,10 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 3
 fi
 if [ -e "$log" ] || [ -L "$log" ]; then
-  if [ ! -f "$log" ] || [ ! -r "$log" ] || ! jq -e -s 'all(.[]; type == "object")' "$log" >/dev/null 2>&1; then
+  # A torn line (a cut write) is skipped like every reader does; a log where no
+  # line parses, or one holds a non-object, still fails closed.
+  if [ ! -f "$log" ] || [ ! -r "$log" ] || ! jq -e -nR '[inputs | select(length > 0)] as $l
+      | [$l[] | fromjson?] as $p | ($p | all(.[]; type == "object")) and ($p != [] or $l == [])' "$log" >/dev/null 2>&1; then
     echo "ORPHAN CENSUS IMPOSSIBLE: cannot read or parse $log" >&2
     exit 3
   fi
@@ -48,7 +51,7 @@ fi
 # the changes on disk.
 orphan_runs=""
 if [ -s "$log" ]; then
-  orphan_runs="$(jq -r -s '
+  orphan_runs="$(jq -r -nR '[inputs | fromjson?] |
     ([.[] | select(.event == "start" and .lane == "implement") |
       ((.run // "") | tostring | split("/") | last)] | map(select(length > 0)) | unique) as $starts |
     ([.[] | select((has("event") | not) or .event == "end") |
@@ -80,7 +83,7 @@ fi
 [ "${changed:-0}" -eq 0 ] && { echo "clean tree — nothing to account for"; exit 0; }
 
 last_ends() {
-  jq -c -s '
+  jq -c -nR '[inputs | fromjson?] |
     map(select((has("event") | not) or .event == "end")) |
     reduce .[] as $r ({};
       .[(($r.run // "") | tostring | split("/") | last)] = $r) |

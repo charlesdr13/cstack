@@ -45,3 +45,18 @@ charles_has_worktree_implement() {
   done < <(jq -rR --arg r "$RUN" 'fromjson? | select(.event=="end" and .lane=="implement" and .rc==0 and .flow_run_id==$r) | .dir // empty' "$DIR/.charles/dispatches.jsonl" 2>/dev/null)
   [ -n "$ok" ]
 }
+
+# Append stdin to a dispatch log as whole lines, under flock so concurrent writers
+# cannot interleave. A last line cut short (a full disk or a kill mid-write) gets
+# its newline first, so the cut record stays alone instead of swallowing this one.
+charles_append_line() { # charles_append_line FILE < lines
+  local data
+  data="$(cat)" || return 1
+  [ -n "$data" ] || return 0
+  (
+    # No flock (stock macOS): append unlocked rather than lose the receipt.
+    if command -v flock >/dev/null 2>&1; then flock -w 5 9 || exit 1; fi
+    [ ! -s "$1" ] || [ -z "$(tail -c 1 -- "$1")" ] || data=$'\n'"$data"
+    printf '%s\n' "$data" >&9
+  ) 9>>"$1"
+}
