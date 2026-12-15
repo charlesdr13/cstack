@@ -186,7 +186,7 @@ run_is_abandoned() { grep -q '^## Abandoned$' "$1" 2>/dev/null; }
 echo "flow status: $(basename "$DIR")"
 
 last_ends() {
-  jq -c -s '
+  jq -c -nR '[inputs | fromjson?] |
     map(select((has("event") | not) or .event == "end")) |
     reduce .[] as $r ({};
       .[(($r.run // "") | tostring | split("/") | last)] = $r) |
@@ -197,7 +197,7 @@ last_ends() {
 # A start without any end is not a failed receipt; the lane may still be
 # running or may have been killed between work and its end write.
 if [ -s "$log" ] && command -v jq >/dev/null; then
-  orphan_runs="$(jq -r -s '
+  orphan_runs="$(jq -r -nR '[inputs | fromjson?] |
     ([.[] | select(.event == "start") |
       ((.run // "") | tostring | split("/") | last)] | map(select(length > 0)) | unique) as $starts |
     ([.[] | select((has("event") | not) or .event == "end") |
@@ -206,17 +206,17 @@ if [ -s "$log" ] && command -v jq >/dev/null; then
   ' "$log" 2>/dev/null)"
   while IFS= read -r orphan; do
     [ -n "$orphan" ] || continue
-    orphan_lane="$(jq -r --arg r "$orphan" -s '
+    orphan_lane="$(jq -r --arg r "$orphan" -nR '[inputs | fromjson?] |
       [.[] | select(.event == "start" and ((.run // "" | tostring | split("/") | last) == $r)) | .lane] | last // ""
     ' "$log" 2>/dev/null)"
-    orphan_ts="$(jq -r --arg r "$orphan" -s '
+    orphan_ts="$(jq -r --arg r "$orphan" -nR '[inputs | fromjson?] |
       [.[] | select(.event == "start" and ((.run // "" | tostring | split("/") | last) == $r)) | .ts] | last // ""
     ' "$log" 2>/dev/null)"
-    orphan_flow_run_id="$(jq -r --arg r "$orphan" -s '
+    orphan_flow_run_id="$(jq -r --arg r "$orphan" -nR '[inputs | fromjson?] |
       [.[] | select(.event == "start" and ((.run // "" | tostring | split("/") | last) == $r))] | last |
       if (.flow_run_id | type) == "string" then .flow_run_id else "" end
     ' "$log" 2>/dev/null)"
-    orphan_spec_path="$(jq -r --arg r "$orphan" -s '
+    orphan_spec_path="$(jq -r --arg r "$orphan" -nR '[inputs | fromjson?] |
       [.[] | select(.event == "start" and ((.run // "" | tostring | split("/") | last) == $r))] | last |
       if (.spec_path | type) == "string" then .spec_path else "" end
     ' "$log" 2>/dev/null)"

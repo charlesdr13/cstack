@@ -45,3 +45,36 @@ charles_has_worktree_implement() {
   done < <(jq -rR --arg r "$RUN" 'fromjson? | select(.event=="end" and .lane=="implement" and .rc==0 and .flow_run_id==$r) | .dir // empty' "$DIR/.charles/dispatches.jsonl" 2>/dev/null)
   [ -n "$ok" ]
 }
+
+# Append stdin to a dispatch log as whole lines, under flock so concurrent writers
+# cannot interleave. A last line cut short (a full disk or a kill mid-write) gets
+# its newline first, so the cut record stays alone instead of swallowing this one.
+charles_append_line() { # charles_append_line FILE < lines
+  local data
+  data="$(cat)" || return 1
+  [ -n "$data" ] || return 0
+  (
+    # No flock (stock macOS): append unlocked rather than lose the receipt.
+    if command -v flock >/dev/null 2>&1; then flock -w 5 9 || exit 1; fi
+    [ ! -s "$1" ] || [ -z "$(tail -c 1 -- "$1")" ] || data=$'\n'"$data"
+    printf '%s\n' "$data" >&9
+  ) 9>>"$1"
+}
+
+# Append one record to DIR's dispatch log FILE. In a linked worktree the same line
+# also goes to the main checkout's log, so receipts outlive the worktree.
+charles_append_receipt() { # charles_append_receipt DIR FILE < record
+  local rec common gitdir main
+  rec="$(cat)" || return 1
+  [ -n "$rec" ] || return 0
+  charles_append_line "$2" <<<"$rec" || return 1
+  [ -n "$1" ] && command -v git >/dev/null 2>&1 || return 0
+  local -a g=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -C "$1")
+  common="$("${g[@]}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+  gitdir="$("${g[@]}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 0
+  # Only a linked worktree of a normal repo has a separate main checkout to mirror to.
+  [ "$gitdir" != "$common" ] && [ "$(basename "$common")" = ".git" ] || return 0
+  main="$(dirname "$common")/.charles/dispatches.jsonl"
+  [ "$(realpath -m "$main")" = "$(realpath -m "$2")" ] && return 0
+  mkdir -p "$(dirname "$main")" 2>/dev/null && charles_append_line "$main" <<<"$rec" 2>/dev/null || true
+}

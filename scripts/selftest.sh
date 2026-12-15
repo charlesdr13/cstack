@@ -1405,7 +1405,7 @@ else
   echo "  FAIL  lock must be held at log_start and not inherited (rc=$span_rc logstart=$span_logstart holders=$span_holders): $span_out"; fail=$((fail+1))
 fi
 # No run-state.sh call may sit inside the locked span (it would wait on our own lock).
-if ! grep -v '^[[:space:]]*#' "$RUN_SH" | grep -q 'run-state\.sh'; then
+if [ "$(grep -v '^[[:space:]]*#' "$RUN_SH" | grep -c 'run-state\.sh')" = 0 ]; then
   echo "  PASS  codex-run never calls run-state.sh inside the locked span"; pass=$((pass+1))
 else
   echo "  FAIL  codex-run.sh must not call run-state.sh while holding the run-state lock"; fail=$((fail+1))
@@ -3322,6 +3322,91 @@ if [ "$(wt_ends "$WTM/.charles/dispatches.jsonl" "$wt_run")" = 1 ] && [ "$(wt_en
   echo "  PASS  a worktree lane's end event reaches the main checkout's log once, only where its start is"; pass=$((pass+1))
 else
   echo "  FAIL  a worktree lane's end event must be mirrored once, and only to a main log holding its start"; fail=$((fail+1))
+fi
+# A torn line earlier in a log (seen in gtm-studio's main log, 2026-12-15) must not
+# hide the start: strict jq stopped there, the end never reached the run root, and
+# ship.sh held the merge for "0 receipts". Two fires still make one end per log.
+wt_run3="20260101-000002-3-review"
+printf '{"ts":"2026-01-01T00:00:00Z","event":"end","task":"cut sh{"ts":"x"}\n' \
+  | tee -a "$WTL/.charles/dispatches.jsonl" >> "$WTM/.charles/dispatches.jsonl"
+jq -nc --arg r "$wt_run3" --arg d "$WTL" '{ts:"2026-01-01T00:00:02Z",event:"start",lane:"review",engine:"review",run:$r,dir:$d,task:"t",flow_run_id:"f3"}' \
+  | tee -a "$WTL/.charles/dispatches.jsonl" >> "$WTM/.charles/dispatches.jsonl"
+for _ in 1 2; do
+  jq -nc --arg s "cstack:claude-reviewer" --arg p "charles-run: $wt_run3
+charles-dir: $WTL" '{tool_name:"Agent",tool_input:{subagent_type:$s,prompt:$p}}' | bash "$RECEIPT"
+done
+wt_rcpt() { jq -rR --arg r "$2" 'fromjson? | select(.event=="end" and .lane=="review" and .rc==0 and .flow_run_id=="f3" and .run==$r) | .run' "$1" | wc -l; }
+if [ "$(wt_rcpt "$WTM/.charles/dispatches.jsonl" "$wt_run3")" = 1 ] && [ "$(wt_rcpt "$WTL/.charles/dispatches.jsonl" "$wt_run3")" = 1 ]; then
+  echo "  PASS  a torn line in either log does not stop a worktree lane's end reaching the run root once"; pass=$((pass+1))
+else
+  echo "  FAIL  a worktree lane's end must reach the run root's log once past a torn line (main $(wt_rcpt "$WTM/.charles/dispatches.jsonl" "$wt_run3"), worktree $(wt_rcpt "$WTL/.charles/dispatches.jsonl" "$wt_run3"))"; fail=$((fail+1))
+fi
+
+# Every reader skips a torn line the way ship.sh does, instead of stopping there
+# (streaming jq) or reading nothing at all (jq -s).
+TR="$BOX/torn-readers"; make_unsourced_repo "$TR"; tr_now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+{ printf '{"ts":"%s","event":"end","task":"cut sh{"ts":"x"}\n' "$tr_now"
+  printf '{"ts":"%s","event":"start","lane":"implement","engine":"luna","run":"torn-impl","dir":"%s","task":"t"}\n' "$tr_now" "$TR"
+  printf '{"ts":"%s","event":"end","lane":"implement","engine":"luna","model":"m","rc":0,"run":"torn-impl","dir":"%s","task":"t"}\n' "$tr_now" "$TR"
+} > "$TR/.charles/dispatches.jsonl"
+tr_bad=""
+bash "$VR" "$TR" --run torn-impl >/dev/null 2>&1 || tr_bad="$tr_bad verify-receipt"
+tr_ls="$(CHARLES_STATE_DIR="$TR/state" bash "$LS" --dir "$TR" torn-impl 2>&1)"
+grep -qE 'not recorded|names no runs' <<<"$tr_ls" && tr_bad="$tr_bad lane-status"
+grep -q 'never reviewed' <<<"$(CHARLES_STATE_DIR="$TR/state" bash "$FS" "$TR" 2>&1)" || tr_bad="$tr_bad flow-status"
+CHARLES_STATE_DIR="$TR/state" bash "$US" "$TR" >/dev/null 2>&1 || tr_bad="$tr_bad unsourced"
+if [ -z "$tr_bad" ]; then
+  echo "  PASS  receipt readers skip a torn line and still see the records after it"; pass=$((pass+1))
+else
+  echo "  FAIL  receipt readers stopped at a torn line:$tr_bad"; fail=$((fail+1))
+fi
+
+# Writers: many receipts appended at once, onto a log whose last record was cut
+# with no newline (a full disk cut gtm-studio's at a 4 KiB boundary), must each
+# land as one whole line. Records over 4 KiB make an unlocked printf split its write.
+WA="$BOX/wa-main"; WAL="$BOX/wa-lane"
+( unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE; cd "$BOX" && git init -q wa-main && cd wa-main && git config user.name tester \
+    && git config user.email tester@example.invalid && git commit -q --allow-empty -m init \
+    && git worktree add -q "$WAL" -b wa-lane ) >/dev/null 2>&1
+mkdir -p "$WA/.charles" "$WAL/.charles"
+wa_task="$(head -c 6000 /dev/zero | tr '\0' x)"
+for i in $(seq 1 40); do
+  jq -nc --arg r "wa-$i" --arg d "$WAL" --arg t "$wa_task" '{ts:"2026-01-01T00:00:00Z",event:"start",lane:"explore",engine:"claude",run:$r,dir:$d,task:$t}'
+done | tee "$WAL/.charles/dispatches.jsonl" > "$WA/.charles/dispatches.jsonl"
+printf '{"ts":"cut' | tee -a "$WAL/.charles/dispatches.jsonl" >> "$WA/.charles/dispatches.jsonl"
+for i in $(seq 1 40); do
+  jq -nc --arg p "charles-run: wa-$i
+charles-dir: $WAL" '{tool_name:"Agent",tool_input:{subagent_type:"cstack:claude-explorer",prompt:$p}}' | bash "$RECEIPT" &
+done
+wait
+wa_check() { # every line but the one cut record parses, and all 40 ends are there
+  [ "$(jq -R 'fromjson? // "BAD"' "$1" | grep -c '^"BAD"$')" = 1 ] \
+    && [ "$(jq -R 'fromjson? | select(.event == "end") | .run' "$1" | sort -u | wc -l)" = 40 ]
+}
+if wa_check "$WAL/.charles/dispatches.jsonl" && wa_check "$WA/.charles/dispatches.jsonl"; then
+  echo "  PASS  40 receipts appended at once onto a cut last line each land as one whole line"; pass=$((pass+1))
+else
+  echo "  FAIL  concurrent receipt appends must each land as one whole line after a cut record"; fail=$((fail+1))
+fi
+
+# The watchdog's wrapper_death end for a worktree lane reaches the run root's log
+# too, like every other end receipt; a second watchdog for the run adds none.
+wd_run="20260101-000003-4-implement"; mkdir -p "$BOX/wd-state"
+jq -nc --arg r "$wd_run" --arg d "$WTL" '{ts:"2026-01-01T00:00:03Z",event:"start",lane:"implement",engine:"luna",run:$r,dir:$d,task:"t"}' \
+  | tee -a "$WTL/.charles/dispatches.jsonl" >> "$WTM/.charles/dispatches.jsonl"
+for _ in 1 2; do
+  # a parent pid that is not ours reads as a dead wrapper at once
+  CHARLES_WATCHDOG=1 CHARLES_WATCHDOG_PARENT=999999999 CHARLES_WATCHDOG_STATE_FILE="$BOX/wd-state/none" \
+    CHARLES_WATCHDOG_STOP_FILE="$BOX/wd-state/stop" CHARLES_WATCHDOG_RUN="$wd_run" \
+    CHARLES_WATCHDOG_DONE="$BOX/wd-state/$wd_run.done" CHARLES_WATCHDOG_LOG="$WTL/.charles/dispatches.jsonl" \
+    CHARLES_WATCHDOG_LANE=implement CHARLES_WATCHDOG_DIR="$WTL" CHARLES_WATCHDOG_TASK=t \
+    bash "$RUN_SH" >/dev/null 2>&1
+done
+wd_ends() { jq -cR --arg r "$wd_run" 'fromjson? | select(.event == "end" and .run == $r and .wrapper_death == true and .rc == 143)' "$1" | grep -c .; }
+if [ "$(wd_ends "$WTL/.charles/dispatches.jsonl")" = 1 ] && [ "$(wd_ends "$WTM/.charles/dispatches.jsonl")" = 1 ]; then
+  echo "  PASS  a watchdog-ended worktree lane leaves exactly one end in both logs"; pass=$((pass+1))
+else
+  echo "  FAIL  a watchdog-ended worktree lane must leave one end in both logs (worktree $(wd_ends "$WTL/.charles/dispatches.jsonl"), main $(wd_ends "$WTM/.charles/dispatches.jsonl"))"; fail=$((fail+1))
 fi
 
 # a claude preference (any source) now hands review off to claude-reviewer too —
@@ -5835,11 +5920,11 @@ for want in 'auth, permissions or tenant scoping' 'money or billing' 'migrations
   'deletes or other data loss' 'concurrency' 'own machinery' 'at most 2 non-test source files' \
   'the spec doc' 'the review lane' 'switch to' 'green.sh" "$(pwd)"` once, at the end' \
   'any grepped caller' 'external writes' '.charles.toml' 'watch it fail' 'roles, seats' 'Unsure whether it is risky: it is.'; do
-  printf '%s' "$short_body" | grep -qF -- "$want" || { short_ok=0; echo "        missing: $want"; }
+  grep -qF -- "$want" <<<"$short_body" || { short_ok=0; echo "        missing: $want"; }
 done
 if [ "$short_ok" = 1 ] && [ -n "$short_line" ] && [ -n "$full_line" ] && [ "$short_line" -lt "$full_line" ] \
   && [ "$(printf '%s' "$short_body" | grep -oF '$SCRIPTS/green.sh' | wc -l)" -eq 1 ] \
-  && ! printf '%s' "$short_body" | grep -qE 'run-state\.sh`? (init|phase|close)' \
+  && ! grep -qE 'run-state\.sh`? (init|phase|close)' <<<"$short_body" \
   && grep -qF 'short path at the top of `commands/debug.md`' "$flow_skill"; then
   echo "  PASS  debug short path comes first, names the risk limits and skips the paperwork"; pass=$((pass+1))
 else

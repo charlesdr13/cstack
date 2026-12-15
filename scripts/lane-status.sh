@@ -57,7 +57,7 @@ if [ -n "$SCOPE_DIR" ]; then
     [ -n "$candidate" ] || continue
     if [ -z "${named[$candidate]+x}" ]; then named_runs+=("$candidate"); fi
     named["$candidate"]=1
-  done < <(jq -r 'select(.run != null and ((has("event") | not) or .event == "start" or .event == "end")) | (.run | tostring | split("/") | last)' "$log" 2>/dev/null | sort -u)
+  done < <(jq -rR 'fromjson? | select(.run != null and ((has("event") | not) or .event == "start" or .event == "end")) | (.run | tostring | split("/") | last)' "$log" 2>/dev/null | sort -u)
   if [ "${#named_runs[@]}" -eq 0 ]; then
     echo "NONE: $SCOPE_DIR dispatch log names no runs"
     exit 2
@@ -69,7 +69,7 @@ if [ -n "$SCOPE_DIR" ]; then
       exit 2
     fi
     if [ ! -f "$STATE/$run.jsonl" ]; then
-      if jq -e --arg r "$run" 'select(.event == "start" and ((.run // "") | tostring | split("/") | last) == $r)' "$log" >/dev/null 2>&1; then
+      if jq -eR --arg r "$run" 'fromjson? | select(.event == "start" and ((.run // "") | tostring | split("/") | last) == $r)' "$log" >/dev/null 2>&1; then
         state_pending=1
       else
         echo "NONE: no state file for $run in $STATE"
@@ -89,7 +89,7 @@ if [ -n "$SCOPE_DIR" ]; then
       fi
     done
     if [ -z "$newest" ]; then
-      newest="$(jq -r 'select(.event == "start") | ((.run // "") | tostring | split("/") | last)' "$log" 2>/dev/null | tail -1)"
+      newest="$(jq -rR 'fromjson? | select(.event == "start") | ((.run // "") | tostring | split("/") | last)' "$log" 2>/dev/null | tail -1)"
       [ -n "$newest" ] || { echo "NONE: no state file for a run recorded by $SCOPE_DIR"; exit 2; }
       state_pending=1
     fi
