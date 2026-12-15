@@ -3323,6 +3323,24 @@ if [ "$(wt_ends "$WTM/.charles/dispatches.jsonl" "$wt_run")" = 1 ] && [ "$(wt_en
 else
   echo "  FAIL  a worktree lane's end event must be mirrored once, and only to a main log holding its start"; fail=$((fail+1))
 fi
+# A torn line earlier in a log (seen in gtm-studio's main log, 2026-12-15) must not
+# hide the start: strict jq stopped there, the end never reached the run root, and
+# ship.sh held the merge for "0 receipts". Two fires still make one end per log.
+wt_run3="20260101-000002-3-review"
+printf '{"ts":"2026-01-01T00:00:00Z","event":"end","task":"cut sh{"ts":"x"}\n' \
+  | tee -a "$WTL/.charles/dispatches.jsonl" >> "$WTM/.charles/dispatches.jsonl"
+jq -nc --arg r "$wt_run3" --arg d "$WTL" '{ts:"2026-01-01T00:00:02Z",event:"start",lane:"review",engine:"review",run:$r,dir:$d,task:"t",flow_run_id:"f3"}' \
+  | tee -a "$WTL/.charles/dispatches.jsonl" >> "$WTM/.charles/dispatches.jsonl"
+for _ in 1 2; do
+  jq -nc --arg s "cstack:claude-reviewer" --arg p "charles-run: $wt_run3
+charles-dir: $WTL" '{tool_name:"Agent",tool_input:{subagent_type:$s,prompt:$p}}' | bash "$RECEIPT"
+done
+wt_rcpt() { jq -rR --arg r "$2" 'fromjson? | select(.event=="end" and .lane=="review" and .rc==0 and .flow_run_id=="f3" and .run==$r) | .run' "$1" | wc -l; }
+if [ "$(wt_rcpt "$WTM/.charles/dispatches.jsonl" "$wt_run3")" = 1 ] && [ "$(wt_rcpt "$WTL/.charles/dispatches.jsonl" "$wt_run3")" = 1 ]; then
+  echo "  PASS  a torn line in either log does not stop a worktree lane's end reaching the run root once"; pass=$((pass+1))
+else
+  echo "  FAIL  a worktree lane's end must reach the run root's log once past a torn line (main $(wt_rcpt "$WTM/.charles/dispatches.jsonl" "$wt_run3"), worktree $(wt_rcpt "$WTL/.charles/dispatches.jsonl" "$wt_run3"))"; fail=$((fail+1))
+fi
 
 # a claude preference (any source) now hands review off to claude-reviewer too —
 # no more silently pinning sol now that a claude review lane exists (R2).

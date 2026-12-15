@@ -76,14 +76,15 @@ log="$dir/.charles/dispatches.jsonl"
 [ -s "$log" ] || exit 0
 
 # Already logged? PostToolUse should fire once per call, but do not double-append.
-if jq -e --arg r "$run_id" \
-     'select(.event == "end" and .run == $r and .engine == "claude")' \
+# Every read below is -R fromjson?: one torn line must not hide the records after it.
+if jq -eR --arg r "$run_id" \
+     'fromjson? | select(.event == "end" and .run == $r and .engine == "claude")' \
      "$log" >/dev/null 2>&1; then
   exit 0
 fi
 
-start_record="$(jq -c --arg r "$run_id" --arg l "$lane" \
-  'select(.event == "start" and .run == $r and .lane == $l)' "$log" 2>/dev/null | tail -1)"
+start_record="$(jq -cR --arg r "$run_id" --arg l "$lane" \
+  'fromjson? | select(.event == "start" and .run == $r and .lane == $l)' "$log" 2>/dev/null | tail -1)"
 [ -n "$start_record" ] || exit 0
 
 # omp's bridge passes rc 130 for a lane that shut down without its final yield.
@@ -104,9 +105,8 @@ gitdir="$("${g[@]}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || 
 [ "$gitdir" != "$common" ] && [ "$(basename "$common")" = ".git" ] || exit 0
 main="$(dirname "$common")/.charles/dispatches.jsonl"
 [ -s "$main" ] && [ "$(realpath -m "$main")" != "$(realpath -m "$log")" ] || exit 0
-# Only into a log that already holds this run's start and no end yet. jq prints
-# matches before any malformed line stops it, so read its output, not its status.
-seen="$(jq -r --arg r "$run_id" 'select(.run == $r) | .event' "$main" 2>/dev/null || true)"
+# Only into a log that already holds this run's start and no end yet.
+seen="$(jq -rR --arg r "$run_id" 'fromjson? | select(.run == $r) | .event' "$main" 2>/dev/null || true)"
 grep -qx start <<<"$seen" && ! grep -qx end <<<"$seen" || exit 0
 printf '%s\n' "$end_record" >> "$main" 2>/dev/null || true
 
