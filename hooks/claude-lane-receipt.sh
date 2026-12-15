@@ -98,7 +98,7 @@ end_record="$(jq -c --arg ts "$now" --arg model "$model" --argjson rc "$rc" \
 charles_append_line "$log" <<<"$end_record" 2>/dev/null || exit 0
 
 # In a linked worktree codex-run mirrored the start to the main checkout's log
-# (append_receipt); mirror the end too, or close in the main checkout reports
+# (charles_append_receipt); mirror the end too, or close in the main checkout reports
 # an orphan once the worktree is gone.
 g=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -C "$dir")
 common="$("${g[@]}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || exit 0

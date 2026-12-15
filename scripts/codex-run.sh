@@ -149,7 +149,7 @@ if [ "${CHARLES_WATCHDOG:-0}" = "1" ]; then
        | if $spec_path == "" then . else . + {spec_path:$spec_path} end
        | if $lane == "implement" then . + {req:($req | if . == "" then [] else split(",") end),allow_main_tree:($allow_main_tree == "1")} else . end
        | if $fallback_from != "" then . + {fallback_from:$fallback_from,primary_rc:($primary_rc|tonumber)} else . end' \
-      | charles_append_line "$watchdog_log" 2>/dev/null || true
+      | charles_append_receipt "$watchdog_dir" "$watchdog_log" 2>/dev/null || true
     [ -e "$watchdog_done" ] || printf '143\n' > "$watchdog_done" 2>/dev/null || true
   fi
   exit 0
@@ -681,24 +681,6 @@ omp_default_model() { # omp_default_model LANE
   esac
 }
 
-# Append one record to the dispatch log. In a linked worktree the same line also
-# goes to the main checkout's log, so receipts outlive the worktree.
-append_receipt() { # append_receipt FILE < record
-  local rec common gitdir main
-  rec="$(cat)" || return 1
-  [ -n "$rec" ] || return 0
-  charles_append_line "$1" <<<"$rec" || return 1
-  command -v git >/dev/null 2>&1 || return 0
-  local -a g=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -C "$DIR")
-  common="$("${g[@]}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
-  gitdir="$("${g[@]}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 0
-  # Only a linked worktree of a normal repo has a separate main checkout to mirror to.
-  [ "$gitdir" != "$common" ] && [ "$(basename "$common")" = ".git" ] || return 0
-  main="$(dirname "$common")/.charles/dispatches.jsonl"
-  [ "$(realpath -m "$main")" = "$(realpath -m "$1")" ] && return 0
-  mkdir -p "$(dirname "$main")" 2>/dev/null && charles_append_line "$main" <<<"$rec" 2>/dev/null || true
-}
-
 # --- append dispatch events: mechanical, no model cooperation required ---------
 # This is both halves of the fix: it is the receipt an agent must echo back
 # (closing the inline-fallback hole) and the record `resolve` correlates on.
@@ -718,7 +700,7 @@ log_start() {
       | if $spec_path == "" then . else . + {spec_path:$spec_path} end
       | if $lane == "implement" then . + {req:($req | if . == "" then [] else split(",") end),allow_main_tree:($allow_main_tree == "1")}
         + (if $grill == "" then {} else {grill:$grill} end) else . end' 2>/dev/null \
-     | append_receipt "$f" 2>/dev/null
+     | charles_append_receipt "$DIR" "$f" 2>/dev/null
 }
 
 log_dispatch() { # log_dispatch ENGINE RC [FALLBACK_FROM PRIMARY_RC MODEL]
@@ -761,7 +743,7 @@ log_dispatch() { # log_dispatch ENGINE RC [FALLBACK_FROM PRIMARY_RC MODEL]
       | if $lane == "implement" then . + {req:($req | if . == "" then [] else split(",") end),allow_main_tree:($allow_main_tree == "1")}
         + (if $grill == "" then {} else {grill:$grill} end) else . end
       | if $fallback_from != "" then . + {fallback_from:$fallback_from,primary_rc:($primary_rc|tonumber)} else . end' 2>/dev/null \
-     | append_receipt "$f" 2>/dev/null || true
+     | charles_append_receipt "$DIR" "$f" 2>/dev/null || true
 }
 
 write_watchdog_state() { # write_watchdog_state ACTIVE ENGINE MODEL FALLBACK_FROM PRIMARY_RC PID_FILE

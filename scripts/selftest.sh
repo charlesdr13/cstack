@@ -3389,6 +3389,26 @@ else
   echo "  FAIL  concurrent receipt appends must each land as one whole line after a cut record"; fail=$((fail+1))
 fi
 
+# The watchdog's wrapper_death end for a worktree lane reaches the run root's log
+# too, like every other end receipt; a second watchdog for the run adds none.
+wd_run="20260101-000003-4-implement"; mkdir -p "$BOX/wd-state"
+jq -nc --arg r "$wd_run" --arg d "$WTL" '{ts:"2026-01-01T00:00:03Z",event:"start",lane:"implement",engine:"luna",run:$r,dir:$d,task:"t"}' \
+  | tee -a "$WTL/.charles/dispatches.jsonl" >> "$WTM/.charles/dispatches.jsonl"
+for _ in 1 2; do
+  # a parent pid that is not ours reads as a dead wrapper at once
+  CHARLES_WATCHDOG=1 CHARLES_WATCHDOG_PARENT=999999999 CHARLES_WATCHDOG_STATE_FILE="$BOX/wd-state/none" \
+    CHARLES_WATCHDOG_STOP_FILE="$BOX/wd-state/stop" CHARLES_WATCHDOG_RUN="$wd_run" \
+    CHARLES_WATCHDOG_DONE="$BOX/wd-state/$wd_run.done" CHARLES_WATCHDOG_LOG="$WTL/.charles/dispatches.jsonl" \
+    CHARLES_WATCHDOG_LANE=implement CHARLES_WATCHDOG_DIR="$WTL" CHARLES_WATCHDOG_TASK=t \
+    bash "$RUN_SH" >/dev/null 2>&1
+done
+wd_ends() { jq -cR --arg r "$wd_run" 'fromjson? | select(.event == "end" and .run == $r and .wrapper_death == true and .rc == 143)' "$1" | grep -c .; }
+if [ "$(wd_ends "$WTL/.charles/dispatches.jsonl")" = 1 ] && [ "$(wd_ends "$WTM/.charles/dispatches.jsonl")" = 1 ]; then
+  echo "  PASS  a watchdog-ended worktree lane leaves exactly one end in both logs"; pass=$((pass+1))
+else
+  echo "  FAIL  a watchdog-ended worktree lane must leave one end in both logs (worktree $(wd_ends "$WTL/.charles/dispatches.jsonl"), main $(wd_ends "$WTM/.charles/dispatches.jsonl"))"; fail=$((fail+1))
+fi
+
 # a claude preference (any source) now hands review off to claude-reviewer too —
 # no more silently pinning sol now that a claude review lane exists (R2).
 for cl_source in project environment global; do
