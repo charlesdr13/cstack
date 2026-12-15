@@ -1405,7 +1405,7 @@ else
   echo "  FAIL  lock must be held at log_start and not inherited (rc=$span_rc logstart=$span_logstart holders=$span_holders): $span_out"; fail=$((fail+1))
 fi
 # No run-state.sh call may sit inside the locked span (it would wait on our own lock).
-if ! grep -v '^[[:space:]]*#' "$RUN_SH" | grep -q 'run-state\.sh'; then
+if [ "$(grep -v '^[[:space:]]*#' "$RUN_SH" | grep -c 'run-state\.sh')" = 0 ]; then
   echo "  PASS  codex-run never calls run-state.sh inside the locked span"; pass=$((pass+1))
 else
   echo "  FAIL  codex-run.sh must not call run-state.sh while holding the run-state lock"; fail=$((fail+1))
@@ -5920,11 +5920,11 @@ for want in 'auth, permissions or tenant scoping' 'money or billing' 'migrations
   'deletes or other data loss' 'concurrency' 'own machinery' 'at most 2 non-test source files' \
   'the spec doc' 'the review lane' 'switch to' 'green.sh" "$(pwd)"` once, at the end' \
   'any grepped caller' 'external writes' '.charles.toml' 'watch it fail' 'roles, seats' 'Unsure whether it is risky: it is.'; do
-  printf '%s' "$short_body" | grep -qF -- "$want" || { short_ok=0; echo "        missing: $want"; }
+  grep -qF -- "$want" <<<"$short_body" || { short_ok=0; echo "        missing: $want"; }
 done
 if [ "$short_ok" = 1 ] && [ -n "$short_line" ] && [ -n "$full_line" ] && [ "$short_line" -lt "$full_line" ] \
   && [ "$(printf '%s' "$short_body" | grep -oF '$SCRIPTS/green.sh' | wc -l)" -eq 1 ] \
-  && ! printf '%s' "$short_body" | grep -qE 'run-state\.sh`? (init|phase|close)' \
+  && ! grep -qE 'run-state\.sh`? (init|phase|close)' <<<"$short_body" \
   && grep -qF 'short path at the top of `commands/debug.md`' "$flow_skill"; then
   echo "  PASS  debug short path comes first, names the risk limits and skips the paperwork"; pass=$((pass+1))
 else
