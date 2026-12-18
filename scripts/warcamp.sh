@@ -78,7 +78,7 @@ facts="$(jq -cnR --arg r "$RUN" --arg d "$DIR" --arg b "$BRANCH" '
   | ($L | map(.event == "start" and .lane == "review" and .flow_run_id == $r) | rindex(true)) as $i
   | {soldiers: ($L | map(select(worked) | .soldier) | unique),
      worked: ($all | map(select(worked) | [.soldier, .dir]) | unique),
-     review_head: ($L[$i // 0].head // ""), review_at: ($L[$i // 0].ts | fromdateiso8601? // 9e15),
+     dirs: ($all | map(.dir // empty) | unique), review_head: ($L[$i // 0].head // ""), review_at: ($L[$i // 0].ts | fromdateiso8601? // 9e15),
      reviews: ($L | map(select(.event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r) | .run) | unique | length),
      why: (if $i == null or $L[$i].dir != $d then "the last review of run \($r) graded another folder: review \($d)"
        elif $L[$i].branch != $b then "the last review graded another branch: review \($b)"
@@ -94,30 +94,36 @@ why="$(jq -r .why <<<"$facts")"; [ -z "$why" ] || refuse "$why"
 
 # ---- who made each commit this push sends, and did the review see it -------------------------------
 # Each worktree's HEAD log says what was committed in it, so a commit leads to a folder and its soldiers,
-# whatever happened to the branches since. A rebase or cherry-pick copies commits, so it leads nowhere.
+# whatever happened to the branches since. Only entries that make new work count: a rebase, cherry-pick or
+# fast-forward brings in commits made elsewhere.
+# shortcut: a moved folder is refused below until a lane is logged at its new path; don't move a soldier's folder
 # shortcut: work copied as files (merge --squash, reset --soft, a patch) counts as made where it was committed
 while IFS= read -r w; do
   f="$(g -C "$w" rev-parse --path-format=absolute --git-path logs/HEAD 2>/dev/null)" && [ -r "$f" ] || continue
-  W="$w" awk -F'\t' '$2 ~ /^commit( \((initial|amend|merge)\))?: / || ($2 ~ /^(merge|pull)/ && $2 !~ /: Fast-forward$/) {
+  W="$w" awk -F'\t' '$2 ~ /^(commit( \((initial|amend|merge)\))?|revert): / || $2 ~ /^(merge|pull) .*: Merge made by the .* strategy\.$/ {
     n = split($1, a, " "); print a[2] "\t" a[n-1] "\t" ($2 ~ /^commit \(amend\)/ ? a[1] : "") "\t" ENVIRON["W"] }' "$f"
 done < <(g worktree list --porcelain | sed -n 's/^worktree //p') > "$TMP/made"
 # commits the remote branch already has are not sent by this push
 SENT=""; ! g fetch -q origin "refs/heads/$BRANCH" 2>/dev/null || SENT="$(g rev-parse --verify -q 'FETCH_HEAD^{commit}')"
 RH="$(jq -r .review_head <<<"$facts")"
 g rev-list "$SHA" "^$BASE" ${SENT:+"^$SENT"} > "$TMP/out" || refuse "cannot list the commits"
-{ [ -n "$RH" ] && g rev-list "$SHA" "^$BASE" ${SENT:+"^$SENT"} "^$RH" > "$TMP/unseen" 2>/dev/null; } || cp "$TMP/out" "$TMP/unseen"
-# an unseen commit is fine only as a fix made in this folder after the review started
+{ [ -n "$RH" ] && g rev-list "$RH" "^$BASE" > "$TMP/seen" 2>/dev/null; } || : > "$TMP/seen"
+# any other commit is fine only as a fix made in this folder after the review started; an amend, only of such work
 D="$DIR" AT="$(jq -r .review_at <<<"$facts")" awk -F'\t' '
   function follow(c,  i) { if (c in done) return; done[c]
     if (!(c in n)) { print "unknown\t" c; return }
     for (i = 1; i <= n[c]; i++) { print "folder\t" dir[c, i]; if (from[c, i] != "") follow(from[c, i]) } }
+  function ok(c,  i) { if (c in seen) return 1; if (c in vis) return 0; vis[c]
+    for (i = 1; i <= n[c]; i++) if (dir[c, i] == ENVIRON["D"] && at[c, i] + 0 >= ENVIRON["AT"] + 0 && (from[c, i] == "" || ok(from[c, i]))) return 1
+    return 0 }
   FILENAME == ARGV[1] { i = ++n[$1]; at[$1, i] = $2; from[$1, i] = $3; dir[$1, i] = $4; next }
-  FILENAME == ARGV[2] { unseen[$1]; next }
-  { follow($1); ok = !($1 in unseen) || !($1 in n)
-    for (i = 1; i <= n[$1] && !ok; i++) ok = dir[$1, i] == ENVIRON["D"] && at[$1, i] + 0 >= ENVIRON["AT"] + 0
-    if (!ok) print "late\t" $1 }' "$TMP/made" "$TMP/unseen" "$TMP/out" | sort -u > "$TMP/trace" || refuse "cannot trace the commits"
+  FILENAME == ARGV[2] { seen[$1]; next }
+  { follow($1); delete vis; if (!ok($1)) print "late\t" $1 }' "$TMP/made" "$TMP/seen" "$TMP/out" | sort -u > "$TMP/trace" || refuse "cannot trace the commits"
 c="$(awk -F'\t' '$1 == "unknown" { print substr($2, 1, 12); exit }' "$TMP/trace")"
 [ -z "$c" ] || refuse "cannot tell who made commit $c: it was rebased or cherry-picked, or its folder is gone. Undo that (git reflog) and use git merge"
+mapfile -t dirs < <(jq -r '.dirs[]' <<<"$facts"); realpath -m -- "${dirs[@]}" > "$TMP/dirs"
+c="$(awk -F'\t' '$1 == "folder" { print $2 }' "$TMP/trace" | grep -vxFf "$TMP/dirs" | head -1)"
+[ -z "$c" ] || refuse "no lane ever ran in $c, where part of this was committed: if the folder was moved, move it back; if not, review it there first"
 c="$(awk -F'\t' '$1 == "late" { print substr($2, 1, 12); exit }' "$TMP/trace")"
 [ -z "$c" ] || refuse "commit $c came in after the last review started: review again"
 while IFS=$'\t' read -r s w; do

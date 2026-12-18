@@ -75,7 +75,7 @@ basename of the run root. Files: `agent.md` (required), `lessons.md` and `rank` 
   `codex-run`) uses the open run whose review graded `<dir>` last. Its soldiers are those with an
   implement end in that run, in `<dir>` in any run, or in any folder where a commit of this push was
   made. Each worktree's HEAD log says what was committed in it. A commit in none of them (rebased,
-  cherry-picked, its folder removed) is refused; commits the remote branch already has are not looked
+  cherry-picked, its folder removed) is refused, and so is one from a folder no lane is logged in (moved); commits the remote branch already has are not looked
   at. Ends with rc 1-124 changed nothing and don't count; a
   lane with no end does. It refuses, with one reason
   line and exit 1, when: there is no such run or no soldier; the tree isn't clean; HEAD is detached or on the default branch; `origin` can't
@@ -91,7 +91,7 @@ basename of the run root. Files: `agent.md` (required), `lessons.md` and `rank` 
   `warcamp push` also refuses when the run's last review graded another folder or branch, hasn't
   finished or isn't recorded, when a soldier lane of this run or folder has no end in the log or ended
   after the last review started, and when a commit is neither in the reviewed HEAD's history nor made in
-  `<dir>` after that review started. Only phase lines that
+  `<dir>` after that review started (an amend: of such a commit). Only phase lines that
   `run-state.sh` writes count as reviews, in `ship.sh` too. Inline fixes by the orchestrator after the review stay allowed, as in the flow today.
 - **R9** Deploying paths are judged on every path in the diff (`--no-renames`) from the merge
   base with the freshly fetched default branch to the checked sha. Always deploying:
@@ -120,10 +120,10 @@ Changed after the review (round 1), all in the rules above or here:
   there and run things outside. Claude's own proxy sockets live in a per-lane `~/.cache/wc.*`.
   `allowAllUnixSockets` stays on: the socket filter can't be installed on some Ubuntu versions.
 
-Changed after rounds 2 and 3, in R7 and R8: the review's branch, what counts as a recorded review,
+Changed after rounds 2 to 4, in R7 and R8: the review's branch, what counts as a recorded review,
 timeouts, and who made a commit. Branch names and shared history proved the wrong question twice, so the
 gate now reads where each commit was made. Known limit: work copied as files (`merge --squash`,
-`reset --soft`, a patch) counts as made where it was committed.
+`reset --soft`, `git apply`) counts as made where it was committed.
 
 merge: hold it controls what agents may push, so the owner sees the escape test first
 

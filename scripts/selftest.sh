@@ -7510,6 +7510,24 @@ sl_git -C "$W/wt" checkout -q feat; wc_commit src/api.txt; wc_review rv2; wc_mer
 wc_no "older work from this folder's other branch, merged in after the review, needs a new one" "came in after the last review started"
 wc_new inherited sergeant; sed -i '/"soldier"/d' "$W/proj/.charles/dispatches.jsonl"; wc_old sergeant r0 '{rc:0}'; wc_merge --ff-only old; wc_commit src/api.txt; wc_review rv2
 wc_yes "a branch whose only soldier is the one it was cut from goes out at that soldier's rank"
+wc_new pullrebase sergeant; wc_old rookie r0 '{rc:0}'; wc_merge --ff-only old; echo v2 > "$W/proj/other.txt"; sl_git -C "$W/proj" add -A . ':!.charles'; sl_git -C "$W/proj" commit -qm up; sl_git -C "$W/proj" push -q origin main; WC_REMOTE_BEFORE="$(sl_git -C "$W/remote.git" for-each-ref)"
+sl_git -C "$W/wt" pull -q --rebase origin main; wc_review rv2
+wc_no "pull --rebase copies commits, so it is refused" "cannot tell who made commit"
+wc_new mergem sergeant; wc_old sergeant r0 '{rc:0}'; wc_review rv2; wc_merge -m msg old
+wc_no "a fast-forward with -m after the review needs a new one" "came in after the last review started"
+wc_new mergemgone sergeant; wc_old rookie r0 '{rc:0}'; wc_merge -m msg old; sl_git -C "$W/proj" worktree remove --force "$W/oldwt"; wc_review rv2
+wc_no "a fast-forward with -m doesn't make the commit this folder's" "cannot tell who made commit"
+wc_new moved sergeant; wc_old rookie r0 '{rc:0}'; wc_merge --ff-only old; sl_git -C "$W/proj" worktree move "$W/oldwt" "$W/oldwt2"; wc_review rv2
+wc_no "moving the rookie's folder doesn't hide the rookie" "if the folder was moved, move it back"
+wc_new ffamend sergeant; wc_old sergeant r0 '{rc:0}'; wc_review rv2; wc_merge --ff-only old; sl_git -C "$W/wt" commit -q --amend -m mine
+wc_no "fast-forward then amend after the review needs a new one" "came in after the last review started"
+wc_new ownamend sergeant; wc_commit src/api.txt; wc_review rv2; sl_git -C "$W/wt" commit -q --amend -m mine; sl_git -C "$W/wt" commit -q --amend -m again
+wc_yes "amending this folder's own reviewed commit is fine"
+wc_new reverted sergeant; wc_commit src/api.txt; wc_commit src/b.txt; sl_git -C "$W/wt" revert --no-edit HEAD >/dev/null; wc_review rv2
+wc_yes "a revert made in this folder goes out"
+wc_new pullmerge sergeant; wc_commit src/api.txt; wc_review rv2; echo v2 > "$W/proj/other.txt"; sl_git -C "$W/proj" add -A . ':!.charles'; sl_git -C "$W/proj" commit -qm up; sl_git -C "$W/proj" push -q origin main
+sl_git -C "$W/wt" pull -q --no-rebase --no-edit origin main
+wc_yes "pulling the default branch in with a merge after the review is fine"
 wc_new badtime sergeant; wc_review rv2; sed -i 's/"ts":"[^"]*"/"ts":"soon"/' "$W/proj/.charles/dispatches.jsonl"; wc_commit src/api.txt
 wc_no "a review start with no readable time can't vouch for later commits" "came in after the last review started"
 wc_new update sergeant; wc_commit src/api.txt; wc_review rv2; echo v2 > "$W/proj/other.txt"; sl_git -C "$W/proj" add -A . ':!.charles'; sl_git -C "$W/proj" commit -qm up; sl_git -C "$W/proj" push -q origin main; wc_merge main

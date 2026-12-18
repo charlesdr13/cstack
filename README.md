@@ -661,9 +661,9 @@ machine lists `read-paths` and `hosts`, one entry per line.
 | `sergeant`, `lieutenant` | anything |
 
 The lowest rank decides, over every soldier in the run, in the folder, or in any other folder where a
-commit of the push was made. Git's own log per worktree says which, so keep a folder until its commits are
+commit of the push was made. Git's own log per worktree says which, so keep a folder, unmoved, until its commits are
 pushed, and update with `git merge`: a rebased or cherry-picked commit can't be traced and is refused. Work
-copied as files (`merge --squash`, a patch) counts as made where it was committed. A reused folder keeps
+copied as files (`merge --squash`, `git apply`) counts as made where it was committed. A reused folder keeps
 its old soldiers, so give each run a fresh worktree. Deploying paths are `.github/**`,
 `.charles.toml`, `.gitmodules`, and the globs in `deploy_paths = ["infra/*", "Dockerfile"]` in
 `.charles.toml` on the default branch. Unset or unreadable means every path is deploying.
