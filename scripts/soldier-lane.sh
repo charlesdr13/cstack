@@ -40,7 +40,7 @@ arr() { jq -Rn '[inputs | select(length > 0)] | unique'; }
 
 ROOT="$(charles_run_root "$DIR")"
 WH="${WARCAMP_HOME:-$HOME/.warcamp}"
-SOLDIER="$WH/$(basename "$ROOT")/$NAME"
+SOLDIER="$(charles_soldier_dir "$ROOT" "$NAME")"
 HOSTS="$(lines "$WH/hosts" registry.npmjs.org index.crates.io static.crates.io)"
 
 [[ "$NAME" =~ ^[a-z][a-z0-9-]*$ ]] || die "bad soldier name '$NAME' (lowercase letters, digits, dashes)"
@@ -103,7 +103,7 @@ keep() { echo "soldier-lane.sh: $1" >&2; echo "soldier-lane.sh: clone kept at $C
 
 # the clone's files against D's HEAD, using D's git data and a scratch index: the clone's own .git is never read
 tree="$(IDX="$TMP/index" g -C "$DIR" --work-tree="$CLONE" read-tree HEAD \
-  && IDX="$TMP/index" g -C "$DIR" --work-tree="$CLONE" add -A \
+  && IDX="$TMP/index" g -C "$DIR" --work-tree="$CLONE" add -A -- . ':(exclude).charles' \
   && IDX="$TMP/index" g -C "$DIR" write-tree)" || keep "cannot read the clone's files; $DIR is unchanged"
 g -C "$DIR" diff --binary --no-ext-diff --no-textconv --no-renames --src-prefix=a/ --dst-prefix=b/ HEAD "$tree" > "$TMP/patch" \
   || keep "cannot compute the difference; $DIR is unchanged"

@@ -71,8 +71,8 @@ basename of the run root. Files: `agent.md` (required), `lessons.md` and `rank` 
   sandbox and prints `NOT PROVEN` for that route if it fails there too. Exit 0 only when every
   route is as expected. It needs a Claude login, so the selftest doesn't run it.
 - **R7** `warcamp push <dir> --title <t> --body-file <f>` (installed on PATH beside
-  `codex-run`) finds the soldiers from the open run's implement end events with rc 0, since only
-  those changed `--dir`. It refuses, with one reason line and exit 1, when: there is no open run
+  `codex-run`) uses the open run whose soldier lanes ran in `<dir>`, and finds its soldiers from
+  the implement end events with rc 0, since only those changed the tree. It refuses, with one reason line and exit 1, when: there is no open run
   or no soldier; the tree isn't clean; HEAD is detached or on the default branch; `origin` can't
   be fetched; the review isn't passed (R8); or the lowest rank among the soldiers doesn't allow
   the change. Ranks: `rookie` nothing, `private` only when no changed path is a deploying path,
