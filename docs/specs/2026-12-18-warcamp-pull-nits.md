@@ -16,6 +16,8 @@ was made in. The last review of 3.6.0 left three small notes about the entries i
   neighbouring `wc_new` / `wc_yes` / `wc_no` cases.
 - **R4** The version is 3.6.1 in `.claude-plugin/plugin.json` and both places in
   `.claude-plugin/marketplace.json`.
+- **R5** The selftest's doctor drift fixture never sees the `warcamp` installed on the machine, so the case
+  "doctor downgrades docs/specs drift to WARN" also passes on a machine that has the plugin installed.
 
 In scope: `scripts/warcamp.sh`, `scripts/selftest.sh`, the two `.claude-plugin` files.
 Must keep working: `bash scripts/selftest.sh`.

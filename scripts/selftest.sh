@@ -2761,6 +2761,9 @@ mkdir -p "$DRIFT_CACHE/docs/specs" "$DRIFT_CACHE/scripts"
 printf 'installed\n' > "$DRIFT_CACHE/docs/specs/plan.md"
 cp "$DD/repo/scripts/codex-run.sh" "$DRIFT_CACHE/scripts/codex-run.sh"
 ln -s "$DRIFT_CACHE/scripts/codex-run.sh" "$DD/bin/codex-run"
+# Shadow the installed warcamp, or doctor fails the fixture on any machine that has the plugin.
+cp "$DD/repo/scripts/codex-run.sh" "$DRIFT_CACHE/scripts/warcamp.sh"
+ln -s "$DRIFT_CACHE/scripts/warcamp.sh" "$DD/bin/warcamp"
 for tool in codex treehouse tasks-axi; do
   printf '#!/usr/bin/env bash\nexit 0\n' > "$DD/bin/$tool"
   chmod +x "$DD/bin/$tool"
