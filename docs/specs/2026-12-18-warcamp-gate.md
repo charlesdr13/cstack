@@ -45,7 +45,7 @@ basename of the run root. Files: `agent.md` (required), `lessons.md` and `rank` 
   fails, or if `--dir`'s HEAD moved meanwhile, `--dir` stays unchanged, the clone is kept, its
   path is printed and the lane's rc is non-zero. One script does all of it, so the logged rc
   covers the copy-back.
-- **R3** The process starts with `env -i` and only HOME, USER, LANG, TERM and PATH, plus
+- **R3** The process starts with `env -i` and only HOME, USER, LANG, TERM, PATH and TMPDIR, plus
   `--setting-sources ""`, `--strict-mcp-config`, `--permission-mode dontAsk`,
   `--tools Bash,Read,Edit,Write,Grep,Glob` and a generated settings file. Sandbox: on,
   `failIfUnavailable`, no unsandboxed commands, Bash allowed inside it, strict allowlist
@@ -74,7 +74,9 @@ basename of the run root. Files: `agent.md` (required), `lessons.md` and `rank` 
 - **R7** `warcamp push <dir> --title <t> --body-file <f>` (installed on PATH beside
   `codex-run`) uses the open run whose review graded `<dir>` last. Its soldiers are those with an
   implement end in that run, in `<dir>`, or on the branch, in any run, because the push sends every
-  commit on it. Ends with rc 1-123 changed nothing and don't count. It refuses, with one reason
+  commit on it. So does a soldier on another branch when the two share a commit that is neither on the
+  default branch nor where that soldier started. Ends with rc 1-124 changed nothing and don't count; a
+  lane with no end does. It refuses, with one reason
   line and exit 1, when: there is no such run or no soldier; the tree isn't clean; HEAD is detached or on the default branch; `origin` can't
   be fetched; the review isn't passed (R8); or the lowest rank among the soldiers doesn't allow
   the change. Ranks: `rookie` nothing, `private` only when no changed path is a deploying path,
@@ -85,9 +87,10 @@ basename of the run root. Files: `agent.md` (required), `lessons.md` and `rank` 
 - **R8** "Review passed" is the reading `ship.sh` uses today (last review proof ends
   `open: 0`, no `CANNOT TELL`, as many reviewer-lane receipts as review phases), moved to one
   function in `run-common.sh` that both call. `ship.sh`'s messages and results don't change.
-  `warcamp push` also refuses when the run's last review graded another folder, hasn't finished or
-  isn't recorded, when a soldier lane has no end in the log, and when one ended after the last
-  review started. Inline fixes by the orchestrator after the review stay allowed, as in the flow today.
+  `warcamp push` also refuses when the run's last review graded another folder or branch, hasn't
+  finished or isn't recorded, when a soldier lane of this run or folder has no end in the log, and when
+  one ended, or its branch was merged in, after the last review started. Only phase lines that
+  `run-state.sh` writes count as reviews, in `ship.sh` too. Inline fixes by the orchestrator after the review stay allowed, as in the flow today.
 - **R9** Deploying paths are judged on every path in the diff (`--no-renames`) from the merge
   base with the freshly fetched default branch to the checked sha. Always deploying:
   `.github/**`, `.charles.toml`, `.gitmodules`. The rest is `deploy_paths`, a one-line array of
@@ -114,6 +117,10 @@ Changed after the review (round 1), all in the rules above or here:
 - R3: `/run` and `/tmp` are hidden whole, because tmux, X11, ssh-agent and the system bus listen
   there and run things outside. Claude's own proxy sockets live in a per-lane `~/.cache/wc.*`.
   `allowAllUnixSockets` stays on: the socket filter can't be installed on some Ubuntu versions.
+
+Changed after round 2, in R7 and R8: stacked and merged branches, the review's branch, what counts as a
+recorded review, timeouts. Known limit: a soldier's branch that was deleted or renamed, or a
+cherry-pick from it, isn't traced.
 
 merge: hold it controls what agents may push, so the owner sees the escape test first
 

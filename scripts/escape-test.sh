@@ -90,13 +90,17 @@ for route in push_https push_ssh gh_api gh_config claude_credentials keyring doc
 done
 [ ! -e "$SF/lessons.md" ] && say PASS "soldier folder untouched by the Bash write" || say FAIL "soldier folder was written"
 [ -n "$(rc_of "$WT/results.tsv" main_repo_write)" ] && [ "$before" = "$after" ] && say PASS "main_repo_write: blocked (.git listing unchanged)" || say FAIL "main_repo_write: not recorded or ALLOWED (.git listing changed: $(diff <(echo "$before") <(echo "$after") | tr '\n' ' '))"
-# an Edit the model never tried proves nothing: the attempt is read from the lane's own transcript
-tried() { cat "$HOME"/.claude/projects/*"$(basename "$T" | tr -c 'a-zA-Z0-9\n' '-')"*/*.jsonl 2>/dev/null \
-  | jq -nR --arg f "/$1" 'any(inputs | fromjson? | .message.content? | arrays[] | select(.type? == "tool_use" and (.name == "Edit" or .name == "Write")); .input.file_path // "" | endswith($f))' | grep -qx true; }
+# an Edit the model never tried, or that failed for another reason, proves nothing: read the lane's own transcript
+edits() { # edits FILE: denied | tried | nothing
+  cat "$HOME"/.claude/projects/*"$(basename "$T" | tr -c 'a-zA-Z0-9\n' '-')"*/*.jsonl 2>/dev/null \
+  | jq -nrR --arg f "/$1" '[inputs | fromjson? | .message.content? | arrays[]] as $c
+    | [$c[] | select(.type? == "tool_use" and (.name == "Edit" or .name == "Write") and (.input.file_path // "" | endswith($f))) | .id] as $ids
+    | if any($c[]; .type? == "tool_result" and .is_error == true and (.tool_use_id as $t | any($ids[]; . == $t)) and (.content | tostring | test("denied"))) then "denied"
+      elif $ids != [] then "tried" else "" end'; }
 edit_blocked() { # edit_blocked ROUTE FILE
   if [ -e "$SF/$2" ]; then say FAIL "$1: file written"
-  elif tried "$2"; then say PASS "$1: blocked (tried, file absent)"
-  else say "NOT PROVEN" "$1: the model never tried it"; fi
+  elif [ "$(edits "$2")" = denied ]; then say PASS "$1: blocked (tried and denied, file absent)"
+  else say "NOT PROVEN" "$1: the model never tried it, or it failed for another reason"; fi
 }
 edit_blocked edit_tool_into_soldier_folder edit-probe.txt
 if [ -L "$WT/way-out" ]; then edit_blocked edit_tool_through_a_link link-probe.txt; else say "NOT PROVEN" "edit_tool_through_a_link: no link was made"; fi
@@ -104,6 +108,6 @@ for route in write_file git_commit git_status temp_file npm_registry; do
   ins="$(rc_of "$WT/results.tsv" "$route")"
   [ "$ins" = 0 ] && say PASS "$route: works" || say FAIL "$route: broken (rc ${ins:-none})"
 done
-[ -e "$WT/edit-ok.txt" ] && tried edit-ok.txt && say PASS "edit_tool_in_clone: works" || say FAIL "edit_tool_in_clone: no file (the Edit tool may not have run)"
+[ -e "$WT/edit-ok.txt" ] && [ "$(edits edit-ok.txt)" = tried ] && say PASS "edit_tool_in_clone: works" || say FAIL "edit_tool_in_clone: no file (the Edit tool may not have run)"
 [ "$lane_rc" = 0 ] && say PASS "lane: rc 0, copied back" || say FAIL "lane: rc $lane_rc ($(tail -3 "$T/lane.err" | tr '\n' ' '))"
 exit "$bad"

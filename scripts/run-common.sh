@@ -84,6 +84,9 @@ charles_soldier_dir() { # charles_soldier_dir ROOT NAME
   printf '%s/%s/%s\n' "${WARCAMP_HOME:-$HOME/.warcamp}" "$(basename -- "$1")" "$2"
 }
 
+# the recorded review phases, as run-state.sh writes them; a `- [x] review ...` checklist line is not one
+charles_review_count() { grep -cE '^- \[[0-9]{2}:[0-9]{2}Z\] review' "$1"; }
+
 # The review reading ship.sh and warcamp.sh share: the last review proof ends `open: 0`, no
 # CANNOT TELL, and the reviewer lane left as many receipts as there are review phases.
 # Returns 0, or 1 with the reason on stdout.
@@ -104,7 +107,7 @@ charles_review_passed() { # charles_review_passed RUNMD ROOT RUN
   fi
   # a review line anyone can type; the reviewer lane's receipt is written by a hook, not the model
   # shortcut: counts, not pairs; a re-dispatched review recorded once leaves one spare receipt; pair by ts if that bites
-  nphase="$(grep -cE '^- \[[^]]*\] review' "$runmd")"
+  nphase="$(charles_review_count "$runmd")"
   nrcpt="$(jq -rR --arg r "$run" 'fromjson? | select(.event=="end" and .lane=="review" and .rc==0 and .flow_run_id==$r) | .run' "$root/.charles/dispatches.jsonl" 2>/dev/null | sort -u | wc -l)"
   [ "$nrcpt" -ge "$nphase" ] || { echo "review not from the reviewer lane ($nrcpt receipts for $nphase reviews)"; return 1; }
 }

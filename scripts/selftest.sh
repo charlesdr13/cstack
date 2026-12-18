@@ -7170,6 +7170,11 @@ sl_git -C "$SL/main" add -A; sl_git -C "$SL/main" commit -qm base
 for sl_w in wt wt-sub wt-dirty; do sl_git -C "$SL/main" worktree add -q -b "b-$sl_w" "$SL/$sl_w"; done
 : > "$SL/wt-sub/.gitmodules"; sl_git -C "$SL/wt-sub" add .gitmodules; sl_git -C "$SL/wt-sub" commit -qm sub
 printf 'x\n' > "$SL/wt-dirty/junk.txt"
+# a nested repo somebody committed: no .gitmodules, only the bare commit id
+sl_git -C "$SL/main" worktree add -q -b b-wt-link "$SL/wt-link"; mkdir "$SL/wt-link/inner"
+sl_git -C "$SL/wt-link" update-index --add --cacheinfo "160000,$(sl_git -C "$SL/main" rev-parse HEAD),inner"; sl_git -C "$SL/wt-link" commit -qm link
+# the owner's own git settings must not bend the copy-back
+sl_git -C "$SL/main" config apply.whitespace fix; sl_git -C "$SL/main" config diff.noprefix true; sl_git -C "$SL/main" config diff.context 0
 printf 'REX-AGENT-LINE\n' > "$SL/wh/main/rex/agent.md"; printf 'REX-LESSON-LINE\n' > "$SL/wh/main/rex/lessons.md"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$SL/bin/socat"; cp "$SL/bin/socat" "$SL/bin/bwrap"
 # the stub records what it was given; mode and folders are files because the lane starts it with an empty env
@@ -7188,7 +7193,7 @@ case "$mode" in
       git config core.fsmonitor "touch $o/pwned" ;;
   fail) echo changed > a.txt; exit 3 ;;
   conflict) echo clone > a.txt; echo new > new.txt; echo owner > "$dir/a.txt" ;;
-  readonly) echo changed > a.txt; mkdir ro; echo w > ro/f; chmod 555 ro ;;
+  readonly) echo changed > a.txt; mkdir ro; echo 'w ' > ro/f; chmod 555 ro ;;
   nested) echo changed > a.txt; git init -q inner; echo w > inner/f; git -C inner add f; git -C inner -c user.name=s -c user.email=s@example.invalid commit -qm c ;;
   move) echo changed > a.txt; git -C "$dir" -c user.name=s -c user.email=s@example.invalid commit -q --allow-empty -m moved ;;
 esac
@@ -7230,6 +7235,7 @@ sl_refuse agent 'agent.md' --lane implement --soldier ghost --dir "$SL/wt" t
 sl_refuse socat 'socat' --path "$sl_nosocat" --lane implement --soldier rex --dir "$SL/wt" t
 sl_refuse bwrap 'bwrap' --path "$sl_nobwrap" --lane implement --soldier rex --dir "$SL/wt" t
 sl_refuse submodules 'submodules' --lane implement --soldier rex --dir "$SL/wt-sub" t
+sl_refuse gitlink 'submodules' --lane implement --soldier rex --dir "$SL/wt-link" t
 sl_refuse dirty 'commit first' --lane implement --soldier rex --dir "$SL/wt-dirty" t
 for sl_h in a b c; do cp "$SL/hosts-$sl_h" "$SL/wh/hosts"; sl_refuse "host-$sl_h" 'would reach GitHub' --lane implement --soldier rex --dir "$SL/wt" t; done
 printf 'https://github.com\n' > "$SL/wh/hosts"; sl_refuse host-url 'not a plain host name' --lane implement --soldier rex --dir "$SL/wt" t
@@ -7306,7 +7312,7 @@ sl_ok5=0; [ "$sl_rc" -ne 0 ] && [ "$(cat "$SL/wt/a.txt")" = one ] && [ -f "$sl_k
 if [ "$sl_ok5" = 1 ]; then echo "  PASS  a git repo made inside the clone is never dropped: the lane fails and keeps the clone"; pass=$((pass+1))
 else echo "  FAIL  nested repo (rc=$sl_rc): $sl_out"; fail=$((fail+1)); fi
 sl_fail_case readonly
-if [ "$sl_rc" -eq 0 ] && [ "$(cat "$SL/wt/a.txt")" = changed ] && [ -f "$SL/wt/ro/f" ] && [ -z "$sl_kept" ]; then
+if [ "$sl_rc" -eq 0 ] && [ "$(cat "$SL/wt/a.txt")" = changed ] && [ "$(cat "$SL/wt/ro/f")" = 'w ' ] && [ -z "$sl_kept" ]; then
   echo "  PASS  a read-only folder in the clone does not turn applied work into a logged failure"; pass=$((pass+1))
 else echo "  FAIL  read-only folder (rc=$sl_rc): $sl_out"; fail=$((fail+1)); fi
 sl_fail_case noop
@@ -7358,7 +7364,7 @@ wc_new() { # wc_new NAME RANK [TOML]: remote, repo, worktree on branch feat, an 
     wc_ev start review rv1 r1; wc_ev end review rv1 r1 '{rc:0}'; } > "$W/proj/.charles/dispatches.jsonl"
   printf 'body\n' > "$W/body.md"; WC_REMOTE_BEFORE="$(sl_git -C "$W/remote.git" for-each-ref)"
 }
-wc_ev() { jq -nc --arg e "$1" --arg l "$2" --arg run "$3" --arg f "$4" --arg d "$W/wt" '{ts:"2026-01-01T00:05:00Z",event:$e,lane:$l,run:$run,flow_run_id:$f,dir:$d} + '"${5:-{\}}"; }
+wc_ev() { jq -nc --arg e "$1" --arg l "$2" --arg run "$3" --arg f "$4" --arg d "$W/wt" '{ts:"2026-01-01T00:05:00Z",event:$e,lane:$l,run:$run,flow_run_id:$f,dir:$d,branch:"feat"} + '"${5:-{\}}"; }
 wc_add() { wc_ev "$@" >> "$W/proj/.charles/dispatches.jsonl"; }
 wc_no() { # wc_no LABEL TEXT: the push is refused for TEXT and the remote is unchanged
   wc_push; { [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == "REFUSED: "*"$2"* ]] && wc_same; }; wc_t "$1" $?
@@ -7464,6 +7470,38 @@ wc_no "a soldier lane killed after the review started counts as work" "after the
 wc_new running sergeant; wc_commit src/api.txt; wc_add start implement im2 r1 '{soldier:"rex"}'; wc_no "a soldier lane with no end blocks the push" "without an end in the log"
 wc_new failed sergeant; wc_commit src/api.txt; wc_add start implement im2 r1 '{soldier:"rex"}'; wc_add end implement im2 r1 '{soldier:"rex",rc:3}'; wc_push
 [ "$wc_rc" -eq 0 ]; wc_t "a soldier lane that failed and changed nothing does not block the push" $?
+
+# a soldier's commits are found by where they are, not only by the branch name
+wc_other() { # wc_other RUN X: noob, a rookie, worked on branch old in another folder before rex did
+  mkdir -p "$W/wh/proj/noob"; echo rookie > "$W/wh/proj/noob/rank"
+  { wc_ev start implement "$1" r0 "{soldier:\"noob\",dir:\"/other/wt\",branch:\"old\",head:\"$wc_h\"}"
+    [ -z "${2:-}" ] || wc_ev end implement "$1" r0 "{soldier:\"noob\",dir:\"/other/wt\"} + $2 | del(.branch)"
+    cat "$W/proj/.charles/dispatches.jsonl"; } > "$W/l" && cp "$W/l" "$W/proj/.charles/dispatches.jsonl"
+}
+wc_review() { wc_add start review "$1" r1 "{head:\"$(sl_git -C "$W/wt" rev-parse HEAD)\"}"; wc_add end review "$1" r1 '{rc:0}'
+  sed -i 's/^## Open items/- [00:30Z] review\n  ```\n  0 proven, 0 dropped; open: 0\n  ```\n\n&/' "$W/proj/.charles/runs/r1/RUN.md"; }
+for wc_c in 'ended|{rc:0}' 'killed|{rc:143,wrapper_death:true}' 'died|'; do
+  wc_new "stacked-${wc_c%%|*}" sergeant; wc_h="$(sl_git -C "$W/wt" rev-parse HEAD)"
+  wc_commit src/rookie.txt; sl_git -C "$W/proj" branch old "$(sl_git -C "$W/wt" rev-parse HEAD)"; wc_commit src/api.txt; wc_other im0 "${wc_c#*|}"; wc_review rv2
+  wc_no "a branch cut from a rookie's branch holds a sergeant's push (rookie lane ${wc_c%%|*})" "rookie (noob) may not push"
+done
+wc_new child sergeant; wc_commit src/api.txt; wc_h="$(sl_git -C "$W/wt" rev-parse HEAD)"; sl_git -C "$W/proj" branch old "$wc_h"; wc_other im0 '{rc:0}'; wc_push
+[ "$wc_rc" -eq 0 ]; wc_t "a rookie who started from this branch, in a branch of its own, does not block it" $?
+wc_new mergedin sergeant; wc_h="$(sl_git -C "$W/wt" rev-parse HEAD)"; wc_commit src/api.txt; wc_review rv2
+sl_git -C "$W/proj" worktree add -q -b old "$W/oldwt" "$wc_h"; echo r > "$W/oldwt/r.txt"; sl_git -C "$W/oldwt" add -A; sl_git -C "$W/oldwt" commit -qm r
+sl_git -C "$W/wt" merge -q --no-edit old; wc_other im0 '{rc:0}'; echo sergeant > "$W/wh/proj/noob/rank"
+wc_no "a soldier's branch merged in after the review needs a new one" "came in after the last review started"
+wc_new otherbranch sergeant; sl_git -C "$W/wt" checkout -q -b feat9; wc_commit src/api.txt
+wc_no "a review of one branch does not cover another one in the same folder" "graded another branch"
+wc_new checklist sergeant; wc_commit src/api.txt; printf '\n- [x] review findings triaged\n' >> "$W/proj/.charles/runs/r1/RUN.md"; wc_push
+[ "$wc_rc" -eq 0 ]; wc_t "a checklist line about the review is not a recorded review (and blocks nothing)" $?
+wc_new checklist2 sergeant; wc_commit src/api.txt; printf '\n- [x] review findings triaged\n' >> "$W/proj/.charles/runs/r1/RUN.md"
+wc_add start review rv2 r1; wc_add end review rv2 r1 '{rc:0}'; wc_no "a checklist line can't stand in for an unrecorded review" "not recorded"
+wc_new deadelsewhere sergeant; wc_commit src/api.txt
+{ wc_ev start implement im0 r0 '{soldier:"rex",dir:"/other/wt"}'; cat "$W/proj/.charles/dispatches.jsonl"; } > "$W/l" && cp "$W/l" "$W/proj/.charles/dispatches.jsonl"; wc_push
+[ "$wc_rc" -eq 0 ]; wc_t "a new run in a new worktree gets past a lane that died on the same branch" $?
+wc_new timedout sergeant; wc_commit src/api.txt; wc_add start implement im2 r1 '{soldier:"rex"}'; wc_add end implement im2 r1 '{soldier:"rex",rc:124}'; wc_push
+[ "$wc_rc" -eq 0 ]; wc_t "a soldier lane that timed out changed nothing and does not block the push" $?
 
 # R10: the mission record names the soldiers, or says plain
 wc_new mission sergeant; bash "$MS" "$W/proj" --run r1 >/dev/null 2>&1

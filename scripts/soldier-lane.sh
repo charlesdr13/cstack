@@ -7,8 +7,8 @@
 # `check` is codex-run's refusal pass: one reason line on stderr, exit 2.
 # `run` never touches D while claude runs. On claude rc 0 the clone's difference from D's HEAD is
 # applied to D's working tree (uncommitted) and the clone is deleted. On any failure the clone is kept
-# and its path is the last line printed. rc 0: D has the work. rc 1-123: D is unchanged. rc 124 and up
-# (a timeout, a signal, a failed apply): D may have it, so warcamp.sh counts it as work.
+# and its path is the last line printed. rc 0: D has the work. rc 1-124: D is unchanged. rc 125 and up
+# (a failed apply, a signal): D may have it, so warcamp.sh counts it as work.
 #
 # Soldier folder: ${WARCAMP_HOME:-~/.warcamp}/<project>/<name>/ with agent.md (required),
 # lessons.md and rank. WARCAMP_HOME also holds the machine lists `read-paths` and `hosts`.
@@ -62,7 +62,7 @@ done <<<"$HOSTS"
 
 [ -r "$PROMPT_FILE" ] && [ -n "$ID" ] || { echo "soldier-lane.sh: run needs --id and --prompt-file" >&2; exit 2; }
 CLONE="$DIR.soldier-$ID"
-TMP="$(mktemp -d)"; CTMP=""; trap 'rm -rf "$TMP" ${CTMP:+"$CTMP"}' EXIT
+TMP="$(mktemp -d)"; CTMP=""; trap '[ -z "$CTMP" ] || chmod -R u+rwX "$CTMP" 2>/dev/null; rm -rf "$TMP" ${CTMP:+"$CTMP"}' EXIT
 # claude keeps its proxy sockets in TMPDIR: /tmp is hidden, and a socket path must stay under 108 bytes
 mkdir -p "$HOME/.cache" && CTMP="$(mktemp -d "$HOME/.cache/wc.XXXXXX")" || exit 1
 HEAD0="$(g -C "$DIR" rev-parse HEAD)" || exit 1

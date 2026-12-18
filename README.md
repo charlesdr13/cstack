@@ -644,7 +644,7 @@ machine goes through one command, run by you (the orchestrator):
 warcamp push <dir> --title "<title>" --body-file <file>
 ```
 
-It refuses (one reason line, exit 1) unless an open run's last review graded this folder, finished,
+It refuses (one reason line, exit 1) unless an open run's last review graded this folder and branch, finished,
 is recorded and passed (the same reading `ship.sh` uses), no soldier lane ended after it started, the
 tree is clean, and HEAD is on a branch other than the remote's default. Otherwise it pushes the checked sha with hooks
 off and no force, and opens the PR (or keeps the open one). Every try is logged to the dispatch log;
@@ -660,7 +660,8 @@ machine lists `read-paths` and `hosts`, one entry per line.
 | `private` | only when no changed path is deploying |
 | `sergeant`, `lieutenant` | anything |
 
-The lowest rank decides, over every soldier in the run, in the folder or on the branch. A reused
+The lowest rank decides, over every soldier in the run, in the folder, on the branch, or whose commits
+the branch carries because it was cut from theirs (not traced if their branch was deleted or renamed). A reused
 folder keeps its old soldiers, so give each run a fresh worktree. Deploying paths are `.github/**`,
 `.charles.toml`, `.gitmodules`, and the globs in `deploy_paths = ["infra/*", "Dockerfile"]` in
 `.charles.toml` on the default branch. Unset or unreadable means every path is deploying.

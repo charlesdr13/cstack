@@ -65,21 +65,28 @@ BASE="$(g rev-parse --verify -q 'FETCH_HEAD^{commit}')" || refuse "cannot fetch 
 # ---- the review (shared reading with ship.sh), and no soldier work it did not see ---------------
 why="$(charles_review_passed "$RUNMD" "$ROOT" "$RUN")" || refuse "$why"
 # Soldier work counts from this run, and from any run in this folder or on this branch: the push sends
-# every commit on it. By position in the append-only log, not by timestamp. rc 124 and up may have
-# changed the tree (see soldier-lane.sh).
+# every commit on it. By position in the append-only log, not by timestamp. rc 125 and up, or no end at
+# all, may have changed the tree (see soldier-lane.sh). A killed lane's end has no branch: its start does.
 # shortcut: a reused folder keeps its old soldiers, so a past rookie blocks it; use a fresh worktree per run
 facts="$(jq -cnR --arg r "$RUN" --arg d "$DIR" --arg b "$BRANCH" '
   def soldier: (.soldier // "") != "";
-  def worked: .event == "end" and soldier and ((.rc // 143) | . == 0 or . >= 124);
-  [inputs | fromjson? | select(type == "object") | select(.flow_run_id == $r or (soldier and (.dir == $d or .branch == $b)))] as $L
+  def mine: .flow_run_id == $r or (soldier and (.dir == $d or .branch == $b));
+  [inputs | fromjson? | select(type == "object")] as $raw
+  | ($raw | map(select(.event == "start" and soldier)) | INDEX(.run)) as $st
+  | ($raw | map(if .event == "end" and soldier then ($st[.run // ""] // {}) + . else . end)) as $all
+  | ($all | map(select(.event == "end") | .run)) as $ended
+  | def dead: .event == "start" and soldier and (.run as $x | any($ended[]; . == $x) | not);
+    def worked: dead or (.event == "end" and soldier and ((.rc // 143) | . == 0 or . >= 125));
+  ($all | map(select(mine))) as $L
   | ($L | map(.event == "start" and .lane == "review" and .flow_run_id == $r) | rindex(true)) as $i
-  | ($L | map(select(.event == "end") | .run)) as $ended
   | ($L | map(select(worked) | .soldier) | unique) as $S
-  | {soldiers: $S,
+  | {soldiers: $S, review_head: ($L[$i // 0].head // ""),
+     others: ($all | map(select(worked and (mine | not) and (.branch // "") != "") | [.soldier, .branch, .head // ""]) | unique),
      reviews: ($L | map(select(.event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r) | .run) | unique | length),
      why: (if $i == null or $L[$i].dir != $d then "the last review of run \($r) graded another folder: review \($d)"
+       elif $L[$i].branch != $b then "the last review graded another branch: review \($b)"
        elif any($L[$i:][]; .event == "end" and .rc == 0 and .run == $L[$i].run) | not then "the last review has not finished: review again"
-       elif any($L[]; .event == "start" and soldier and (.run as $x | any($ended[]; . == $x) | not)) then "a soldier lane is running, or died without an end in the log: start a new run in a new worktree if it is dead"
+       elif any($L[]; dead and (.flow_run_id == $r or .dir == $d)) then "a soldier lane is running, or died without an end in the log: start a new run in a new worktree if it is dead"
        elif any($L[$i + 1:][]; worked) then "a soldier lane ended after the last review started: review again"
        elif $S == [] then "no soldier lane in run \($r)"
        else "" end)}' "$LOG" 2>/dev/null)"
@@ -87,7 +94,20 @@ facts="$(jq -cnR --arg r "$RUN" --arg d "$DIR" --arg b "$BRANCH" '
 mapfile -t SOLDIERS < <(jq -r '.soldiers[]' <<<"$facts")
 why="$(jq -r .why <<<"$facts")"; [ -z "$why" ] || refuse "$why"
 # a finished review nobody recorded may hold findings
-[ "$(jq -r .reviews <<<"$facts")" -eq "$(grep -cE '^- \[[^]]*\] review' "$RUNMD")" ] || refuse "a finished review is not recorded in run $RUN: record each one"
+[ "$(jq -r .reviews <<<"$facts")" -eq "$(charles_review_count "$RUNMD")" ] || refuse "a finished review is not recorded in run $RUN: record each one"
+
+# A branch cut from a soldier's branch, or one it was merged into, carries that soldier's commits too:
+# the two share a commit that is neither on the default branch nor where the soldier started.
+# shortcut: needs the soldier's branch to exist; a deleted or renamed one, or a cherry-pick, isn't traced
+anc() { g merge-base --is-ancestor "$1" "$2" 2>/dev/null; }
+while IFS=$'\t' read -r s b h; do
+  tip="$(g rev-parse --verify -q "refs/heads/$b^{commit}")" || continue
+  for m in $(g merge-base --all "$tip" "$SHA"); do
+    ! anc "$m" "$BASE" && ! anc "$m" "$h" || continue
+    anc "$m" "$(jq -r .review_head <<<"$facts")" || refuse "commits from $b ($s) came in after the last review started: review again"
+    [[ " ${SOLDIERS[*]} " == *" $s "* ]] || SOLDIERS+=("$s")
+  done
+done < <(jq -r '.others[] | @tsv' <<<"$facts")
 
 # ---- rank ---------------------------------------------------------------------------------------
 low=3; who=""
