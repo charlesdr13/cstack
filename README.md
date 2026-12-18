@@ -644,9 +644,9 @@ machine goes through one command, run by you (the orchestrator):
 warcamp push <dir> --title "<title>" --body-file <file>
 ```
 
-It refuses (one reason line, exit 1) unless a run is open with a soldier, the tree is clean, HEAD is
-on a branch other than the remote's default, the review passed (the same reading `ship.sh` uses) and
-no soldier lane ended after the last review started. Otherwise it pushes the checked sha with hooks
+It refuses (one reason line, exit 1) unless an open run's last review graded this folder, finished,
+is recorded and passed (the same reading `ship.sh` uses), no soldier lane ended after it started, the
+tree is clean, and HEAD is on a branch other than the remote's default. Otherwise it pushes the checked sha with hooks
 off and no force, and opens the PR (or keeps the open one). Every try is logged to the dispatch log;
 `mission.json` gets a `soldier` field (the names, or `plain`).
 
@@ -660,7 +660,8 @@ machine lists `read-paths` and `hosts`, one entry per line.
 | `private` | only when no changed path is deploying |
 | `sergeant`, `lieutenant` | anything |
 
-With several soldiers in a run, the lowest rank decides. Deploying paths are `.github/**`,
+The lowest rank decides, over every soldier in the run, in the folder or on the branch. A reused
+folder keeps its old soldiers, so give each run a fresh worktree. Deploying paths are `.github/**`,
 `.charles.toml`, `.gitmodules`, and the globs in `deploy_paths = ["infra/*", "Dockerfile"]` in
 `.charles.toml` on the default branch. Unset or unreadable means every path is deploying.
 
@@ -668,8 +669,10 @@ With several soldiers in a run, the lowest rank decides. Deploying paths are `.g
 per route (push over https and ssh, `gh`, credentials, sockets, other folders), exit 0 only when
 each is as expected. It uses a Claude login, so run it by hand. The sandbox needs `socat` and `bwrap`.
 
-Two honest limits. This stops a confused agent, not an attacker. And the green command still runs
-the soldier's code outside the sandbox, as it does for every lane.
+Three honest limits. This stops a confused agent, not an attacker. The green command still runs the
+soldier's code outside the sandbox, as it does for every lane. And the sandbox doesn't block Unix
+sockets as such: it hides `/run`, `/tmp`, your home and the repo's disk, so a service whose socket
+lives elsewhere is reachable.
 
 ## Recovery after a lost completion signal
 

@@ -45,20 +45,12 @@ finish() { # finish ACTION REASON: log the try, say it, exit
 }
 refuse() { finish refused "$1"; }
 
-# ---- the open run and its soldiers ----------------------------------------------------------
-# the run is the open one whose soldier lanes ran in DIR, so another run's review can't cover this tree
-LOG="$ROOT/.charles/dispatches.jsonl"; RUN=""; open=0; n=0
-for d in "$ROOT"/.charles/runs/*/; do
-  [ -f "$d/RUN.md" ] && ! grep -q '^## Outcome' "$d/RUN.md" || continue
-  open=1; id="$(basename "$d")"
-  jq -rR --arg r "$id" --arg d "$DIR" 'fromjson? | select(type == "object" and .event == "end" and .rc == 0 and .flow_run_id == $r and .dir == $d) | .soldier // empty' "$LOG" 2>/dev/null | grep -q . || continue
-  n=$((n+1)); RUN="$id"
-done
-[ "$open" -eq 1 ] || refuse "no open run"
-[ "$n" -gt 0 ] || refuse "no soldier lane of an open run ran in $DIR"
-[ "$n" -eq 1 ] || refuse "several open runs have soldier lanes in $DIR"
+# ---- the run: the one whose review graded DIR last, so another tree's review can't cover this one ---
+LOG="$ROOT/.charles/dispatches.jsonl"
+RUN="$(jq -rnR --arg d "$DIR" '[inputs | fromjson? | select(type == "object" and .event == "start" and .lane == "review" and .dir == $d) | .flow_run_id // ""] | last // ""' "$LOG" 2>/dev/null)"
+[ -n "$RUN" ] || refuse "no review of $DIR in a run"
 RUNMD="$ROOT/.charles/runs/$RUN/RUN.md"
-mapfile -t SOLDIERS < <(jq -rR --arg r "$RUN" 'fromjson? | select(type == "object" and .event == "end" and .lane == "implement" and .rc == 0 and .flow_run_id == $r) | .soldier // empty' "$LOG" 2>/dev/null | sort -u)
+[ -f "$RUNMD" ] && ! grep -q '^## Outcome' "$RUNMD" || refuse "no open run: $RUN, which reviewed $DIR, is closed"
 
 # ---- the tree, the branch, the default branch -------------------------------------------------
 [ -z "$(g status --porcelain --untracked-files=all -- . ':(exclude).charles')" ] || refuse "the tree is not clean: commit first"
@@ -70,25 +62,44 @@ g fetch -q origin "refs/heads/$DEF" 2>/dev/null || refuse "cannot fetch origin"
 BASE="$(g rev-parse --verify -q 'FETCH_HEAD^{commit}')" || refuse "cannot fetch origin"
 [ "$BRANCH" != "$DEF" ] || refuse "HEAD is on the default branch ($DEF)"
 
-# ---- the review (shared reading with ship.sh), then no soldier work after it -------------------
+# ---- the review (shared reading with ship.sh), and no soldier work it did not see ---------------
 why="$(charles_review_passed "$RUNMD" "$ROOT" "$RUN")" || refuse "$why"
-# by position in the append-only log, not by timestamp; anything but a clear "false" refuses
-late="$(jq -nR --arg r "$RUN" '[inputs | fromjson? | select(type == "object" and .flow_run_id == $r)] as $L
-  | ($L | map(.event == "start" and .lane == "review") | rindex(true)) as $s
-  | $s == null or any($L[$s + 1:][]; .event == "end" and .rc == 0 and (.soldier // "") != "")' "$LOG" 2>/dev/null)"
-[ "$late" = false ] || refuse "a soldier lane ended after the last review started: review again"
+# Soldier work counts from this run, and from any run in this folder or on this branch: the push sends
+# every commit on it. By position in the append-only log, not by timestamp. rc 124 and up may have
+# changed the tree (see soldier-lane.sh).
+# shortcut: a reused folder keeps its old soldiers, so a past rookie blocks it; use a fresh worktree per run
+facts="$(jq -cnR --arg r "$RUN" --arg d "$DIR" --arg b "$BRANCH" '
+  def soldier: (.soldier // "") != "";
+  def worked: .event == "end" and soldier and ((.rc // 143) | . == 0 or . >= 124);
+  [inputs | fromjson? | select(type == "object") | select(.flow_run_id == $r or (soldier and (.dir == $d or .branch == $b)))] as $L
+  | ($L | map(.event == "start" and .lane == "review" and .flow_run_id == $r) | rindex(true)) as $i
+  | ($L | map(select(.event == "end") | .run)) as $ended
+  | ($L | map(select(worked) | .soldier) | unique) as $S
+  | {soldiers: $S,
+     reviews: ($L | map(select(.event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r) | .run) | unique | length),
+     why: (if $i == null or $L[$i].dir != $d then "the last review of run \($r) graded another folder: review \($d)"
+       elif any($L[$i:][]; .event == "end" and .rc == 0 and .run == $L[$i].run) | not then "the last review has not finished: review again"
+       elif any($L[]; .event == "start" and soldier and (.run as $x | any($ended[]; . == $x) | not)) then "a soldier lane is running, or died without an end in the log: start a new run in a new worktree if it is dead"
+       elif any($L[$i + 1:][]; worked) then "a soldier lane ended after the last review started: review again"
+       elif $S == [] then "no soldier lane in run \($r)"
+       else "" end)}' "$LOG" 2>/dev/null)"
+[ -n "$facts" ] || refuse "cannot read $LOG"
+mapfile -t SOLDIERS < <(jq -r '.soldiers[]' <<<"$facts")
+why="$(jq -r .why <<<"$facts")"; [ -z "$why" ] || refuse "$why"
+# a finished review nobody recorded may hold findings
+[ "$(jq -r .reviews <<<"$facts")" -eq "$(grep -cE '^- \[[^]]*\] review' "$RUNMD")" ] || refuse "a finished review is not recorded in run $RUN: record each one"
 
 # ---- rank ---------------------------------------------------------------------------------------
-low=3
+low=3; who=""
 for s in "${SOLDIERS[@]}"; do
   r=rookie
   if [[ "$s" =~ ^[a-z][a-z0-9-]*$ ]]; then { read -r r < "$(charles_soldier_dir "$ROOT" "$s")/rank"; } 2>/dev/null || true; r="${r%"${r##*[![:space:]]}"}"; fi
   case "$r" in lieutenant) k=3 ;; sergeant) k=2 ;; private) k=1 ;; *) k=0 ;; esac
-  [ "$k" -ge "$low" ] || low=$k
+  [ "$k" -ge "$low" ] || { low=$k; who=" ($s)"; }
 done
 names=(rookie private sergeant lieutenant); RANK="${names[$low]}"
 case "$RANK" in
-  rookie) refuse "rookie may not push" ;;
+  rookie) refuse "rookie$who may not push" ;;
   private)
     cfg="$(g cat-file blob "$BASE:.charles.toml" 2>/dev/null)" && [ "$(grep -cE '^[[:space:]]*deploy_paths[[:space:]]*=' <<<"$cfg")" -eq 1 ] && am_arr_ok deploy_paths <<<"$cfg" \
       || refuse "private: deploy_paths is not set (or not readable) in .charles.toml on $DEF, so every path is deploying: set it"

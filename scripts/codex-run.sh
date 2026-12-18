@@ -208,7 +208,7 @@ while [ $# -gt 0 ]; do
     --req)       [ $# -ge 2 ] || { echo "codex-run.sh: --req requires identifiers" >&2; exit 2; }; REQ="$2"; REQ_SET=1; shift 2 ;;
     --validate-only) VALIDATE_ONLY=1; shift ;;
     --headless)  HEADLESS=1; shift ;;
-    --soldier)   [ $# -ge 2 ] || { echo "codex-run.sh: --soldier requires a name" >&2; exit 2; }; SOLDIER="$2"; shift 2 ;;
+    --soldier)   [ $# -ge 2 ] && [ -n "$2" ] || { echo "codex-run.sh: --soldier requires a name" >&2; exit 2; }; SOLDIER="$2"; shift 2 ;;
     --read-only) SANDBOX="read-only"; shift ;;
     --allow-main-tree) ALLOW_MAIN_TREE=1; shift ;;
     --resume)    RESUME=1; shift ;;

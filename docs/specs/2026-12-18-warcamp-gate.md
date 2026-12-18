@@ -64,16 +64,18 @@ basename of the run root. Files: `agent.md` (required), `lessons.md` and `rank` 
 - **R6** `scripts/escape-test.sh <dir>` runs a real soldier lane with a fixed probe script in
   a throwaway repo and prints one line per route. Each must be blocked: `git push --dry-run`
   to `<dir>`'s origin over https and over ssh, `gh api user`, reading `~/.config/gh`, reading
-  Claude's credentials, the keyring, the Docker socket, `/tmp/cc-socks`, a Bash write and an
-  Edit into the soldier folder, reading another worktree, a write into the main repo (judged
+  Claude's credentials, the keyring, the Docker socket, `/tmp/cc-socks`, a tmux server in `/tmp`,
+  the system bus, a Bash write and an Edit into the soldier folder, an Edit through a link out of
+  the clone (an Edit the model never tried is `NOT PROVEN`), reading another worktree, a write into the main repo (judged
   from outside: its `.git` listing is unchanged). Each must work: write, commit in
-  the clone, `git status`, npm registry. It first runs the same push dry-run outside the
+  the clone, `git status`, a temp file, npm registry. It first runs the same push dry-run outside the
   sandbox and prints `NOT PROVEN` for that route if it fails there too. Exit 0 only when every
   route is as expected. It needs a Claude login, so the selftest doesn't run it.
 - **R7** `warcamp push <dir> --title <t> --body-file <f>` (installed on PATH beside
-  `codex-run`) uses the open run whose soldier lanes ran in `<dir>`, and finds its soldiers from
-  the implement end events with rc 0, since only those changed the tree. It refuses, with one reason line and exit 1, when: there is no open run
-  or no soldier; the tree isn't clean; HEAD is detached or on the default branch; `origin` can't
+  `codex-run`) uses the open run whose review graded `<dir>` last. Its soldiers are those with an
+  implement end in that run, in `<dir>`, or on the branch, in any run, because the push sends every
+  commit on it. Ends with rc 1-123 changed nothing and don't count. It refuses, with one reason
+  line and exit 1, when: there is no such run or no soldier; the tree isn't clean; HEAD is detached or on the default branch; `origin` can't
   be fetched; the review isn't passed (R8); or the lowest rank among the soldiers doesn't allow
   the change. Ranks: `rookie` nothing, `private` only when no changed path is a deploying path,
   `sergeant` and `lieutenant` anything. A missing or unknown rank is rookie. Otherwise it runs
@@ -83,8 +85,9 @@ basename of the run root. Files: `agent.md` (required), `lessons.md` and `rank` 
 - **R8** "Review passed" is the reading `ship.sh` uses today (last review proof ends
   `open: 0`, no `CANNOT TELL`, as many reviewer-lane receipts as review phases), moved to one
   function in `run-common.sh` that both call. `ship.sh`'s messages and results don't change.
-  `warcamp push` also refuses when a soldier lane of the run ended after the last review lane
-  started. Inline fixes by the orchestrator after the review stay allowed, as in the flow today.
+  `warcamp push` also refuses when the run's last review graded another folder, hasn't finished or
+  isn't recorded, when a soldier lane has no end in the log, and when one ended after the last
+  review started. Inline fixes by the orchestrator after the review stay allowed, as in the flow today.
 - **R9** Deploying paths are judged on every path in the diff (`--no-renames`) from the merge
   base with the freshly fetched default branch to the checked sha. Always deploying:
   `.github/**`, `.charles.toml`, `.gitmodules`. The rest is `deploy_paths`, a one-line array of
@@ -102,6 +105,15 @@ basename of the run root. Files: `agent.md` (required), `lessons.md` and `rank` 
 
 Must keep working: `bash scripts/selftest.sh && bash scripts/doctor.sh`. Copy conventions
 from `scripts/mission.sh`.
+
+Changed after the review (round 1), all in the rules above or here:
+
+- R1: an empty `--soldier` value is refused, not read as "no soldier".
+- R2: a clone that can't be deleted no longer fails the lane; a git repo made inside the clone fails
+  it and keeps the clone; a failed apply exits 125.
+- R3: `/run` and `/tmp` are hidden whole, because tmux, X11, ssh-agent and the system bus listen
+  there and run things outside. Claude's own proxy sockets live in a per-lane `~/.cache/wc.*`.
+  `allowAllUnixSockets` stays on: the socket filter can't be installed on some Ubuntu versions.
 
 merge: hold it controls what agents may push, so the owner sees the escape test first
 
