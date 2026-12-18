@@ -634,6 +634,49 @@ The small transition table in `scripts/flow.json` drives the expected-next hints
 `scripts/runs-sweep.sh [root...]` is the standing read-only hygiene sweep across
 opted-in repos, so run it when `doctor` warns about open runs.
 
+## Soldiers and `warcamp push`
+
+A soldier is a named, persistent implementer: `codex-run --lane implement --soldier <name>` runs the
+slice headless on claude in a sandboxed clone that has no way to reach GitHub. What leaves the
+machine goes through one command, run by you (the orchestrator):
+
+```bash
+warcamp push <dir> --title "<title>" --body-file <file>
+```
+
+It refuses (one reason line, exit 1) unless an open run's last review graded this folder and branch, finished,
+is recorded and passed (the same reading `ship.sh` uses), no soldier lane ended after it started, the
+tree is clean, and HEAD is on a branch other than the remote's default. Otherwise it pushes the checked sha with hooks
+off and no force, and opens the PR (or keeps the open one). Every try is logged to the dispatch log;
+`mission.json` gets a `soldier` field (the names, or `plain`).
+
+A soldier's folder is `${WARCAMP_HOME:-~/.warcamp}/<project>/<name>/` (`<project>` is the repo
+folder's name): `agent.md` (required), `lessons.md`, and `rank`. `WARCAMP_HOME` also holds the
+machine lists `read-paths` and `hosts`, one entry per line.
+
+| rank | may push |
+|---|---|
+| `rookie` (default; also a missing or unknown rank) | nothing |
+| `private` | only when no changed path is deploying |
+| `sergeant`, `lieutenant` | anything |
+
+The lowest rank decides, over every soldier in the run, in the folder, or in any other folder where a
+commit of the push was made. Git's own log per worktree says which, so keep a folder, unmoved, until its commits are
+pushed, and update with `git merge`: a rebased or cherry-picked commit can't be traced and is refused. Work
+copied as files (`merge --squash`, `git apply`) counts as made where it was committed. A reused folder keeps
+its old soldiers, so give each run a fresh worktree. Deploying paths are `.github/**`,
+`.charles.toml`, `.gitmodules`, and the globs in `deploy_paths = ["infra/*", "Dockerfile"]` in
+`.charles.toml` on the default branch. Unset or unreadable means every path is deploying.
+
+`scripts/escape-test.sh <dir>` runs a real soldier lane against a probe script and prints one line
+per route (push over https and ssh, `gh`, credentials, sockets, other folders), exit 0 only when
+each is as expected. It uses a Claude login, so run it by hand. The sandbox needs `socat` and `bwrap`.
+
+Three honest limits. This stops a confused agent, not an attacker. The green command still runs the
+soldier's code outside the sandbox, as it does for every lane. And the sandbox doesn't block Unix
+sockets as such: it hides `/run`, `/tmp`, your home and the repo's disk, so a service whose socket
+lives elsewhere is reachable.
+
 ## Recovery after a lost completion signal
 
 Normally the harness callback tells the re-invoked orchestrator that a background

@@ -44,3 +44,14 @@ am_arr_ok() { # $1 key; fails when present but not a one-line, fully quoted arra
   inner="$(sed -E "s/\"[^\"]*\"|'[^']*'//g; s/^\[//; s/\]\$//" <<<"$v")"
   [ -z "${inner//[[:space:],]/}" ]
 }
+
+glob_match() { # $1 value, remaining globs on stdin
+  local v="${1,,}" p
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    p="${p,,}"
+    # shellcheck disable=SC2254
+    case "$v" in $p) return 0 ;; esac
+  done
+  return 1
+}

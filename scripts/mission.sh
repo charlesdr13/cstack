@@ -79,6 +79,7 @@ LJ="$(jq -nR --arg run "$ID" --arg started "$started" --arg closed "$closed" '
     req: ([$I[] | .req[]?] | dist),
     base: ($I[0].head // null),
     branch: ($I[0].branch // null),
+    soldier: ([$I[] | .soldier // empty] | dist | if length == 0 then "plain" else join(",") end),
     lanes: [$R.o[] as $r | $R.s[$r] as $s | $R.e[$r] as $x | {
       run: $r, lane: ($s.lane // $x.lane), model: ($x.model // null),
       start: ($s.ts // null), end: ($x.ts // null),
@@ -90,7 +91,7 @@ LJ="$(jq -nR --arg run "$ID" --arg started "$started" --arg closed "$closed" '
     green: ([$L[] | select(.event == "green" and ((.dir // "") as $d | $dirs | index([$d]))
         and ((.ts | ep) as $t | $t != null and $t0 != null and $t >= $t0 and ($t1 == null or $t <= $t1)))] | last // null)
   }' "$ROOT/.charles/dispatches.jsonl" 2>/dev/null)" || LJ=""
-[ -n "$LJ" ] || LJ='{"req":null,"base":null,"branch":null,"lanes":null,"reviews":null,"unread":false,"green":null}'
+[ -n "$LJ" ] || LJ='{"req":null,"base":null,"branch":null,"soldier":"plain","lanes":null,"reviews":null,"unread":false,"green":null}'
 branch="$(jq -r '.branch // ""' <<<"$LJ")"
 
 # The last review's proof: "<n> proven, <m> dropped; open: <n>", or the old "...; open: <n>".
@@ -127,7 +128,7 @@ jq --arg run "$ID" --arg flow "$flow" --arg goal "$goal" --arg state "$state" \
   def n: if . == "" then null else tonumber end;
   . as $l
   | {run: $run, flow: ($flow | s), goal: ($goal | s), state: $state, reopened: $reopened,
-   spec: ($spec | s), spec_sha256: ($sha | s), req: $l.req, base: $l.base, branch: $l.branch,
+   spec: ($spec | s), spec_sha256: ($sha | s), req: $l.req, base: $l.base, branch: $l.branch, soldier: $l.soldier,
    lanes: $l.lanes, reviews: $l.reviews, proven: ($proven | n), dropped: ($dropped | n), open: ($open | n),
    green: $l.green, pr: ($pr | s), merge_commit: ($mc | s)}
   | . as $o | . + {missing: [$o | to_entries[] | select(.value == null or .value == [] or (.key == "reviews" and $l.unread)) | .key]}' <<<"$LJ" > "$tmp" \

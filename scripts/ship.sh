@@ -133,16 +133,6 @@ fi
 
 # ---- config (R2) -----------------------------------------------------------
 CFG="${XDG_CONFIG_HOME:-$HOME/.config}/cstack/automerge.toml"
-glob_match() { # $1 value, remaining globs on stdin
-  local v="${1,,}" p
-  while IFS= read -r p; do
-    [ -n "$p" ] || continue
-    p="${p,,}"
-    # shellcheck disable=SC2254
-    case "$v" in $p) return 0 ;; esac
-  done
-  return 1
-}
 
 # GET a file from the base branch. 0 found (decoded in BF), 1 no such file; holds when unreadable.
 BF=""
@@ -225,30 +215,12 @@ check_pr() { # R3
 }
 
 check_run() { # R8 second half
-  local flow rev last pend
+  local flow pend why
   git -C "$REPO_DIR" remote get-url no-mistakes >/dev/null 2>&1 && hold "no-mistakes repo: use its pipeline"
   [ -n "$RUN" ] || hold "$RUN_ERR"
   flow="$(sed -n 's/^- flow: //p' "$RUNMD" | head -1)"
   case "$flow" in release|ops) hold "flow is $flow" ;; esac
-  # last fenced block under the last review phase
-  rev="$(awk '
-    /^## Open items/ { exit }
-    /^- \[[^]]*\] review/ { seen=1; inrev=1; fence=0; have=0; blk=""; next }
-    /^- \[/ { inrev=0 }
-    inrev && /^  ```/ { if (fence) { fence=0; have=1; last=blk } else { fence=1; blk="" } next }
-    inrev && fence { blk = (blk == "" ? $0 : blk "\n" $0) }
-    END { if (!seen) print "NONE"; else if (!have) print "EMPTY"; else print last }' "$RUNMD")"
-  [ "$rev" != NONE ] || hold "no review recorded"
-  last="$(tail -n 1 <<<"$rev")"
-  if grep -q 'CANNOT TELL' <<<"$rev" || [ "$rev" = EMPTY ] || ! grep -qE '(^|; )open: 0[[:space:]]*$' <<<"$last"; then
-    hold "review has open findings"
-  fi
-  # a review line anyone can type; the reviewer lane's receipt is written by a hook, not the model
-  # shortcut: counts, not pairs; a re-dispatched review recorded once leaves one spare receipt; pair by ts if that bites
-  local nphase nrcpt
-  nphase="$(grep -cE '^- \[[^]]*\] review' "$RUNMD")"
-  nrcpt="$(jq -rR --arg r "$RUN" 'fromjson? | select(.event=="end" and .lane=="review" and .rc==0 and .flow_run_id==$r) | .run' "$DIR/.charles/dispatches.jsonl" 2>/dev/null | sort -u | wc -l)"
-  [ "$nrcpt" -ge "$nphase" ] || hold "review not from the reviewer lane ($nrcpt receipts for $nphase reviews)"
+  why="$(charles_review_passed "$RUNMD" "$DIR" "$RUN")" || hold "$why"
   # implement work must come from a linked worktree, not the run root
   charles_has_worktree_implement "$DIR" "$RUN" || hold "no implement-lane receipt from a worktree"
   grep -qE '^- \[ \] \*\*(FAILED|BLOCKED-HUMAN)\*\*' "$RUNMD" && hold "open item: $(grep -E '^- \[ \] \*\*(FAILED|BLOCKED-HUMAN)\*\*' "$RUNMD" | head -1 | sed -E 's/^- \[ \] \*\*([A-Z-]+)\*\*.*/\1/')"

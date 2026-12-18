@@ -12,8 +12,6 @@ set -euo pipefail
 
 root="${CLAUDE_PLUGIN_ROOT:-}"
 [ -n "$root" ] || exit 0
-src="$root/scripts/codex-run.sh"
-
 command -v git >/dev/null 2>&1 || exit 0
 git_clean=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY git)
 
@@ -35,26 +33,29 @@ target_ok() {
   fi
 }
 
-target=""
 ver="$(jq -r '.version' "$root/.claude-plugin/plugin.json" 2>/dev/null)" || ver=""
-if [ -n "$ver" ]; then
-  cache="$HOME/.claude/plugins/cache/cstack/cstack/$ver/scripts/codex-run.sh"
-  target_ok "$cache" && target="$cache"
-fi
-if [ -z "$target" ] && target_ok "$src"; then
-  target="$src"
-fi
-[ -n "$target" ] || exit 0
-
 bin="$HOME/.local/bin"
-mkdir -p "$bin" 2>/dev/null || exit 0
-link="$bin/codex-run"
+for tool in codex-run warcamp; do
+  target=""
+  if [ -n "$ver" ]; then
+    cache="$HOME/.claude/plugins/cache/cstack/cstack/$ver/scripts/$tool.sh"
+    target_ok "$cache" && target="$cache"
+  fi
+  if [ -z "$target" ] && target_ok "$root/scripts/$tool.sh"; then
+    target="$root/scripts/$tool.sh"
+  fi
+  # an older cache has no warcamp.sh; a missing codex-run still ends the hook, as before
+  [ -n "$target" ] || { [ "$tool" = warcamp ] && continue; exit 0; }
 
-# Only rewrite when it actually changed, so a reinstall is silent and idempotent.
-if [ "$(readlink "$link" 2>/dev/null)" != "$target" ]; then
-  ln -sfn "$target" "$link" 2>/dev/null || exit 0
-  echo "cstack: codex-run -> $target"
-fi
+  mkdir -p "$bin" 2>/dev/null || exit 0
+  link="$bin/$tool"
+
+  # Only rewrite when it actually changed, so a reinstall is silent and idempotent.
+  if [ "$(readlink "$link" 2>/dev/null)" != "$target" ]; then
+    ln -sfn "$target" "$link" 2>/dev/null || exit 0
+    echo "cstack: $tool -> $target"
+  fi
+done
 
 # --- where you left off -------------------------------------------------------
 # Runs idle past CHARLES_STALE_DAYS (default 7) are abandoned here, so the open
