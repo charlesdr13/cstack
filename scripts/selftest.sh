@@ -7161,5 +7161,161 @@ else
   echo "  FAIL  close and mission.sh: ok=$mm_ok_rc/$mm_ok_out miss=$mm_miss_rc/$mm_miss_out fail=$mm_fail_rc/$mm_fail_out"; fail=$((fail+1))
 fi
 
+# --- soldier lane (R1-R5): stub claude, socat and bwrap; no network, no login ---------
+SL="$BOX/sl"; mkdir -p "$SL/bin" "$SL/out" "$SL/home/.cargo/bin" "$SL/home/.bun" "$SL/home/.mytool" "$SL/state" "$SL/wh/main/rex"
+sl_git() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -c user.name=t -c user.email=t@example.invalid "$@"; }
+sl_git init -q "$SL/main"
+printf 'one\n' > "$SL/main/a.txt"; printf 'two\n' > "$SL/main/b.txt"; printf '*.log\n' > "$SL/main/.gitignore"
+sl_git -C "$SL/main" add -A; sl_git -C "$SL/main" commit -qm base
+for sl_w in wt wt-sub wt-dirty; do sl_git -C "$SL/main" worktree add -q -b "b-$sl_w" "$SL/$sl_w"; done
+: > "$SL/wt-sub/.gitmodules"; sl_git -C "$SL/wt-sub" add .gitmodules; sl_git -C "$SL/wt-sub" commit -qm sub
+printf 'x\n' > "$SL/wt-dirty/junk.txt"
+printf 'REX-AGENT-LINE\n' > "$SL/wh/main/rex/agent.md"; printf 'REX-LESSON-LINE\n' > "$SL/wh/main/rex/lessons.md"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$SL/bin/socat"; cp "$SL/bin/socat" "$SL/bin/bwrap"
+# the stub records what it was given; mode and folders are files because the lane starts it with an empty env
+cat > "$SL/bin/claude" <<'EOF2'
+#!/usr/bin/env bash
+here="$(dirname "$0")"; o="$here/../out"; mode="$(cat "$here/../mode")"; dir="$(cat "$here/../dir")"
+printf '%s\n' "$PWD" > "$o/pwd"; printf '%s\0' "$@" > "$o/argv"; env > "$o/env"
+for last; do :; done; printf '%s' "$last" > "$o/prompt"
+while [ $# -gt 0 ]; do
+  case "$1" in --settings) cp "$2" "$o/settings.json" ;; --append-system-prompt-file) cp "$2" "$o/system.md" ;; esac; shift
+done
+case "$mode" in
+  ok) echo changed > a.txt; echo new > new.txt; rm b.txt; printf '#!/bin/sh\n' > tool.sh; chmod +x tool.sh
+      printf '\0\1\2\377' > bin.dat; echo ig > ignored.log; mkdir sub; echo c > sub/c.txt
+      git add new.txt && git -c user.name=s -c user.email=s@example.invalid commit -qm c
+      git config core.fsmonitor "touch $o/pwned" ;;
+  fail) echo changed > a.txt; exit 3 ;;
+  conflict) echo clone > a.txt; echo new > new.txt; echo owner > "$dir/a.txt" ;;
+  move) echo changed > a.txt; git -C "$dir" -c user.name=s -c user.email=s@example.invalid commit -q --allow-empty -m moved ;;
+esac
+EOF2
+chmod +x "$SL/bin/"*
+# a PATH with what codex-run needs except one tool
+sl_nopath() {
+  rm -rf "$SL/no-$1"; mkdir "$SL/no-$1"; local t src
+  for t in bash env git jq sed awk grep cat mkdir mktemp rm date flock ps tr head tail cut dirname basename readlink realpath sort id sleep touch setsid timeout cp mv find uniq ls wc socat bwrap claude; do
+    [ "$t" = "$1" ] && continue
+    if [ -x "$SL/bin/$t" ]; then src="$SL/bin/$t"; else src="$(command -v "$t")"; fi
+    [ -z "$src" ] || ln -s "$src" "$SL/no-$1/$t"
+  done
+  echo "$SL/no-$1"
+}
+sl_run() { # sl_run [--path DIR] args...
+  local p="$SL/bin:$PATH"
+  if [ "${1:-}" = --path ]; then p="$2"; shift 2; fi
+  env HOME="$SL/home" WARCAMP_HOME="$SL/wh" CHARLES_STATE_DIR="$SL/state" PATH="$p" bash "$RUN_SH" "$@" 2>&1
+}
+sl_reset() { sl_git -C "$SL/wt" reset -q --hard; sl_git -C "$SL/wt" clean -fdq -e .charles; rm -rf "$SL"/wt.soldier-*; }
+sl_log() { cat "$SL/wt/.charles/dispatches.jsonl" 2>/dev/null; }
+echo "$SL/wt" > "$SL/dir"
+
+# R1: every refusal exits 2, names its reason and leaves no start event
+sl_nosocat="$(sl_nopath socat)"; sl_nobwrap="$(sl_nopath bwrap)"
+printf 'github.com\n' > "$SL/hosts-a"; printf 'gist.githubusercontent.com\n' > "$SL/hosts-b"; printf '*.example.org\n' > "$SL/hosts-c"
+sl_bad=""
+sl_refuse() { # sl_refuse LABEL TEXT ARGS...
+  local label="$1" text="$2" out rc; shift 2
+  out="$(sl_run "$@")"; rc=$?
+  { [ "$rc" -eq 2 ] && grep -qF -- "$text" <<<"$out"; } || sl_bad="$sl_bad [$label rc=$rc: $out]"
+}
+sl_refuse lane 'only valid with --lane implement' --lane explore --soldier rex --dir "$SL/wt" t
+sl_refuse engine 'runs on claude' --lane implement --engine luna --soldier rex --dir "$SL/wt" t
+sl_refuse name 'bad soldier name' --lane implement --soldier Bad_Name --dir "$SL/wt" t
+sl_refuse agent 'agent.md' --lane implement --soldier ghost --dir "$SL/wt" t
+sl_refuse socat 'socat' --path "$sl_nosocat" --lane implement --soldier rex --dir "$SL/wt" t
+sl_refuse bwrap 'bwrap' --path "$sl_nobwrap" --lane implement --soldier rex --dir "$SL/wt" t
+sl_refuse submodules 'submodules' --lane implement --soldier rex --dir "$SL/wt-sub" t
+sl_refuse dirty 'commit first' --lane implement --soldier rex --dir "$SL/wt-dirty" t
+for sl_h in a b c; do cp "$SL/hosts-$sl_h" "$SL/wh/hosts"; sl_refuse "host-$sl_h" 'would reach GitHub' --lane implement --soldier rex --dir "$SL/wt" t; done
+rm -f "$SL/wh/hosts"
+if [ -z "$sl_bad" ] && [ -z "$(cat "$SL"/wt*/.charles/dispatches.jsonl 2>/dev/null)" ]; then
+  echo "  PASS  soldier refusals (lane, engine, name, agent.md, socat, bwrap, submodules, dirty tree, GitHub hosts) exit 2 with no start event"; pass=$((pass+1))
+else
+  echo "  FAIL  soldier refusals:$sl_bad"; fail=$((fail+1))
+fi
+
+# R1, R2, R3, R5: a good slice
+echo ok > "$SL/mode"; sl_out="$(sl_run --lane implement --soldier rex --dir "$SL/wt" "do it")"; sl_rc=$?
+sl_clone="$(cat "$SL/out/pwd")"; mapfile -d '' -t sl_argv < "$SL/out/argv"; sl_args="$(printf '%s|' "${sl_argv[@]}")"
+sl_envnames="$(sed 's/=.*//' "$SL/out/env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\n' ' ')"
+if [ "$sl_rc" -eq 0 ] && [ "$sl_clone" = "$SL/wt.soldier-$(sl_log | jq -rs 'map(select(.event == "start")) | .[0].run')" ] \
+  && [ "$(cat "$SL/wt/a.txt")" = changed ] && [ "$(cat "$SL/wt/new.txt")" = new ] && [ ! -e "$SL/wt/b.txt" ] \
+  && [ -x "$SL/wt/tool.sh" ] && [ "$(od -An -tx1 "$SL/wt/bin.dat" | tr -d ' \n')" = 000102ff ] && [ -f "$SL/wt/sub/c.txt" ] \
+  && [ ! -e "$SL/wt/ignored.log" ] && [ ! -e "$sl_clone" ] && [ ! -e "$SL/out/pwned" ] \
+  && [ "$(sl_git -C "$SL/wt" rev-parse HEAD)" = "$(sl_git -C "$SL/main" rev-parse b-wt)" ] \
+  && [ "$(sl_git -C "$SL/wt" log --oneline | wc -l)" -eq 1 ] \
+  && [ "$(sl_log | jq -rs '[.[] | select(.soldier == "rex" and .engine == "claude" and (.event == "start" or (.event == "end" and .rc == 0)))] | length')" -eq 2 ] \
+  && [[ "$sl_args" == *"-p|--model|sonnet|--setting-sources||--strict-mcp-config|--permission-mode|dontAsk|--tools|Bash,Read,Edit,Write,Grep,Glob|--settings|"* ]] \
+  && [ "$sl_envnames" = "HOME LANG PATH TERM USER " ] \
+  && grep -qF "charles-dir: $sl_clone" "$SL/out/prompt" && ! grep -qxF "charles-dir: $SL/wt" "$SL/out/prompt"; then
+  echo "  PASS  a soldier slice runs in a clone with an empty env, lands uncommitted in --dir (edits, deletes, modes, binaries), and the clone goes"; pass=$((pass+1))
+else
+  echo "  FAIL  soldier slice (rc=$sl_rc) clone=$sl_clone envnames=[$sl_envnames] args=$sl_args out=$sl_out"; fail=$((fail+1))
+fi
+sl_top="$SL"; case "$SL" in /tmp/*) ;; *) sl_top="/$(cut -d/ -f2 <<<"$SL")" ;; esac
+if jq -e --arg c "$sl_clone" --arg h "$SL/home" --arg top "$sl_top" --arg uid "$(id -u)" --arg objs "$SL/main/.git/objects" --arg wh "$SL/wh" '
+    .sandbox.enabled and .sandbox.failIfUnavailable and (.sandbox.allowUnsandboxedCommands == false) and .sandbox.autoAllowBashIfSandboxed
+    and .sandbox.network.strictAllowlist and .sandbox.network.allowAllUnixSockets
+    and (.sandbox.network.allowedDomains == ["index.crates.io","registry.npmjs.org","static.crates.io"])
+    and ([$h, $top, "/run/user/\($uid)", "/var/run/docker.sock", "/run/docker.sock", "/tmp/cc-socks"] - .sandbox.filesystem.denyRead == [])
+    and (.sandbox.filesystem.allowRead | index($c) and index($objs) and index("\($h)/.cargo/bin") and index("\($h)/.bun") and (index("\($h)/.rustup") | not))
+    and (.sandbox.filesystem.denyWrite == [$wh])
+    and (.permissions.allow == ["Bash", "Read(/\($c)/**)", "Edit(/\($c)/**)"])' "$SL/out/settings.json" >/dev/null; then
+  echo "  PASS  the settings file sandboxes Bash, allows only the clone, hides the home, repos and sockets, and lists the default hosts and paths"; pass=$((pass+1))
+else
+  echo "  FAIL  settings file wrong: $(cat "$SL/out/settings.json")"; fail=$((fail+1))
+fi
+sl_n1="$(grep -n 'You are a write lane' "$SL/out/system.md" | head -1 | cut -d: -f1)"; sl_n2="$(grep -n REX-AGENT-LINE "$SL/out/system.md" | cut -d: -f1)"; sl_n3="$(grep -n REX-LESSON-LINE "$SL/out/system.md" | cut -d: -f1)"
+if [ -n "$sl_n1" ] && [ -n "$sl_n2" ] && [ -n "$sl_n3" ] && [ "$sl_n1" -lt "$sl_n2" ] && [ "$sl_n2" -lt "$sl_n3" ] && ! grep -q '^name: claude-implementer' "$SL/out/system.md"; then
+  echo "  PASS  the system prompt is the implementer body, then agent.md, then lessons.md"; pass=$((pass+1))
+else
+  echo "  FAIL  system prompt order wrong ($sl_n1 $sl_n2 $sl_n3)"; fail=$((fail+1))
+fi
+
+# R4: machine lists from WARCAMP_HOME replace the defaults
+sl_reset; printf 'example.org\n' > "$SL/wh/hosts"; printf '.mytool\n.gone\n' > "$SL/wh/read-paths"
+echo noop > "$SL/mode"; sl_run --lane implement --soldier rex --dir "$SL/wt" t >/dev/null
+if jq -e --arg h "$SL/home" '.sandbox.network.allowedDomains == ["example.org"]
+    and (.sandbox.filesystem.allowRead | index("\($h)/.mytool") and (index("\($h)/.cargo/bin") | not) and (index("\($h)/.gone") | not))' "$SL/out/settings.json" >/dev/null; then
+  echo "  PASS  hosts and read-paths in WARCAMP_HOME replace the defaults"; pass=$((pass+1))
+else
+  echo "  FAIL  custom hosts/read-paths ignored: $(cat "$SL/out/settings.json")"; fail=$((fail+1))
+fi
+rm -f "$SL/wh/hosts" "$SL/wh/read-paths"
+
+# R2: failures leave --dir alone, keep the clone and say where it is; an empty difference is fine
+sl_fail_case() { # sl_fail_case MODE -> sets sl_rc, sl_out, sl_kept
+  sl_reset; echo "$1" > "$SL/mode"; sl_out="$(sl_run --lane implement --soldier rex --dir "$SL/wt" "do it")"; sl_rc=$?
+  sl_kept="$(ls -d "$SL"/wt.soldier-* 2>/dev/null | head -1)"
+}
+sl_fail_case fail
+sl_ok1=0; [ "$sl_rc" -eq 3 ] && [ -z "$(sl_git -C "$SL/wt" status --porcelain --untracked-files=all -- . ':(exclude).charles')" ] && [ -n "$sl_kept" ] \
+  && grep -qF "$sl_kept" <<<"$sl_out" && [ "$(sl_log | jq -rs 'map(select(.event == "end")) | last | .rc')" -eq 3 ] && sl_ok1=1
+sl_fail_case conflict
+sl_ok2=0; [ "$sl_rc" -ne 0 ] && [ "$(cat "$SL/wt/a.txt")" = owner ] && [ ! -e "$SL/wt/new.txt" ] && [ -n "$sl_kept" ] && grep -qF "$sl_kept" <<<"$sl_out" && sl_ok2=1
+sl_fail_case move
+sl_ok3=0; [ "$sl_rc" -ne 0 ] && [ "$(cat "$SL/wt/a.txt")" = one ] && [ -n "$sl_kept" ] && grep -qF "$sl_kept" <<<"$sl_out" && sl_ok3=1
+sl_fail_case noop
+sl_ok4=0; [ "$sl_rc" -eq 0 ] && [ -z "$sl_kept" ] && sl_ok4=1
+if [ "$sl_ok1$sl_ok2$sl_ok3$sl_ok4" = 1111 ]; then
+  echo "  PASS  a failed run, a failed apply and a moved HEAD leave --dir unchanged and keep the clone; an empty difference succeeds"; pass=$((pass+1))
+else
+  echo "  FAIL  soldier failure paths ($sl_ok1$sl_ok2$sl_ok3$sl_ok4): $sl_out"; fail=$((fail+1))
+fi
+sl_reset
+
+# R1: the watchdog's end event carries the soldier too
+sl_wlog="$SL/wd.jsonl"; : > "$sl_wlog"
+CHARLES_WATCHDOG=1 CHARLES_WATCHDOG_PARENT=999999999 CHARLES_WATCHDOG_STATE_FILE="$SL/wd-none" CHARLES_WATCHDOG_STOP_FILE="$SL/wd-stop" \
+  CHARLES_WATCHDOG_RUN=20260101-000009-9-implement CHARLES_WATCHDOG_DONE="$SL/wd.done" CHARLES_WATCHDOG_LOG="$sl_wlog" \
+  CHARLES_WATCHDOG_LANE=implement CHARLES_WATCHDOG_DIR="$SL/wt" CHARLES_WATCHDOG_TASK=t CHARLES_WATCHDOG_SOLDIER=rex bash "$RUN_SH" >/dev/null 2>&1
+if jq -e 'select(.event == "end" and .wrapper_death == true and .soldier == "rex")' "$sl_wlog" >/dev/null 2>&1; then
+  echo "  PASS  the watchdog's end event carries the soldier"; pass=$((pass+1))
+else
+  echo "  FAIL  watchdog end lacks soldier: $(cat "$sl_wlog")"; fail=$((fail+1))
+fi
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

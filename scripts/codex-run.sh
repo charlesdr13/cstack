@@ -44,6 +44,7 @@
 # Usage:
 #   codex-run.sh --lane explore   [--dir D] [--engine E] [--effort max|high|medium] [--fast] "task"
 #   codex-run.sh --lane implement [--dir D] [--engine E] [--effort E] [--fast] [--run ID] [--req R1,A3] [--plan FILE] [--read-only] [--allow-main-tree] "task"
+#   codex-run.sh --lane implement --soldier NAME [--dir D] [--run ID] [--req R1] "task"   (see soldier-lane.sh)
 #   codex-run.sh --lane review    --dir D --plan FILE [--base REF] [--files a,b] "task"
 #
 # --fast is shorthand for --effort high. fast_mode is enabled explicitly on the
@@ -73,6 +74,7 @@ if [ "${CHARLES_WATCHDOG:-0}" = "1" ]; then
   watchdog_allow_main_tree="${CHARLES_WATCHDOG_ALLOW_MAIN_TREE:-0}"
   watchdog_flow_run_id="${CHARLES_WATCHDOG_FLOW_RUN_ID:-}"
   watchdog_spec_path="${CHARLES_WATCHDOG_SPEC_PATH:-}"
+  watchdog_soldier="${CHARLES_WATCHDOG_SOLDIER:-}"
   [ -n "$watchdog_parent" ] && [ -n "$watchdog_state_file" ] && [ -n "$watchdog_stop_file" ] \
     && [ -n "$watchdog_run" ] && [ -n "$watchdog_done" ] && [ -n "$watchdog_log" ] || exit 2
 
@@ -144,7 +146,9 @@ if [ "${CHARLES_WATCHDOG:-0}" = "1" ]; then
       --arg fallback_from "$watchdog_fallback_from" --arg primary_rc "$watchdog_primary_rc" \
       --arg req "$watchdog_req" --arg allow_main_tree "$watchdog_allow_main_tree" \
       --arg flow_run_id "$watchdog_flow_run_id" --arg spec_path "$watchdog_spec_path" \
+      --arg soldier "$watchdog_soldier" \
       '{ts:$ts,event:"end",lane:$lane,engine:$engine,model:$model,rc:143,run:$run,dir:$dir,task:$task,wrapper_death:true}
+       | if $soldier == "" then . else . + {soldier:$soldier} end
        | if $flow_run_id == "" then . else . + {flow_run_id:$flow_run_id} end
        | if $spec_path == "" then . else . + {spec_path:$spec_path} end
        | if $lane == "implement" then . + {req:($req | if . == "" then [] else split(",") end),allow_main_tree:($allow_main_tree == "1")} else . end
@@ -182,6 +186,7 @@ RUN_SELECTOR="${CHARLES_RUN:-}"
 RUN_SELECTOR_SET=0
 if [ -n "$RUN_SELECTOR" ]; then RUN_SELECTOR_SET=1; fi
 VALIDATE_ONLY=0
+SOLDIER=""           # --soldier NAME: headless claude implement in a sandboxed clone (soldier-lane.sh)
 HEADLESS=0           # --headless: engine=claude runs `claude -p` itself (parallel-chunks has no Agent hooks)
 FALLBACK=1
 STATE_DIR="${CHARLES_STATE_DIR:-$HOME/.cache/cstack}"
@@ -203,6 +208,7 @@ while [ $# -gt 0 ]; do
     --req)       [ $# -ge 2 ] || { echo "codex-run.sh: --req requires identifiers" >&2; exit 2; }; REQ="$2"; REQ_SET=1; shift 2 ;;
     --validate-only) VALIDATE_ONLY=1; shift ;;
     --headless)  HEADLESS=1; shift ;;
+    --soldier)   [ $# -ge 2 ] || { echo "codex-run.sh: --soldier requires a name" >&2; exit 2; }; SOLDIER="$2"; shift 2 ;;
     --read-only) SANDBOX="read-only"; shift ;;
     --allow-main-tree) ALLOW_MAIN_TREE=1; shift ;;
     --resume)    RESUME=1; shift ;;
@@ -286,6 +292,13 @@ case "$ENGINE" in
     [ -n "$OMP_MODEL" ] || { echo "codex-run.sh: unknown engine 'omp:' (luna|terra|deepseek|claude|grok|omp)" >&2; exit 2; }
     ;;
 esac
+
+if [ -n "$SOLDIER" ]; then
+  [ "$LANE" = "implement" ] || { echo "codex-run.sh: REFUSING — --soldier is only valid with --lane implement" >&2; exit 2; }
+  [ "$ENGINE_FROM_FLAG" -eq 0 ] || [ "$ENGINE" = "claude" ] \
+    || { echo "codex-run.sh: REFUSING — a soldier runs on claude, not $ENGINE" >&2; exit 2; }
+  ENGINE=claude; ENGINE_SET=1; HEADLESS=1
+fi
 
 if [ "$ENGINE" = "claude" ] && [ "$RESUME" -eq 1 ]; then
   echo "codex-run.sh: --resume is unavailable for claude: no session id is recorded" >&2
@@ -699,8 +712,9 @@ log_start() {
      --arg task "$(printf '%.200s' "$TASK")" --arg req "$REQ" \
      --arg allow_main_tree "$ALLOW_MAIN_TREE" \
      --arg flow_run_id "${FLOW_RUN_ID:-}" --arg spec_path "${SPEC_PATH:-}" \
-     --arg grill "${GRILL_BASIS:-}" \
+     --arg grill "${GRILL_BASIS:-}" --arg soldier "$SOLDIER" \
      '{ts:$ts,event:"start",lane:$lane,engine:$engine,run:$run,dir:$dir,task:$task}
+      | if $soldier == "" then . else . + {soldier:$soldier} end
       | if $head == "" then . else . + {head:$head} end
       | if $branch == "" then . else . + {branch:$branch} end
       | if $flow_run_id == "" then . else . + {flow_run_id:$flow_run_id} end
@@ -743,8 +757,9 @@ log_dispatch() { # log_dispatch ENGINE RC [FALLBACK_FROM PRIMARY_RC MODEL]
      --arg fallback_from "$fallback_from" --arg primary_rc "$primary_rc" --arg req "$REQ" \
      --arg allow_main_tree "$ALLOW_MAIN_TREE" \
      --arg flow_run_id "${FLOW_RUN_ID:-}" --arg spec_path "${SPEC_PATH:-}" \
-     --arg grill "${GRILL_BASIS:-}" \
+     --arg grill "${GRILL_BASIS:-}" --arg soldier "$SOLDIER" \
      '{ts:$ts,event:"end",lane:$lane,engine:$engine,model:$model,rc:($rc|tonumber),run:$run,dir:$dir,task:$task}
+      | if $soldier == "" then . else . + {soldier:$soldier} end
       | if $flow_run_id == "" then . else . + {flow_run_id:$flow_run_id} end
       | if $spec_path == "" then . else . + {spec_path:$spec_path} end
       | if $lane == "implement" then . + {req:($req | if . == "" then [] else split(",") end),allow_main_tree:($allow_main_tree == "1")}
@@ -774,6 +789,7 @@ start_watchdog() {
   CHARLES_WATCHDOG_ALLOW_MAIN_TREE="$ALLOW_MAIN_TREE" \
   CHARLES_WATCHDOG_FLOW_RUN_ID="${FLOW_RUN_ID:-}" \
   CHARLES_WATCHDOG_SPEC_PATH="${SPEC_PATH:-}" \
+  CHARLES_WATCHDOG_SOLDIER="$SOLDIER" \
   setsid bash "$SCRIPT_DIR/codex-run.sh" 9>&- &
   WATCHDOG_PID=$!
 }
@@ -990,6 +1006,18 @@ run_claude_headless() {
   (cd "$DIR" && timeout -k 30s "$TIMEOUT" claude -p --agent cstack:claude-implementer \
     --permission-mode bypassPermissions "$prompt" < /dev/null) || rc=$?
   log_dispatch claude "$rc" "" "" sonnet
+  return "$rc"
+}
+
+# --soldier: the headless claude run in a sandboxed clone; soldier-lane.sh also copies the
+# result back, so the logged rc covers it.
+run_soldier() {
+  local rc=0
+  spawn_claude_lane | sed '1,/^PROMPT:$/d' > "$RUN.prompt"
+  run_attempt claude sonnet "$DIR" "$RUN.jsonl" "$RUN.err" \
+    bash "$SCRIPT_DIR/soldier-lane.sh" run --dir "$DIR" --name "$SOLDIER" --id "$RUN_ID" \
+      --timeout "$TIMEOUT" --prompt-file "$RUN.prompt" < /dev/null || rc=$?
+  if [ "$rc" -eq 0 ] && [ -s "$RUN.jsonl" ]; then cat "$RUN.jsonl"; fi
   return "$rc"
 }
 
@@ -1335,6 +1363,7 @@ flock 8 || { echo "codex-run.sh: FAILED to acquire the run-state lock" >&2; exit
 validate_dispatch_scope || exit $?
 [ "$VALIDATE_ONLY" -eq 0 ] || exit 0
 validate_main_tree || exit $?
+[ -z "$SOLDIER" ] || bash "$SCRIPT_DIR/soldier-lane.sh" check --dir "$DIR" --name "$SOLDIER" || exit 2
 
 # codex and grok are separate dependencies; require only the one the resolved
 # lane/engine will actually spawn (R16). A grok-only dispatch on a machine
@@ -1415,7 +1444,8 @@ elif [ "$ENGINE" = "claude" ]; then
   # No process to run and nothing to fall back from: the SPAWN block IS the
   # dispatch. The orchestrating session spawns the subagent after this exits.
   if [ "$HEADLESS" -eq 1 ] && [ "$LANE" = "implement" ]; then
-    set +e; run_claude_headless; RC=$?; set -e
+    if [ -n "$SOLDIER" ]; then set +e; run_soldier; RC=$?; set -e
+    else set +e; run_claude_headless; RC=$?; set -e; fi
   else
     spawn_claude_lane; RC=0
   fi
