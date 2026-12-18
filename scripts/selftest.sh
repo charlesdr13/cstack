@@ -7526,8 +7526,8 @@ wc_yes "amending this folder's own reviewed commit is fine"
 wc_new reverted sergeant; wc_commit src/api.txt; wc_commit src/b.txt; sl_git -C "$W/wt" revert --no-edit HEAD >/dev/null; wc_review rv2
 wc_yes "a revert made in this folder goes out"
 wc_new pullmerge sergeant; wc_commit src/api.txt; wc_review rv2; echo v2 > "$W/proj/other.txt"; sl_git -C "$W/proj" add -A . ':!.charles'; sl_git -C "$W/proj" commit -qm up; sl_git -C "$W/proj" push -q origin main
-sl_git -C "$W/wt" pull -q --no-rebase --no-edit origin main
-wc_yes "pulling the default branch in with a merge after the review is fine"
+sl_git -C "$W/wt" branch -q -u origin/main; GIT_MERGE_AUTOEDIT=no sl_git -C "$W/wt" -c pull.rebase=false pull >/dev/null 2>&1
+wc_yes "a bare git pull that merges the default branch in after the review is fine"
 wc_new badtime sergeant; wc_review rv2; sed -i 's/"ts":"[^"]*"/"ts":"soon"/' "$W/proj/.charles/dispatches.jsonl"; wc_commit src/api.txt
 wc_no "a review start with no readable time can't vouch for later commits" "came in after the last review started"
 wc_new update sergeant; wc_commit src/api.txt; wc_review rv2; echo v2 > "$W/proj/other.txt"; sl_git -C "$W/proj" add -A . ':!.charles'; sl_git -C "$W/proj" commit -qm up; sl_git -C "$W/proj" push -q origin main; wc_merge main
