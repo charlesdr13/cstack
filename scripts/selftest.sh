@@ -3287,6 +3287,192 @@ else
   echo "  FAIL  claude-lane-receipt.sh must map claude-explorer to haiku"; fail=$((fail+1))
 fi
 
+
+# --- mission record, capture half (R1, R2, R4, R5)
+# R1: the lane headers survive a torn transcript line and a transcript that lost its
+# first lines (the prompt then lives only inside an api-request-blob record).
+MR="$BOX/mr"; mkdir -p "$MR/.charles"
+mr_start() { jq -nc --arg r "$1" --arg l "$2" --arg d "$MR" '{ts:"2026-01-01T00:00:00Z",event:"start",lane:$l,engine:"claude",run:$r,dir:$d,task:"t"}' >> "$MR/.charles/dispatches.jsonl"; }
+mr_end() { jq -c --arg r "$1" 'select(.run == $r and .event == "end")' "$MR/.charles/dispatches.jsonl"; }
+mr_prompt() { printf 'charles-run: %s\ncharles-dir: %s\n\nwork' "$1" "$MR"; }
+mr_hook() { bash "${MR_HOOK:-$RECEIPT}"; }
+mr_stop() { # mr_stop TRANSCRIPT AGENT [LAST_MESSAGE]
+  jq -nc --arg t "$1" --arg a "$2" --arg m "${3:-}" \
+    '{hook_event_name:"SubagentStop",agent_type:$a,agent_transcript_path:$t} + (if $m == "" then {} else {last_assistant_message:$m} end)' | mr_hook
+}
+
+mr_start mr-torn implement
+{ printf '{"type":"user","message":{"content":"cut sh\n'
+  jq -nc --arg p "$(mr_prompt mr-torn)" '{type:"user",message:{role:"user",content:$p}}'; } > "$MR/torn.jsonl"
+mr_stop "$MR/torn.jsonl" cstack:claude-implementer
+mr_start mr-blob implement
+{ jq -nc '{type:"assistant",message:{content:[{type:"text",text:"midway"}]}}'
+  jq -nc --arg p "$(mr_prompt mr-blob)" '{type:"api-request-blob",agentId:"a1",hash:"h",message:{role:"user",content:[{type:"text",text:$p}]}}'; } > "$MR/blob.jsonl"
+mr_stop "$MR/blob.jsonl" cstack:claude-implementer
+mr_start mr-first implement; mr_start mr-second implement
+{ jq -nc --arg p "$(mr_prompt mr-first)" '{type:"user",message:{role:"user",content:$p}}'
+  jq -nc --arg p "$(mr_prompt mr-second)" '{type:"user",message:{role:"user",content:$p}}'; } > "$MR/two.jsonl"
+mr_stop "$MR/two.jsonl" cstack:claude-implementer
+if [ -n "$(mr_end mr-torn)" ] && [ -n "$(mr_end mr-blob)" ] && [ -n "$(mr_end mr-first)" ] && [ -z "$(mr_end mr-second)" ]; then
+  echo "  PASS  receipt hook finds the headers past a torn line and in a blob record, first match wins"; pass=$((pass+1))
+else
+  echo "  FAIL  receipt hook lost the headers (torn: $(mr_end mr-torn | wc -l), blob: $(mr_end mr-blob | wc -l), first: $(mr_end mr-first | wc -l), second: $(mr_end mr-second | wc -l))"; fail=$((fail+1))
+fi
+
+# An intact transcript with no headers of its own closes nobody's run, whatever it read.
+mr_start mr-victim implement
+{ jq -nc '{type:"user",message:{role:"user",content:"ad hoc, no headers"}}'
+  jq -nc --arg p "$(mr_prompt mr-victim)" '{type:"assistant",message:{role:"assistant",content:[{type:"text",text:$p}]}},
+    {type:"user",message:{role:"user",content:[{type:"tool_result",content:$p}]},toolUseResult:{stdout:$p}},
+    {type:"api-request-blob",message:{role:"user",content:[{type:"tool_result",content:[{type:"text",text:$p}]}]}}'; } > "$MR/victim.jsonl"
+mr_stop "$MR/victim.jsonl" cstack:claude-implementer
+if [ -z "$(mr_end mr-victim)" ]; then
+  echo "  PASS  headers quoted in a tool result or by the agent never end another run"; pass=$((pass+1))
+else
+  echo "  FAIL  receipt hook ended a run the agent only read about"; fail=$((fail+1))
+fi
+
+# R4: the reviewer's last fenced json block lands in the end event as `review`, on both
+# hook paths; an invalid block or a hostile string leaves the end event without it.
+mr_good='Spec: fine.
+```json
+{"verdict":"GAPS FOUND","findings":[{"severity":"Required","title":"no test","file":"a.sh","repro":"bash a.sh","extra":"dropped"}]}
+```'
+mr_start mr-post review; mr_start mr-stop review; mr_start mr-bad review; mr_start mr-sev review; mr_start mr-evil review; mr_start mr-tx review
+jq -nc --arg p "$(mr_prompt mr-post)" --arg t "$mr_good" '{tool_name:"Agent",tool_input:{subagent_type:"cstack:claude-reviewer",prompt:$p},tool_response:{content:[{type:"text",text:$t}]}}' | mr_hook
+jq -nc --arg p "$(mr_prompt mr-stop)" '{type:"user",message:{content:$p}}' > "$MR/rv.jsonl"
+mr_stop "$MR/rv.jsonl" cstack:claude-reviewer "$mr_good"
+jq -nc --arg p "$(mr_prompt mr-tx)" '{type:"user",message:{content:$p}}' > "$MR/tx.jsonl"
+jq -nc --arg t "$mr_good" '{type:"assistant",message:{content:[{type:"text",text:$t}]}}' >> "$MR/tx.jsonl"
+mr_stop "$MR/tx.jsonl" cstack:claude-reviewer
+jq -nc --arg p "$(mr_prompt mr-bad)" '{type:"user",message:{content:$p}}' > "$MR/bad.jsonl"
+mr_stop "$MR/bad.jsonl" cstack:claude-reviewer 'ok
+```json
+{"verdict":"MAYBE","findings":[]}
+```'
+jq -nc --arg p "$(mr_prompt mr-sev)" '{type:"user",message:{content:$p}}' > "$MR/sev.jsonl"
+mr_stop "$MR/sev.jsonl" cstack:claude-reviewer '```json
+{"verdict":"GAPS FOUND","findings":[{"severity":"Huge","title":"x","file":"f","repro":"r"}]}
+```'
+jq -nc --arg p "$(mr_prompt mr-evil)" '{type:"user",message:{content:$p}}' > "$MR/evil.jsonl"
+mr_stop "$MR/evil.jsonl" cstack:claude-reviewer '```json
+{"verdict":"SATISFIES PLAN","findings":[{"severity":"Nit","title":"$(touch '"$MR"'/pwned)`touch '"$MR"'/pwned2`","file":"","repro":"none"}]}
+```'
+mr_want='{"verdict":"GAPS FOUND","findings":[{"severity":"Required","title":"no test","file":"a.sh","repro":"bash a.sh"}]}'
+if [ "$(mr_end mr-post | jq -c .review)" = "$mr_want" ] && [ "$(mr_end mr-stop | jq -c .review)" = "$mr_want" ] \
+  && [ "$(mr_end mr-tx | jq -c .review)" = "$mr_want" ]; then
+  echo "  PASS  review lane's json block reaches the end event on PostToolUse, SubagentStop and the transcript fallback"; pass=$((pass+1))
+else
+  echo "  FAIL  review lane's json block must reach the end event on both hook paths"; fail=$((fail+1))
+fi
+if [ -n "$(mr_end mr-bad)" ] && [ "$(mr_end mr-bad | jq 'has("review")')" = false ] \
+  && [ -n "$(mr_end mr-sev)" ] && [ "$(mr_end mr-sev | jq 'has("review")')" = false ]; then
+  echo "  PASS  an out-of-contract verdict or severity writes the end event without review"; pass=$((pass+1))
+else
+  echo "  FAIL  an out-of-contract review block must keep the end event and drop review"; fail=$((fail+1))
+fi
+# backticks inside a string do not close the fence, and a block past the 128 KB argument limit keeps its event
+mr_start mr-ticks review; mr_start mr-big review
+for mr_c in 'mr-ticks|1|unclosed ``` fence' 'mr-big|140000|x'; do
+  IFS='|' read -r mr_r mr_n mr_t <<<"$mr_c"
+  jq -nc --arg p "$(mr_prompt "$mr_r")" --argjson n "$mr_n" --arg t "$mr_t" '
+    ({verdict:"GAPS FOUND",findings:[{severity:"Nit",title:($t * $n),file:"f",repro:"none"}]} | tojson) as $j
+    | {tool_name:"Agent",tool_input:{subagent_type:"cstack:claude-reviewer",prompt:$p},tool_response:{content:[{type:"text",text:("```json\n" + $j + "\n```")}]}}' | mr_hook
+done
+if [ "$(mr_end mr-ticks | jq -r '.review.findings[0].title')" = 'unclosed ``` fence' ] \
+  && [ "$(mr_end mr-big | jq '.review.findings[0].title | length')" = 140000 ]; then
+  echo "  PASS  a review block with backticks inside, or over 128 KB, reaches the end event whole"; pass=$((pass+1))
+else
+  echo "  FAIL  review block lost (ticks: $(mr_end mr-ticks | wc -l), big: $(mr_end mr-big | wc -l))"; fail=$((fail+1))
+fi
+if [ "$(mr_end mr-evil | jq -r '.review.findings[0].title' | head -c 2)" = '$(' ] && [ ! -e "$MR/pwned" ] && [ ! -e "$MR/pwned2" ]; then
+  echo "  PASS  reviewer text is kept as data and never executed"; pass=$((pass+1))
+else
+  echo "  FAIL  reviewer text must stay data"; fail=$((fail+1))
+fi
+
+# R2: the start event names the commit and branch the lane began on; either is omitted
+# when it does not exist, and the dispatch still works.
+mr_git() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -C "$@"; }
+mr_explore() { # mr_explore DIR -> the start record it logged
+  CHARLES_STATE_DIR="$BOX/mr-state" bash "$RUN_SH" --dir "$1" --lane explore --engine claude --timeout 10 "t" >/dev/null 2>&1
+  jq -c 'select(.event == "start")' "$1/.charles/dispatches.jsonl" | tail -1
+}
+MG="$BOX/mr-git"; mkdir -p "$MG"
+mr_git "$MG" init -q -b main; mr_git "$MG" config user.name tester; mr_git "$MG" config user.email tester@example.invalid
+mr_empty="$(mr_explore "$MG")"
+mr_git "$MG" commit -q --allow-empty -m init; mr_sha="$(mr_git "$MG" rev-parse HEAD)"
+mr_onbranch="$(mr_explore "$MG")"
+mr_git "$MG" checkout -q --detach; mr_detached="$(mr_explore "$MG")"
+MN="$BOX/mr-nogit"; mkdir -p "$MN"; mr_nogit="$(mr_explore "$MN")"
+if jq -e --arg s "$mr_sha" '.head == $s and .branch == "main"' <<<"$mr_onbranch" >/dev/null \
+  && jq -e --arg s "$mr_sha" '.head == $s and (has("branch") | not)' <<<"$mr_detached" >/dev/null \
+  && jq -e '.event == "start" and (has("head") | not) and (has("branch") | not)' <<<"$mr_empty" >/dev/null \
+  && jq -e '.event == "start" and (has("head") | not) and (has("branch") | not)' <<<"$mr_nogit" >/dev/null; then
+  echo "  PASS  start event records head and branch, and omits them when detached, uncommitted or outside git"; pass=$((pass+1))
+else
+  echo "  FAIL  start event head/branch wrong: branch=$mr_onbranch detached=$mr_detached empty=$mr_empty nogit=$mr_nogit"; fail=$((fail+1))
+fi
+
+# R5: green.sh appends a green event, never changes its own output or exit code, and
+# leaves no new untracked .charles folder in a repo that does not ignore it.
+mr_green() { # mr_green DIR CMD -> sets mr_g_out, mr_g_rc
+  printf 'green = "%s"\n' "$2" > "$1/.charles.toml"
+  mr_g_out="$(bash "$GREEN" "$1" 2>&1)"; mr_g_rc=$?
+}
+mr_last_green() { jq -c 'select(.event == "green")' "$1/.charles/dispatches.jsonl" 2>/dev/null | tail -1; }
+MGR="$BOX/mr-green"; mkdir -p "$MGR/.charles"
+mr_git "$MGR" init -q; mr_git "$MGR" config user.name tester; mr_git "$MGR" config user.email tester@example.invalid
+printf 'x\n' > "$MGR/f"; mr_git "$MGR" add f; mr_git "$MGR" commit -qm init
+printf 'green = "echo hi; exit 3"\n' > "$MGR/.charles.toml"; mr_git "$MGR" add .charles.toml; mr_git "$MGR" commit -qm toml
+mr_green "$MGR" 'echo hi; exit 3'; mr_gr="$(mr_last_green "$MGR")"; mr_gout1="$mr_g_out"; mr_grc1=$mr_g_rc
+printf 'y\n' >> "$MGR/f"; mr_green "$MGR" 'true'; mr_gr2="$(mr_last_green "$MGR")"
+if [ "$mr_grc1" = 3 ] && grep -qF 'RED (exit 3)' <<<"$mr_gout1" \
+  && jq -e --arg h "$(mr_git "$MGR" rev-parse HEAD)" --arg d "$MGR" \
+       '.rc == 3 and .head == $h and .dirty == false and .dir == $d and (.secs | type == "number") and (.ts | test("^[0-9]{4}-"))' <<<"$mr_gr" >/dev/null \
+  && jq -e '.rc == 0 and .dirty == true' <<<"$mr_gr2" >/dev/null; then
+  echo "  PASS  green.sh appends a green event with rc, head, dirty, dir and secs"; pass=$((pass+1))
+else
+  echo "  FAIL  green.sh green event wrong (rc=$mr_grc1): $mr_gr / $mr_gr2"; fail=$((fail+1))
+fi
+MGN="$BOX/mr-green-bare"; mkdir -p "$MGN"; mr_git "$MGN" init -q
+mr_green "$MGN" 'true'
+MGI="$BOX/mr-green-ign"; mkdir -p "$MGI"; mr_git "$MGI" init -q; printf '.charles/\n' > "$MGI/.gitignore"
+mr_green "$MGI" 'true'
+if [ ! -e "$MGN/.charles" ] && [ -n "$(mr_last_green "$MGI")" ]; then
+  echo "  PASS  green.sh creates .charles only where it is ignored"; pass=$((pass+1))
+else
+  echo "  FAIL  green.sh must not create an unignored .charles (bare: $(ls -A "$MGN"), ignored: $(mr_last_green "$MGI"))"; fail=$((fail+1))
+fi
+MGF="$BOX/mr-green-fail"; mkdir -p "$MGF/.charles/dispatches.jsonl"
+mr_green "$MGF" 'echo out; exit 4'
+if [ "$mr_g_rc" = 4 ] && [ "$mr_g_out" = "green.sh: echo out; exit 4
+out
+RED (exit 4) — \`echo out; exit 4\` failed" ]; then
+  echo "  PASS  a failed green-event write changes neither green.sh's output nor its exit code"; pass=$((pass+1))
+else
+  echo "  FAIL  a failed write changed green.sh's behaviour (rc=$mr_g_rc): $mr_g_out"; fail=$((fail+1))
+fi
+# every reader ignores a green event sitting among real records
+TG="$BOX/mr-readers"; make_unsourced_repo "$TG"; tg_now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+{ printf '{"ts":"%s","event":"start","lane":"implement","engine":"luna","run":"g-impl","dir":"%s","task":"t"}\n' "$tg_now" "$TG"
+  printf '{"ts":"%s","event":"green","rc":0,"head":"abc","dirty":false,"dir":"%s","secs":1}\n' "$tg_now" "$TG"
+  printf '{"ts":"%s","event":"end","lane":"implement","engine":"luna","model":"m","rc":0,"run":"g-impl","dir":"%s","task":"t"}\n' "$tg_now" "$TG"
+  printf '{"ts":"%s","event":"green","rc":1,"head":"abc","dirty":true,"dir":"%s","secs":1}\n' "$tg_now" "$TG"
+} > "$TG/.charles/dispatches.jsonl"
+tg_bad=""
+bash "$VR" "$TG" --run g-impl >/dev/null 2>&1 || tg_bad="$tg_bad verify-receipt"
+tg_ls="$(CHARLES_STATE_DIR="$TG/state" bash "$LS" --dir "$TG" g-impl 2>&1)"
+grep -qE 'not recorded|names no runs' <<<"$tg_ls" && tg_bad="$tg_bad lane-status"
+tg_fs="$(CHARLES_STATE_DIR="$TG/state" bash "$FS" "$TG" 2>&1)"
+grep -q 'never reviewed' <<<"$tg_fs" || tg_bad="$tg_bad flow-status"
+grep -qiE 'FAILED|orphan' <<<"$tg_fs" && tg_bad="$tg_bad flow-status-noise"
+CHARLES_STATE_DIR="$TG/state" bash "$US" "$TG" >/dev/null 2>&1 || tg_bad="$tg_bad unsourced"
+if [ -z "$tg_bad" ]; then
+  echo "  PASS  receipt readers ignore a green event"; pass=$((pass+1))
+else
+  echo "  FAIL  a green event disturbed:$tg_bad"; fail=$((fail+1))
+fi
 # A worktree implementer: codex-run logs the start in the worktree and mirrors it
 # to the main checkout; the end must reach the main log too, exactly once.
 WTM="$BOX/wt-main"; WTL="$BOX/wt-lane"; wt_run="20260101-000000-1-implement"
@@ -6867,6 +7053,113 @@ ship_new g5; pr_set '.statusCheckRollup += [{"__typename":"CheckRun","status":"C
 ship_new g6; echo 1 > "$S/head_flip"; ship_case "--check holds when the head moves" "HOLD: head moved" 1 --check
 ship_new g7; CHARLES_NO_TASKS=1 bash "$RS" item "$S/repo" --run "$RUNID" BLOCKED-HUMAN "need a key" >/dev/null 2>&1; ship_case "open BLOCKED-HUMAN item holds" "HOLD: open item: BLOCKED-HUMAN" 1
 ship_new g8; sed -i 's/^- flow: feature/- flow: ops/' "$RUNMD"; ship_case "ops flow holds" "HOLD: flow is ops" 1
+
+# --- mission record, mission.sh and close (R6, R7, R8) ------------------------
+MS="$(cd "$(dirname "$0")/.." && pwd)/scripts/mission.sh"
+MM="$BOX/mm"; mkdir -p "$MM/docs/specs"; mr_git "$MM" init -q -b feat; mr_git "$MM" config user.name tester; mr_git "$MM" config user.email tester@example.invalid
+printf '# plan\n' > "$MM/docs/specs/p.md"
+mm_run() { # mm_run ID PROOF [SHIP] -> RUN.md for a closed run started 2026-01-01T00:00:00Z
+  mkdir -p "$MM/.charles/runs/$1"
+  { printf '# Run %s\n\n- flow: feature\n- goal: ship $(touch %s/pwned) it\n- spec: docs/specs/p.md\n- started: 2026-01-01T00:00:00Z\n- repo: %s\n\n## Phases\n\n' "$1" "$MM" "$MM"
+    printf -- '- [00:10Z] implement\n  ```\nok\n  ```\n- [00:20Z] review\n  ```\n%s\n  ```\n' "$2"
+    [ -z "${3:-}" ] || printf -- '- [00:30Z] ship\n  ```\n%s\n  ```\n' "$3"
+    printf '\n## Open items\n\n## Rollback\n\n## Outcome\n\ndone\n\nclosed: 2026-01-01T01:00:00Z\n'; } > "$MM/.charles/runs/$1/RUN.md"
+}
+mm_log() { # mm_log RUNID -> a plausible log for that run
+  local r="$1" f="$MM/.charles/dispatches.jsonl" impl="$1-implement" rev="$1-review" st
+  st="$(jq -nc --arg r "$r" --arg d "$MM" --arg i "$impl" '{ts:"2026-01-01T00:02:00Z",event:"start",lane:"implement",engine:"claude",run:$i,dir:$d,task:"t",head:"aaaa111",branch:"feat",flow_run_id:$r,req:["R1","R2"]}')"
+  { printf '{"ts":"2025-12-31T23:00:00Z","event":"green","rc":1,"head":"old","dirty":false,"dir":"%s","secs":1}\n' "$MM"
+    printf '%s\n%s\n' "$st" "$st"
+    printf '{"ts":"2026-01-01T00:08:00Z","event":"end","lane":"implement","engine":"claude","run":"%s","dir":"%s","task":"t","flow_run_id":"%s","model":"sonnet","rc":0}\n' "$impl" "$MM" "$r"
+    printf '{"ts":"2026-01-01T00:09:00Z","event":"green","rc":0,"head":"bbbb222","dirty":false,"dir":"%s","secs":3}\n' "$MM"
+    printf '{"ts":"2026-01-01T00:09:30Z","event":"green","rc":7,"head":"x","dirty":false,"dir":"/elsewhere","secs":3}\n'
+    printf '{"ts":"2026-01-01T00:15:00Z","event":"start","lane":"review","engine":"review","run":"%s","dir":"%s","task":"t","flow_run_id":"%s"}\n' "$rev" "$MM" "$r"
+    printf '{"ts":"2026-01-01T00:20:00Z","event":"end","lane":"review","engine":"claude","run":"%s","dir":"%s","task":"t","flow_run_id":"%s","model":"opus","rc":0,"review":{"verdict":"GAPS FOUND","findings":[]}}\n' "$rev" "$MM" "$r"
+    printf '{"ts":"2026-01-01T00:20"\n'
+    printf '{"ts":"2026-01-01T02:00:00Z","event":"green","rc":9,"head":"late","dirty":false,"dir":"%s","secs":1}\n' "$MM"; } > "$f"
+}
+mm_rm() { mission_out="$(bash "$MS" "$MM" "$@" 2>&1)"; mission_rc=$?; }
+mm_json() { jq -c "$1" "$MM/.charles/runs/$2/mission.json"; }
+mm_id=20260101-000000-feature-1
+mm_run "$mm_id" '2 proven, 1 dropped; open: 0' $'pr: https://example.invalid/pr/5\nhead: abc\nmerge commit: cafe123\nrevert: git revert cafe123'
+mm_log "$mm_id"
+mm_rm; mm_a="$(cat "$MM/.charles/runs/$mm_id/mission.json")"; mm_rm --run "$mm_id"; mm_b="$(cat "$MM/.charles/runs/$mm_id/mission.json")"
+if [ "$mission_rc" -eq 0 ] && [ "$mission_out" = "mission $mm_id: complete" ] && [ "$mm_a" = "$mm_b" ] \
+  && jq -e --arg s "$(sha256sum "$MM/docs/specs/p.md" | cut -d' ' -f1)" '
+       .state == "closed" and .reopened == 0 and .flow == "feature" and .spec_sha256 == $s and .req == ["R1","R2"]
+       and .base == "aaaa111" and .branch == "feat" and (.lanes | length) == 2
+       and .lanes[0].minutes == 6 and .lanes[0].model == "sonnet" and .lanes[0].rc == 0 and .lanes[1].lane == "review"
+       and .reviews == [{"verdict":"GAPS FOUND","findings":[]}] and .proven == 2 and .dropped == 1 and .open == 0
+       and .green.rc == 0 and .green.head == "bbbb222"
+       and .pr == "https://example.invalid/pr/5" and .merge_commit == "cafe123" and .missing == []
+       and (.goal | startswith("ship $(touch"))' <<<"$mm_a" >/dev/null && [ ! -e "$MM/pwned" ]; then
+  echo "  PASS  mission.sh writes the full record once per lane, matches green by dir and time, and is byte-identical on a re-run"; pass=$((pass+1))
+else
+  echo "  FAIL  mission.sh record wrong (rc=$mission_rc): $mission_out"; printf '%s\n' "$mm_a" | head -60; fail=$((fail+1))
+fi
+# an old-style proof, no ship phase and no log: unknown values are null and named
+mm_old=20260102-000000-feature-2
+mm_run "$mm_old" 'clean; open: 2'; rm -f "$MM/.charles/dispatches.jsonl"; mm_rm
+if [ "$mission_out" = "mission $mm_old: missing req base branch lanes reviews proven dropped green pr merge_commit" ] \
+  && jq -e '.open == 2 and .proven == null and .dropped == null and .green == null and .lanes == null and .reviews == null' "$MM/.charles/runs/$mm_old/mission.json" >/dev/null; then
+  echo "  PASS  mission.sh names unknown values in missing and never guesses (old-style proof, no log)"; pass=$((pass+1))
+else
+  echo "  FAIL  mission.sh missing list wrong: $mission_out"; fail=$((fail+1))
+fi
+# a run still open, reopened once, with a lane that never ended and a later review nobody captured
+mm_open=20260102-120000-feature-2b
+mm_run "$mm_open" '0 proven, 0 dropped; open: 0'; mm_log "$mm_open"
+sed -i 's/^## Outcome$/## Previous outcome (superseded by reopen 2026-01-01T02:00:00Z)/' "$MM/.charles/runs/$mm_open/RUN.md"
+jq -nc --arg r "$mm_open" --arg d "$MM" '{ts:"2026-01-01T03:00:00Z",event:"end",lane:"review",run:"late-review",dir:$d,flow_run_id:$r,rc:0},
+  {ts:"2026-01-01T03:10:00Z",event:"start",lane:"implement",run:"dead",dir:$d,flow_run_id:$r}' >> "$MM/.charles/dispatches.jsonl"
+mm_rm --run "$mm_open"
+if [ "$mission_out" = "mission $mm_open: missing reviews pr merge_commit" ] \
+  && jq -e '.state == "open" and .reopened == 1 and (.reviews | length) == 1 and (.lanes[] | select(.run == "dead") | .end == null and .minutes == null)' \
+       "$MM/.charles/runs/$mm_open/mission.json" >/dev/null; then
+  echo "  PASS  mission.sh reports an open reopened run, a lane with no end, and a review with no findings captured"; pass=$((pass+1))
+else
+  echo "  FAIL  open run record wrong: $mission_out"; fail=$((fail+1))
+fi
+# R7: with no ship phase, gh is asked for the branch's PRs and a PR counts only when it is the one made after the run began
+mm_gh_run=20260103-000000-feature-3
+mm_run "$mm_gh_run" '1 proven, 0 dropped; open: 0'; mm_log "$mm_gh_run"
+mkdir -p "$BOX/mm-bin"
+mm_gh() { # mm_gh JSON|fail|hang -> [pr, merge_commit] mission.sh finds with that gh
+  printf '#!/usr/bin/env bash\necho "$*" > "%s/gh.args"\ncase "%s" in fail) exit 1 ;; hang) exec sleep 30 ;; *) printf "%%s" '"'"'%s'"'"' ;; esac\n' "$BOX" "$(case "$1" in fail|hang) printf %s "$1" ;; *) printf json ;; esac)" "$1" > "$BOX/mm-bin/gh"
+  chmod +x "$BOX/mm-bin/gh"; rm -f "$BOX/gh.args"
+  mission_out="$(PATH="$BOX/mm-bin:$PATH" bash "$MS" "$MM" --run "$mm_gh_run" 2>&1)"
+  mm_json '[.pr, .merge_commit]' "$mm_gh_run"
+}
+mm_one='[{"url":"https://example.invalid/pr/9","createdAt":"2026-01-01T00:30:00Z","mergeCommit":{"oid":"beef456"}},{"url":"https://example.invalid/pr/1","createdAt":"2025-06-01T00:00:00Z","mergeCommit":null}]'
+mm_two='[{"url":"u1","createdAt":"2026-01-01T00:30:00Z","mergeCommit":null},{"url":"u2","createdAt":"2026-01-01T00:40:00Z","mergeCommit":null}]'
+mm_r_one="$(mm_gh "$mm_one")"; mm_args="$(cat "$BOX/gh.args")"
+mm_r_two="$(mm_gh "$mm_two")"; mm_r_fail="$(mm_gh fail)"; mm_t0=$SECONDS; mm_r_hang="$(mm_gh hang)"; mm_hang_secs=$((SECONDS - mm_t0))
+if [ "$mm_r_one" = '["https://example.invalid/pr/9","beef456"]' ] && grep -qF -- '--head feat' <<<"$mm_args" && grep -qF -- '--state all' <<<"$mm_args" \
+  && [ "$mm_r_two" = '[null,null]' ] && [ "$mm_r_fail" = '[null,null]' ] && [ "$mm_r_hang" = '[null,null]' ] && [ "$mm_hang_secs" -lt 15 ]; then
+  echo "  PASS  mission.sh takes the one PR made after the run began; two, none, a failing or a hung gh leave null"; pass=$((pass+1))
+else
+  echo "  FAIL  gh lookup wrong: one=$mm_r_one two=$mm_r_two fail=$mm_r_fail hang=$mm_r_hang (${mm_hang_secs}s) args=$mm_args"; fail=$((fail+1))
+fi
+# R8: close writes the record and prints its line; a missing or failing mission.sh changes nothing else
+mm_close() { # mm_close ok|missing|fail -> close in a fresh repo using a copy of the scripts
+  local c="$BOX/mm-close-$1" sd="$BOX/mm-scripts-$1"
+  rm -rf "$c" "$sd"; mkdir -p "$c"; cp -r "$(dirname "$MS")" "$sd"
+  mr_git "$c" init -q; mr_git "$c" config user.name t; mr_git "$c" config user.email t@example.invalid
+  case "$1" in missing) rm -f "$sd/mission.sh" ;; fail) printf '#!/usr/bin/env bash\necho boom >&2\nexit 9\n' > "$sd/mission.sh" ;; esac
+  CHARLES_NO_TASKS=1 bash "$sd/run-state.sh" init "$c" feature "close goal" >/dev/null 2>&1
+  mm_close_out="$(CHARLES_NO_TASKS=1 bash "$sd/run-state.sh" close "$c" "done" --force 2>&1)"; mm_close_rc=$?
+  mm_close_dir="$c"
+}
+mm_close ok; mm_ok_out="$mm_close_out"; mm_ok_rc=$mm_close_rc; mm_ok_file="$(ls "$mm_close_dir"/.charles/runs/*/mission.json 2>/dev/null)"
+mm_close missing; mm_miss_out="$mm_close_out"; mm_miss_rc=$mm_close_rc
+mm_close fail; mm_fail_out="$mm_close_out"; mm_fail_rc=$mm_close_rc
+if [ "$mm_ok_rc" -eq 0 ] && [ -n "$mm_ok_file" ] && grep -q '^mission .*: missing ' <<<"$mm_ok_out" && grep -q '^closed run: ' <<<"$mm_ok_out" \
+  && [ "$mm_miss_rc" -eq 0 ] && grep -q '^closed run: ' <<<"$mm_miss_out" && ! grep -q '^mission ' <<<"$mm_miss_out" \
+  && [ "$mm_fail_rc" -eq 0 ] && grep -q '^closed run: ' <<<"$mm_fail_out" && ! grep -q 'boom' <<<"$mm_fail_out"; then
+  echo "  PASS  close writes the mission record and prints its line, and survives a missing or failing mission.sh"; pass=$((pass+1))
+else
+  echo "  FAIL  close and mission.sh: ok=$mm_ok_rc/$mm_ok_out miss=$mm_miss_rc/$mm_miss_out fail=$mm_fail_rc/$mm_fail_out"; fail=$((fail+1))
+fi
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

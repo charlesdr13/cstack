@@ -63,3 +63,13 @@ write "None."
 
 Your final message is the return value: the five sections and the verdict, each
 finding's prefix intact, no preamble, no summary of the diff.
+
+Then, as the very last thing in the report, one fenced `json` block restating the
+verdict and every finding for a script to read (an empty list when there are none):
+
+```json
+{"verdict":"SATISFIES PLAN|GAPS FOUND|CANNOT TELL","findings":[{"severity":"Critical|Required|Nit","title":"...","file":"...","repro":"..."}]}
+```
+
+Use one verdict and one severity per finding, exactly as spelled above; `repro` is
+the finding's `Repro:` command, or "none".
