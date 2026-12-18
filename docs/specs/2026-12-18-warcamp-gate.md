@@ -73,9 +73,10 @@ basename of the run root. Files: `agent.md` (required), `lessons.md` and `rank` 
   route is as expected. It needs a Claude login, so the selftest doesn't run it.
 - **R7** `warcamp push <dir> --title <t> --body-file <f>` (installed on PATH beside
   `codex-run`) uses the open run whose review graded `<dir>` last. Its soldiers are those with an
-  implement end in that run, in `<dir>`, or on the branch, in any run, because the push sends every
-  commit on it. So does a soldier on another branch when the two share a commit that is neither on the
-  default branch nor where that soldier started. Ends with rc 1-124 changed nothing and don't count; a
+  implement end in that run, in `<dir>` in any run, or in any folder where a commit of this push was
+  made. Each worktree's HEAD log says what was committed in it. A commit in none of them (rebased,
+  cherry-picked, its folder removed) is refused; commits the remote branch already has are not looked
+  at. Ends with rc 1-124 changed nothing and don't count; a
   lane with no end does. It refuses, with one reason
   line and exit 1, when: there is no such run or no soldier; the tree isn't clean; HEAD is detached or on the default branch; `origin` can't
   be fetched; the review isn't passed (R8); or the lowest rank among the soldiers doesn't allow
@@ -88,8 +89,9 @@ basename of the run root. Files: `agent.md` (required), `lessons.md` and `rank` 
   `open: 0`, no `CANNOT TELL`, as many reviewer-lane receipts as review phases), moved to one
   function in `run-common.sh` that both call. `ship.sh`'s messages and results don't change.
   `warcamp push` also refuses when the run's last review graded another folder or branch, hasn't
-  finished or isn't recorded, when a soldier lane of this run or folder has no end in the log, and when
-  one ended, or its branch was merged in, after the last review started. Only phase lines that
+  finished or isn't recorded, when a soldier lane of this run or folder has no end in the log or ended
+  after the last review started, and when a commit is neither in the reviewed HEAD's history nor made in
+  `<dir>` after that review started. Only phase lines that
   `run-state.sh` writes count as reviews, in `ship.sh` too. Inline fixes by the orchestrator after the review stay allowed, as in the flow today.
 - **R9** Deploying paths are judged on every path in the diff (`--no-renames`) from the merge
   base with the freshly fetched default branch to the checked sha. Always deploying:
@@ -118,9 +120,10 @@ Changed after the review (round 1), all in the rules above or here:
   there and run things outside. Claude's own proxy sockets live in a per-lane `~/.cache/wc.*`.
   `allowAllUnixSockets` stays on: the socket filter can't be installed on some Ubuntu versions.
 
-Changed after round 2, in R7 and R8: stacked and merged branches, the review's branch, what counts as a
-recorded review, timeouts. Known limit: a soldier's branch that was deleted or renamed, or a
-cherry-pick from it, isn't traced.
+Changed after rounds 2 and 3, in R7 and R8: the review's branch, what counts as a recorded review,
+timeouts, and who made a commit. Branch names and shared history proved the wrong question twice, so the
+gate now reads where each commit was made. Known limit: work copied as files (`merge --squash`,
+`reset --soft`, a patch) counts as made where it was committed.
 
 merge: hold it controls what agents may push, so the owner sees the escape test first
 

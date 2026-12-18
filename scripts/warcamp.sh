@@ -64,31 +64,27 @@ BASE="$(g rev-parse --verify -q 'FETCH_HEAD^{commit}')" || refuse "cannot fetch 
 
 # ---- the review (shared reading with ship.sh), and no soldier work it did not see ---------------
 why="$(charles_review_passed "$RUNMD" "$ROOT" "$RUN")" || refuse "$why"
-# Soldier work counts from this run, and from any run in this folder or on this branch: the push sends
-# every commit on it. By position in the append-only log, not by timestamp. rc 125 and up, or no end at
-# all, may have changed the tree (see soldier-lane.sh). A killed lane's end has no branch: its start does.
+# Soldier work counts from this run and from any run in this folder; other folders come in below, by commit.
+# By position in the append-only log, not by timestamp. rc 125 and up, or no end at all, may have changed
+# the tree (see soldier-lane.sh).
 # shortcut: a reused folder keeps its old soldiers, so a past rookie blocks it; use a fresh worktree per run
 facts="$(jq -cnR --arg r "$RUN" --arg d "$DIR" --arg b "$BRANCH" '
   def soldier: (.soldier // "") != "";
-  def mine: .flow_run_id == $r or (soldier and (.dir == $d or .branch == $b));
-  [inputs | fromjson? | select(type == "object")] as $raw
-  | ($raw | map(select(.event == "start" and soldier)) | INDEX(.run)) as $st
-  | ($raw | map(if .event == "end" and soldier then ($st[.run // ""] // {}) + . else . end)) as $all
+  [inputs | fromjson? | select(type == "object")] as $all
   | ($all | map(select(.event == "end") | .run)) as $ended
   | def dead: .event == "start" and soldier and (.run as $x | any($ended[]; . == $x) | not);
     def worked: dead or (.event == "end" and soldier and ((.rc // 143) | . == 0 or . >= 125));
-  ($all | map(select(mine))) as $L
+  ($all | map(select(.flow_run_id == $r or (soldier and .dir == $d)))) as $L
   | ($L | map(.event == "start" and .lane == "review" and .flow_run_id == $r) | rindex(true)) as $i
-  | ($L | map(select(worked) | .soldier) | unique) as $S
-  | {soldiers: $S, review_head: ($L[$i // 0].head // ""),
-     others: ($all | map(select(worked and (mine | not) and (.branch // "") != "") | [.soldier, .branch, .head // ""]) | unique),
+  | {soldiers: ($L | map(select(worked) | .soldier) | unique),
+     worked: ($all | map(select(worked) | [.soldier, .dir]) | unique),
+     review_head: ($L[$i // 0].head // ""), review_at: ($L[$i // 0].ts | fromdateiso8601? // 9e15),
      reviews: ($L | map(select(.event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r) | .run) | unique | length),
      why: (if $i == null or $L[$i].dir != $d then "the last review of run \($r) graded another folder: review \($d)"
        elif $L[$i].branch != $b then "the last review graded another branch: review \($b)"
        elif any($L[$i:][]; .event == "end" and .rc == 0 and .run == $L[$i].run) | not then "the last review has not finished: review again"
        elif any($L[]; dead and (.flow_run_id == $r or .dir == $d)) then "a soldier lane is running, or died without an end in the log: start a new run in a new worktree if it is dead"
        elif any($L[$i + 1:][]; worked) then "a soldier lane ended after the last review started: review again"
-       elif $S == [] then "no soldier lane in run \($r)"
        else "" end)}' "$LOG" 2>/dev/null)"
 [ -n "$facts" ] || refuse "cannot read $LOG"
 mapfile -t SOLDIERS < <(jq -r '.soldiers[]' <<<"$facts")
@@ -96,18 +92,38 @@ why="$(jq -r .why <<<"$facts")"; [ -z "$why" ] || refuse "$why"
 # a finished review nobody recorded may hold findings
 [ "$(jq -r .reviews <<<"$facts")" -eq "$(charles_review_count "$RUNMD")" ] || refuse "a finished review is not recorded in run $RUN: record each one"
 
-# A branch cut from a soldier's branch, or one it was merged into, carries that soldier's commits too:
-# the two share a commit that is neither on the default branch nor where the soldier started.
-# shortcut: needs the soldier's branch to exist; a deleted or renamed one, or a cherry-pick, isn't traced
-anc() { g merge-base --is-ancestor "$1" "$2" 2>/dev/null; }
-while IFS=$'\t' read -r s b h; do
-  tip="$(g rev-parse --verify -q "refs/heads/$b^{commit}")" || continue
-  for m in $(g merge-base --all "$tip" "$SHA"); do
-    ! anc "$m" "$BASE" && ! anc "$m" "$h" || continue
-    anc "$m" "$(jq -r .review_head <<<"$facts")" || refuse "commits from $b ($s) came in after the last review started: review again"
-    [[ " ${SOLDIERS[*]} " == *" $s "* ]] || SOLDIERS+=("$s")
-  done
-done < <(jq -r '.others[] | @tsv' <<<"$facts")
+# ---- who made each commit this push sends, and did the review see it -------------------------------
+# Each worktree's HEAD log says what was committed in it, so a commit leads to a folder and its soldiers,
+# whatever happened to the branches since. A rebase or cherry-pick copies commits, so it leads nowhere.
+# shortcut: work copied as files (merge --squash, reset --soft, a patch) counts as made where it was committed
+while IFS= read -r w; do
+  f="$(g -C "$w" rev-parse --path-format=absolute --git-path logs/HEAD 2>/dev/null)" && [ -r "$f" ] || continue
+  W="$w" awk -F'\t' '$2 ~ /^commit( \((initial|amend|merge)\))?: / || ($2 ~ /^(merge|pull)/ && $2 !~ /: Fast-forward$/) {
+    n = split($1, a, " "); print a[2] "\t" a[n-1] "\t" ($2 ~ /^commit \(amend\)/ ? a[1] : "") "\t" ENVIRON["W"] }' "$f"
+done < <(g worktree list --porcelain | sed -n 's/^worktree //p') > "$TMP/made"
+# commits the remote branch already has are not sent by this push
+SENT=""; ! g fetch -q origin "refs/heads/$BRANCH" 2>/dev/null || SENT="$(g rev-parse --verify -q 'FETCH_HEAD^{commit}')"
+RH="$(jq -r .review_head <<<"$facts")"
+g rev-list "$SHA" "^$BASE" ${SENT:+"^$SENT"} > "$TMP/out" || refuse "cannot list the commits"
+{ [ -n "$RH" ] && g rev-list "$SHA" "^$BASE" ${SENT:+"^$SENT"} "^$RH" > "$TMP/unseen" 2>/dev/null; } || cp "$TMP/out" "$TMP/unseen"
+# an unseen commit is fine only as a fix made in this folder after the review started
+D="$DIR" AT="$(jq -r .review_at <<<"$facts")" awk -F'\t' '
+  function follow(c,  i) { if (c in done) return; done[c]
+    if (!(c in n)) { print "unknown\t" c; return }
+    for (i = 1; i <= n[c]; i++) { print "folder\t" dir[c, i]; if (from[c, i] != "") follow(from[c, i]) } }
+  FILENAME == ARGV[1] { i = ++n[$1]; at[$1, i] = $2; from[$1, i] = $3; dir[$1, i] = $4; next }
+  FILENAME == ARGV[2] { unseen[$1]; next }
+  { follow($1); ok = !($1 in unseen) || !($1 in n)
+    for (i = 1; i <= n[$1] && !ok; i++) ok = dir[$1, i] == ENVIRON["D"] && at[$1, i] + 0 >= ENVIRON["AT"] + 0
+    if (!ok) print "late\t" $1 }' "$TMP/made" "$TMP/unseen" "$TMP/out" | sort -u > "$TMP/trace" || refuse "cannot trace the commits"
+c="$(awk -F'\t' '$1 == "unknown" { print substr($2, 1, 12); exit }' "$TMP/trace")"
+[ -z "$c" ] || refuse "cannot tell who made commit $c: it was rebased or cherry-picked, or its folder is gone. Undo that (git reflog) and use git merge"
+c="$(awk -F'\t' '$1 == "late" { print substr($2, 1, 12); exit }' "$TMP/trace")"
+[ -z "$c" ] || refuse "commit $c came in after the last review started: review again"
+while IFS=$'\t' read -r s w; do
+  grep -qxF "folder"$'\t'"$(realpath -m -- "$w")" "$TMP/trace" && [[ " ${SOLDIERS[*]-} " != *" $s "* ]] && SOLDIERS+=("$s")
+done < <(jq -r '.worked[] | @tsv' <<<"$facts")
+[ "${#SOLDIERS[@]}" -gt 0 ] || refuse "no soldier made this work (run $RUN)"
 
 # ---- rank ---------------------------------------------------------------------------------------
 low=3; who=""

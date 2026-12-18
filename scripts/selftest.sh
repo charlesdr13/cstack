@@ -7441,7 +7441,7 @@ sl_git -C "$W/proj" checkout -q --detach; sl_git -C "$W/wt" checkout -q main; wc
 printf 'dirty\n' > "$W/wt/junk.txt"; wc_push
 { [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"not clean"* ]]; }; wc_t "an unclean tree is refused" $?
 wc_new nosoldier sergeant; sed -i '/"soldier"/d' "$W/proj/.charles/dispatches.jsonl"; wc_push
-{ [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"no soldier"* ]]; }; wc_t "a run without a soldier lane is refused" $?
+{ [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"no soldier made this work"* ]]; }; wc_t "a run without a soldier lane is refused" $?
 
 wc_new tworuns sergeant; wc_commit src/api.txt; cp -r "$W/proj/.charles/runs/r1" "$W/proj/.charles/runs/r2"; wc_push
 [ "$wc_rc" -eq 0 ]; wc_t "another open run in the repo does not block the push" $?
@@ -7458,8 +7458,8 @@ wc_new twotrees sergeant; wc_commit src/api.txt; wc_add start review rv2 r1 '{di
 wc_no "a later review of another folder does not cover this one" "graded another folder"
 wc_new closed sergeant; wc_commit src/api.txt; printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; wc_no "a closed run's review is refused" "no open run"
 
-# the lowest rank decides: a second soldier beside sergeant rex, seen by run, by folder, or by branch
-for wc_c in 'run|r1|{dir:"/other/wt"}' 'folder|r0|{}' 'branch|r0|{dir:"/other/wt",branch:"feat"}'; do
+# the lowest rank decides: a second soldier beside sergeant rex, seen by run or by folder
+for wc_c in 'run|r1|{dir:"/other/wt"}' 'folder|r0|{}'; do
   IFS='|' read -r wc_by wc_run wc_x <<<"$wc_c"
   wc_new "low-$wc_by" sergeant; wc_commit src/api.txt; mkdir -p "$W/wh/proj/noob"; echo rookie > "$W/wh/proj/noob/rank"
   { wc_ev end implement im0 "$wc_run" "{soldier:\"noob\",rc:0} + $wc_x"; cat "$W/proj/.charles/dispatches.jsonl"; } > "$W/l" && cp "$W/l" "$W/proj/.charles/dispatches.jsonl"
@@ -7471,26 +7471,52 @@ wc_new running sergeant; wc_commit src/api.txt; wc_add start implement im2 r1 '{
 wc_new failed sergeant; wc_commit src/api.txt; wc_add start implement im2 r1 '{soldier:"rex"}'; wc_add end implement im2 r1 '{soldier:"rex",rc:3}'; wc_push
 [ "$wc_rc" -eq 0 ]; wc_t "a soldier lane that failed and changed nothing does not block the push" $?
 
-# a soldier's commits are found by where they are, not only by the branch name
-wc_other() { # wc_other RUN X: noob, a rookie, worked on branch old in another folder before rex did
-  mkdir -p "$W/wh/proj/noob"; echo rookie > "$W/wh/proj/noob/rank"
-  { wc_ev start implement "$1" r0 "{soldier:\"noob\",dir:\"/other/wt\",branch:\"old\",head:\"$wc_h\"}"
-    [ -z "${2:-}" ] || wc_ev end implement "$1" r0 "{soldier:\"noob\",dir:\"/other/wt\"} + $2 | del(.branch)"
+# every commit leads to the folder it was made in, and to that folder's soldiers
+wc_old() { # wc_old RANK RUN END: noob works in folder oldwt, on branch old
+  mkdir -p "$W/wh/proj/noob"; echo "$1" > "$W/wh/proj/noob/rank"
+  sl_git -C "$W/proj" worktree add -q -b old "$W/oldwt"; wc_oldc r1
+  { wc_ev start implement im0 "$2" "{soldier:\"noob\",dir:\"$W/oldwt\",branch:\"old\"}"
+    [ -z "$3" ] || wc_ev end implement im0 "$2" "{soldier:\"noob\",dir:\"$W/oldwt\"} + $3 | del(.branch)"
     cat "$W/proj/.charles/dispatches.jsonl"; } > "$W/l" && cp "$W/l" "$W/proj/.charles/dispatches.jsonl"
 }
+wc_oldc() { echo "$1" > "$W/oldwt/$1.txt"; sl_git -C "$W/oldwt" add -A; sl_git -C "$W/oldwt" commit -qm "$1"; }
+wc_merge() { sl_git -C "$W/wt" merge -q --no-edit "$@"; }
 wc_review() { wc_add start review "$1" r1 "{head:\"$(sl_git -C "$W/wt" rev-parse HEAD)\"}"; wc_add end review "$1" r1 '{rc:0}'
   sed -i 's/^## Open items/- [00:30Z] review\n  ```\n  0 proven, 0 dropped; open: 0\n  ```\n\n&/' "$W/proj/.charles/runs/r1/RUN.md"; }
+wc_yes() { wc_push; [ "$wc_rc" -eq 0 ]; wc_t "$1" $?; [ "$wc_rc" -eq 0 ] || echo "        $wc_out"; }
 for wc_c in 'ended|{rc:0}' 'killed|{rc:143,wrapper_death:true}' 'died|'; do
-  wc_new "stacked-${wc_c%%|*}" sergeant; wc_h="$(sl_git -C "$W/wt" rev-parse HEAD)"
-  wc_commit src/rookie.txt; sl_git -C "$W/proj" branch old "$(sl_git -C "$W/wt" rev-parse HEAD)"; wc_commit src/api.txt; wc_other im0 "${wc_c#*|}"; wc_review rv2
+  wc_new "stacked-${wc_c%%|*}" sergeant; wc_old rookie r0 "${wc_c#*|}"; wc_merge --ff-only old; wc_commit src/api.txt; wc_review rv2
   wc_no "a branch cut from a rookie's branch holds a sergeant's push (rookie lane ${wc_c%%|*})" "rookie (noob) may not push"
 done
-wc_new child sergeant; wc_commit src/api.txt; wc_h="$(sl_git -C "$W/wt" rev-parse HEAD)"; sl_git -C "$W/proj" branch old "$wc_h"; wc_other im0 '{rc:0}'; wc_push
-[ "$wc_rc" -eq 0 ]; wc_t "a rookie who started from this branch, in a branch of its own, does not block it" $?
-wc_new mergedin sergeant; wc_h="$(sl_git -C "$W/wt" rev-parse HEAD)"; wc_commit src/api.txt; wc_review rv2
-sl_git -C "$W/proj" worktree add -q -b old "$W/oldwt" "$wc_h"; echo r > "$W/oldwt/r.txt"; sl_git -C "$W/oldwt" add -A; sl_git -C "$W/oldwt" commit -qm r
-sl_git -C "$W/wt" merge -q --no-edit old; wc_other im0 '{rc:0}'; echo sergeant > "$W/wh/proj/noob/rank"
-wc_no "a soldier's branch merged in after the review needs a new one" "came in after the last review started"
+sl_git -C "$W/oldwt" commit -q --amend -m amended; wc_no "amending the rookie's branch afterwards doesn't hide its commits" "rookie (noob) may not push"
+sl_git -C "$W/oldwt" checkout -q --detach; sl_git -C "$W/proj" branch -qD old; wc_no "nor does deleting it" "rookie (noob) may not push"
+sl_git -C "$W/proj" worktree remove --force "$W/oldwt"; wc_no "once the rookie's folder is gone, nobody can say who made them" "cannot tell who made commit"
+wc_new amendhere sergeant; wc_old rookie r0 '{rc:0}'; wc_merge --ff-only old; sl_git -C "$W/wt" commit -q --amend -m mine; wc_review rv2
+wc_no "amending a rookie's commit in this folder doesn't make it this folder's" "rookie (noob) may not push"
+for wc_c in cherry-pick rebase; do
+  wc_new "$wc_c" sergeant; wc_old rookie r0 '{rc:0}'; wc_commit src/api.txt
+  if [ "$wc_c" = rebase ]; then sl_git -C "$W/wt" rebase -q old; else sl_git -C "$W/wt" cherry-pick old >/dev/null; fi; wc_review rv2
+  wc_no "a $wc_c copies commits, so it is refused" "cannot tell who made commit"
+done
+wc_new child sergeant; wc_old rookie r0 '{rc:0}'; wc_commit src/api.txt; sl_git -C "$W/oldwt" merge -q --no-edit feat
+wc_yes "a rookie's branch that merged this one in does not block it"
+for wc_c in r0 r1; do
+  wc_new "mergedin-$wc_c" sergeant; wc_old sergeant "$wc_c" '{rc:0}'; wc_commit src/api.txt; wc_review rv2; wc_merge old
+  wc_no "a soldier's branch merged in after the review needs a new one (run $wc_c)" "came in after the last review started"
+  wc_review rv3; wc_yes "and goes out once it is reviewed (run $wc_c)"
+done
+wc_new samefolder sergeant; sl_git -C "$W/wt" checkout -q -b aside; export GIT_COMMITTER_DATE=2026-01-01T00:00:30Z; wc_commit src/aside.txt; unset GIT_COMMITTER_DATE
+sl_git -C "$W/wt" checkout -q feat; wc_commit src/api.txt; wc_review rv2; wc_merge aside
+wc_no "older work from this folder's other branch, merged in after the review, needs a new one" "came in after the last review started"
+wc_new inherited sergeant; sed -i '/"soldier"/d' "$W/proj/.charles/dispatches.jsonl"; wc_old sergeant r0 '{rc:0}'; wc_merge --ff-only old; wc_commit src/api.txt; wc_review rv2
+wc_yes "a branch whose only soldier is the one it was cut from goes out at that soldier's rank"
+wc_new badtime sergeant; wc_review rv2; sed -i 's/"ts":"[^"]*"/"ts":"soon"/' "$W/proj/.charles/dispatches.jsonl"; wc_commit src/api.txt
+wc_no "a review start with no readable time can't vouch for later commits" "came in after the last review started"
+wc_new update sergeant; wc_commit src/api.txt; wc_review rv2; echo v2 > "$W/proj/other.txt"; sl_git -C "$W/proj" add -A . ':!.charles'; sl_git -C "$W/proj" commit -qm up; sl_git -C "$W/proj" push -q origin main; wc_merge main
+wc_yes "merging the default branch in after the review is fine"
+sl_git clone -q -b feat "$W/remote.git" "$W/elsewhere"; echo x > "$W/elsewhere/x.txt"; sl_git -C "$W/elsewhere" add -A; sl_git -C "$W/elsewhere" commit -qm x; sl_git -C "$W/elsewhere" push -q origin feat
+sl_git -C "$W/wt" pull -q --ff-only origin feat; wc_commit src/api.txt
+wc_yes "commits the remote branch already has are not questioned again"
 wc_new otherbranch sergeant; sl_git -C "$W/wt" checkout -q -b feat9; wc_commit src/api.txt
 wc_no "a review of one branch does not cover another one in the same folder" "graded another branch"
 wc_new checklist sergeant; wc_commit src/api.txt; printf '\n- [x] review findings triaged\n' >> "$W/proj/.charles/runs/r1/RUN.md"; wc_push
