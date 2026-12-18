@@ -7529,6 +7529,10 @@ wc_new pullmerge sergeant; wc_commit src/api.txt; wc_review rv2; echo v2 > "$W/p
 sl_git -C "$W/wt" branch -q -u origin/main; GIT_MERGE_AUTOEDIT=no sl_git -C "$W/wt" -c pull.rebase=false pull >/dev/null 2>&1
 sl_git -C "$W/wt" rev-parse -q --verify 'HEAD^2' >/dev/null; wc_t "the bare git pull made a merge commit" $?
 wc_yes "a bare git pull that merges the default branch in after the review is fine"
+wc_new pullcopy sergeant; wc_commit src/api.txt; wc_review rv2; echo v2 > "$W/proj/other.txt"; sl_git -C "$W/proj" add -A . ':!.charles'; sl_git -C "$W/proj" commit -qm up; sl_git -C "$W/proj" push -q origin main
+ln -s remote.git "$W/remote (copy)"; sl_git -C "$W/wt" pull -q --no-rebase --no-edit "$W/remote (copy)" >/dev/null 2>&1
+sl_git -C "$W/wt" reflog -1 --format=%gs | grep -q '(copy): Merge made by'; wc_t "a pull from a path ending in (copy) made a merge" $?
+wc_yes "a real pull merge from a path ending in (copy) is fine"
 wc_new pickmerge sergeant; wc_old rookie r0 '{rc:0}'; sl_git -C "$W/oldwt" commit -q --amend -m "In-index merge"; wc_merge --ff-only old; echo v2 > "$W/proj/other.txt"; sl_git -C "$W/proj" add -A . ':!.charles'; sl_git -C "$W/proj" commit -qm up; sl_git -C "$W/proj" push -q origin main; WC_REMOTE_BEFORE="$(sl_git -C "$W/remote.git" for-each-ref)"
 sl_git -C "$W/wt" pull -q --rebase "file://$W/remote.git" main; wc_review rv2 # a URL puts a colon before "(pick)"
 wc_no "a rebase pick whose subject is In-index merge is still refused as rebased" "cannot tell who made commit"
