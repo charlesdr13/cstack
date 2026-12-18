@@ -141,3 +141,21 @@ merge: hold it controls what agents may push, so the owner sees the escape test 
   principle; a clone orphaned by a kill must be deleted by hand; LFS repos are untested; a stale
   `deploy_paths` list lets a private open a PR, not merge one.
 - Unresolved: a real `git push` from inside. The escape test (R6) settles it.
+
+## Sign-off
+
+review: 5 rounds, 26 proven and fixed, 2 dropped; open: 0
+
+- [x] R1 `codex-run --lane implement --soldier <name>` runs headless under the watchdog, with its refusals - selftest, soldier lane cases
+- [x] R2 the soldier works in a clone; the difference comes back uncommitted, or nothing changes on failure - selftest, copy-back and failure cases
+- [x] R3 clean environment, sandbox on, strict network list, reads and writes confined - `scripts/escape-test.sh`: 23 of 23 PASS
+- [x] R4 `read-paths` and `hosts` live in `WARCAMP_HOME`; GitHub and wildcard hosts refused - selftest
+- [x] R5 the prompt is the implementer, then `agent.md`, then `lessons.md` - selftest
+- [x] R6 the escape test covers every listed route and says `NOT PROVEN` when a route wasn't really tried - 23 of 23 PASS, rc 0
+- [x] R7 `warcamp push` judges every soldier whose folder made a commit in the push - selftest; each finding from rounds 3 to 5 has a test that failed before its fix
+- [x] R8 one reading of "review passed" shared with `ship.sh`; nothing the review didn't see goes out - selftest
+- [x] R9 deploying paths judged against the fresh default branch; unset means all - selftest
+- [x] R10 every push, allowed or refused, is logged; `mission.json` names the soldiers or says plain - selftest
+- [x] R11 tests, README and version 3.6.0 - `bash scripts/selftest.sh`: 765 passed, 0 failed. `bash scripts/doctor.sh`: 19 ok, 0 failing
+
+Not proven: a push to the real GitHub through `warcamp push` (tests use a stub `gh` and a local remote), and a Rust or bun build inside the sandbox.
