@@ -19,4 +19,7 @@ was made in. The last review of 3.6.0 left three small notes about the entries i
 
 In scope: `scripts/warcamp.sh`, `scripts/selftest.sh`, the two `.claude-plugin` files.
 Must keep working: `bash scripts/selftest.sh`.
-Grill waived: three small notes, no new behaviour for an ordinary push.
+
+## Grill verdict
+
+- Grill waived: three small notes, no new behaviour for an ordinary push.

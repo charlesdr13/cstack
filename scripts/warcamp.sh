@@ -100,7 +100,7 @@ why="$(jq -r .why <<<"$facts")"; [ -z "$why" ] || refuse "$why"
 # shortcut: work copied as files (merge --squash, reset --soft, a patch) counts as made where it was committed
 while IFS= read -r w; do
   f="$(g -C "$w" rev-parse --path-format=absolute --git-path logs/HEAD 2>/dev/null)" && [ -r "$f" ] || continue
-  W="$w" awk -F'\t' '$2 ~ /^(commit( \((initial|amend|merge)\))?|revert): / || $2 ~ /^(merge|pull)( .*)?: (Merge made by the .* strategy\.|In-index merge)$/ {
+  W="$w" awk -F'\t' '$2 ~ /^(commit( \((initial|amend|merge)\))?|revert): / || $2 !~ /^[^:]* \(pick\): / && $2 ~ /^(merge|pull)( .*)?: (Merge made by the .* strategy\.|In-index merge)$/ {
     n = split($1, a, " "); print a[2] "\t" a[n-1] "\t" ($2 ~ /^commit \(amend\)/ ? a[1] : "") "\t" ENVIRON["W"] }' "$f"
 done < <(g worktree list --porcelain | sed -n 's/^worktree //p') > "$TMP/made"
 # commits the remote branch already has are not sent by this push

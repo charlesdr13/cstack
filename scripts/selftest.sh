@@ -7527,7 +7527,13 @@ wc_new reverted sergeant; wc_commit src/api.txt; wc_commit src/b.txt; sl_git -C 
 wc_yes "a revert made in this folder goes out"
 wc_new pullmerge sergeant; wc_commit src/api.txt; wc_review rv2; echo v2 > "$W/proj/other.txt"; sl_git -C "$W/proj" add -A . ':!.charles'; sl_git -C "$W/proj" commit -qm up; sl_git -C "$W/proj" push -q origin main
 sl_git -C "$W/wt" branch -q -u origin/main; GIT_MERGE_AUTOEDIT=no sl_git -C "$W/wt" -c pull.rebase=false pull >/dev/null 2>&1
+sl_git -C "$W/wt" rev-parse -q --verify 'HEAD^2' >/dev/null; wc_t "the bare git pull made a merge commit" $?
 wc_yes "a bare git pull that merges the default branch in after the review is fine"
+wc_new pickmerge sergeant; wc_old rookie r0 '{rc:0}'; sl_git -C "$W/oldwt" commit -q --amend -m "In-index merge"; wc_merge --ff-only old; echo v2 > "$W/proj/other.txt"; sl_git -C "$W/proj" add -A . ':!.charles'; sl_git -C "$W/proj" commit -qm up; sl_git -C "$W/proj" push -q origin main; WC_REMOTE_BEFORE="$(sl_git -C "$W/remote.git" for-each-ref)"
+sl_git -C "$W/wt" pull -q --rebase origin main; wc_review rv2
+wc_no "a rebase pick whose subject is In-index merge is still refused as rebased" "cannot tell who made commit"
+wc_new resolvemerge sergeant; wc_commit src/api.txt; wc_review rv2; echo v2 > "$W/proj/other.txt"; sl_git -C "$W/proj" add -A . ':!.charles'; sl_git -C "$W/proj" commit -qm up; sl_git -C "$W/proj" push -q origin main; wc_merge -s resolve main
+wc_yes "a merge git logs as In-index merge (-s resolve) is allowed"
 wc_new badtime sergeant; wc_review rv2; sed -i 's/"ts":"[^"]*"/"ts":"soon"/' "$W/proj/.charles/dispatches.jsonl"; wc_commit src/api.txt
 wc_no "a review start with no readable time can't vouch for later commits" "came in after the last review started"
 wc_new update sergeant; wc_commit src/api.txt; wc_review rv2; echo v2 > "$W/proj/other.txt"; sl_git -C "$W/proj" add -A . ':!.charles'; sl_git -C "$W/proj" commit -qm up; sl_git -C "$W/proj" push -q origin main; wc_merge main
