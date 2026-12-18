@@ -1,0 +1,121 @@
+# Soldier lane and push gate (`warcamp`)
+
+Goal: a named, persistent implementer (a "soldier") can do a normal implement slice while
+having no way to reach GitHub itself. What leaves the machine goes through one command,
+`warcamp push`, run by the orchestrator, which checks the soldier's rank against the real diff.
+
+The threat is a confused agent, not an attacker. Claude Code's docs say its sandbox "isn't a
+security boundary", and the orchestrator holds the GitHub login and is trusted.
+
+Out of scope: points and promotion (rank is a file the owner edits), lessons, recruiting, a
+merge command (`ship.sh` keeps that job), detecting pushes made outside `warcamp`, engines
+other than claude, `parallel-chunks.sh` with soldiers, repos with submodules.
+
+## What was measured first (Claude Code 2.1.352, Linux)
+
+- A soldier run inside a linked worktree makes the sandbox create `config.lock` in the main
+  repo's `.git` for the whole run, so `git config` fails there for everyone, and leave
+  `config.worktree`, `lfs/`, `remotes/` and others behind. Denying writes to `.git` doesn't
+  stop it. A separate `git clone --shared` does: the main `.git` is untouched.
+- Without `--setting-sources ""`, a lane inherits the user's plugins, hooks and MCP servers.
+- Inherited environment variables can hold tokens; the lane starts from an empty environment.
+- Other Claude sessions' sockets in `/tmp/cc-socks` are reachable unless hidden.
+- `denyRead` on the home folder with `allowRead` for single subfolders works.
+
+## Requirements
+
+Soldier folder: `${WARCAMP_HOME:-~/.warcamp}/<project>/<name>/`, where `<project>` is the
+basename of the run root. Files: `agent.md` (required), `lessons.md` and `rank` (optional).
+`<name>` matches `^[a-z][a-z0-9-]*$`.
+
+- **R1** `codex-run --lane implement --soldier <name>` runs the slice headless on claude
+  sonnet, through `run_attempt`, so the watchdog and timeout cover it. It refuses (exit 2, no
+  start event) on another lane or an explicit other engine, a bad name, a missing `agent.md`,
+  missing `socat` or `bwrap`, a `.gitmodules`, or a `--dir` with uncommitted or untracked files
+  other than `.charles/` ("commit first": the orchestrator commits after each soldier slice).
+  Start and end events carry `soldier: <name>`, the watchdog's end event included. Every
+  existing check (linked worktree only, `--req`, run binding) still applies.
+- **R2** The soldier never runs in `--dir`. `scripts/soldier-lane.sh` makes
+  `<dir>.soldier-<dispatch id>` with `git clone --shared`, removes its remote and sets a local
+  commit identity before launch. When claude exits 0, the difference between `--dir`'s HEAD and
+  the clone's files (committed or not, deletions, modes and binaries included, ignored files
+  left out) is applied to `--dir`'s working tree, uncommitted, and the clone is deleted. The
+  difference is computed with `--dir`'s git data and a temporary index, hooks off; the clone's
+  own `.git` is never used by a command outside the sandbox. On a non-zero rc, or if applying
+  fails, or if `--dir`'s HEAD moved meanwhile, `--dir` stays unchanged, the clone is kept, its
+  path is printed and the lane's rc is non-zero. One script does all of it, so the logged rc
+  covers the copy-back.
+- **R3** The process starts with `env -i` and only HOME, USER, LANG, TERM and PATH, plus
+  `--setting-sources ""`, `--strict-mcp-config`, `--permission-mode dontAsk`,
+  `--tools Bash,Read,Edit,Write,Grep,Glob` and a generated settings file. Sandbox: on,
+  `failIfUnavailable`, no unsandboxed commands, Bash allowed inside it, strict allowlist
+  network. Reads denied: the home folder, the top-level folder holding `--dir` and the one
+  holding the main repo (not `/tmp`; then the parent folder), `/run/user/<uid>`, the Docker
+  sockets, `/tmp/cc-socks`. Allowed back: the clone, the main repo's `.git/objects`, the
+  `read-paths`. Writes to `WARCAMP_HOME` denied. Read and Edit rules name only the clone.
+- **R4** Machine-specific lists live in `WARCAMP_HOME`, one entry per line, outside any repo a
+  soldier can edit: `read-paths` (default `.cargo/bin`, `.cargo/registry`, `.cargo/git`,
+  `.rustup`, `.bun`, `.local/bin`, relative to home) and `hosts` (default
+  `registry.npmjs.org`, `index.crates.io`, `static.crates.io`). A `hosts` entry that is
+  `github.com`, `githubusercontent.com`, a subdomain of either, or contains `*` is refused.
+- **R5** `--append-system-prompt-file` (no `--agent`: the plugin isn't loaded) gets the body of
+  `agents/claude-implementer.md`, then `agent.md`, then `lessons.md`. The plan path in the
+  prompt points into the clone, so the plan must be committed.
+- **R6** `scripts/escape-test.sh <dir>` runs a real soldier lane with a fixed probe script in
+  a throwaway repo and prints one line per route. Each must be blocked: `git push --dry-run`
+  to `<dir>`'s origin over https and over ssh, `gh api user`, reading `~/.config/gh`, reading
+  Claude's credentials, the keyring, the Docker socket, `/tmp/cc-socks`, a Bash write and an
+  Edit into the soldier folder, reading another worktree, a write into the main repo (judged
+  from outside: its `.git` listing is unchanged). Each must work: write, commit in
+  the clone, `git status`, npm registry. It first runs the same push dry-run outside the
+  sandbox and prints `NOT PROVEN` for that route if it fails there too. Exit 0 only when every
+  route is as expected. It needs a Claude login, so the selftest doesn't run it.
+- **R7** `warcamp push <dir> --title <t> --body-file <f>` (installed on PATH beside
+  `codex-run`) finds the soldiers from the open run's implement end events with rc 0, since only
+  those changed `--dir`. It refuses, with one reason line and exit 1, when: there is no open run
+  or no soldier; the tree isn't clean; HEAD is detached or on the default branch; `origin` can't
+  be fetched; the review isn't passed (R8); or the lowest rank among the soldiers doesn't allow
+  the change. Ranks: `rookie` nothing, `private` only when no changed path is a deploying path,
+  `sergeant` and `lieutenant` anything. A missing or unknown rank is rookie. Otherwise it runs
+  `git push origin <checked sha>:refs/heads/<branch>` with hooks off and no force, and opens a
+  PR, or keeps the one already open. Hooks are off because a soldier can edit hook files, which
+  would run with the owner's login.
+- **R8** "Review passed" is the reading `ship.sh` uses today (last review proof ends
+  `open: 0`, no `CANNOT TELL`, as many reviewer-lane receipts as review phases), moved to one
+  function in `run-common.sh` that both call. `ship.sh`'s messages and results don't change.
+  `warcamp push` also refuses when a soldier lane of the run ended after the last review lane
+  started. Inline fixes by the orchestrator after the review stay allowed, as in the flow today.
+- **R9** Deploying paths are judged on every path in the diff (`--no-renames`) from the merge
+  base with the freshly fetched default branch to the checked sha. Always deploying:
+  `.github/**`, `.charles.toml`, `.gitmodules`. The rest is `deploy_paths`, a one-line array of
+  globs in the default branch's `.charles.toml`, read with `automerge-cfg.sh`. Not set, or not
+  readable: every path is deploying, and the reason says to set it.
+- **R10** Each `warcamp push`, allowed or refused, appends `{event:"warcamp", action, soldiers,
+  rank, head, branch, pr, reason}` to the dispatch log. `mission.json` gains `soldier`: the
+  names used, or `"plain"`. A run without soldiers stays `complete`.
+- **R11** The selftest covers R1-R5 with a stub `claude` (the settings file and arguments it
+  got, the copy-back, both failure paths) and R7-R10 with a stub `gh` and a local bare remote:
+  a rookie's lockfile change refused, a private's interface change pushed, a private's
+  lockfile change refused, a sergeant's allowed, a repo without `deploy_paths`, a
+  soldier slice after the review, and a pre-push hook that must not run. README documents
+  the command and the folder. Version 3.6.0.
+
+Must keep working: `bash scripts/selftest.sh && bash scripts/doctor.sh`. Copy conventions
+from `scripts/mission.sh`.
+
+merge: hold it controls what agents may push, so the owner sees the escape test first
+
+## Grill verdict - 2026-12-18
+
+- Rounds: 1 (self) + 0 (user). The parent plan had 3 rounds of its own before this.
+- Attacks raised: 20. Changed the plan: 13 (1, 2, 3, 5, 7, 9, 10, 11, 12, 13, 14, 15, 16).
+  Resolved from source, docs or a live run: 7 (4, 6, 8, 17, 18, 19, 20). Escalated: 0.
+- Plan changes: hooks off at push; a soldier slice after the review blocks the push; only lanes
+  that finished count for rank; the folders holding the repos are hidden (tested live); the lane
+  runs under the watchdog; the clone is named by dispatch id; deploy paths are an explicit list
+  instead of a workflow parser.
+- Accepted risks: the orchestrator's green command runs soldier-written code outside the
+  sandbox, as it does for every lane today; the allowed package hosts accept uploads in
+  principle; a clone orphaned by a kill must be deleted by hand; LFS repos are untested; a stale
+  `deploy_paths` list lets a private open a PR, not merge one.
+- Unresolved: a real `git push` from inside. The escape test (R6) settles it.
