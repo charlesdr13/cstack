@@ -675,6 +675,15 @@ close)
   fi
   echo "$shipped requirements shipped, $deferred items deferred"
   echo "closed run: $(basename "$d")"
+  # the machine-readable record; best effort, a failure or a hang here never changes close
+  ms="$SCRIPT_DIR/mission.sh"
+  if [ -f "$ms" ]; then
+    if command -v timeout >/dev/null 2>&1; then
+      timeout 30 bash "$ms" "$DIR" --run "$(basename "$d")" 2>/dev/null || true
+    else
+      bash "$ms" "$DIR" --run "$(basename "$d")" 2>/dev/null || true
+    fi
+  fi
   ;;
 
 show)

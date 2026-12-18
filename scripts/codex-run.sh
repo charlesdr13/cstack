@@ -689,13 +689,20 @@ log_start() {
   mkdir -p "$DIR/.charles" 2>/dev/null || return 1
   touch "$RUN.jsonl" 2>/dev/null || return 1
   [ "$LANE" = "review" ] && event_engine="review"
-  jq -nc --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg lane "$LANE" \
+  # The commit the lane started from; empty outside a repo or before the first commit.
+  local g=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -C "$DIR")
+  local head branch
+  head="$("${g[@]}" rev-parse --verify -q HEAD 2>/dev/null || true)"
+  branch=""; [ -z "$head" ] || branch="$("${g[@]}" symbolic-ref -q --short HEAD 2>/dev/null || true)"
+  jq -nc --arg head "$head" --arg branch "$branch" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg lane "$LANE" \
      --arg engine "$event_engine" --arg run "$RUN_ID" --arg dir "$DIR" \
      --arg task "$(printf '%.200s' "$TASK")" --arg req "$REQ" \
      --arg allow_main_tree "$ALLOW_MAIN_TREE" \
      --arg flow_run_id "${FLOW_RUN_ID:-}" --arg spec_path "${SPEC_PATH:-}" \
      --arg grill "${GRILL_BASIS:-}" \
      '{ts:$ts,event:"start",lane:$lane,engine:$engine,run:$run,dir:$dir,task:$task}
+      | if $head == "" then . else . + {head:$head} end
+      | if $branch == "" then . else . + {branch:$branch} end
       | if $flow_run_id == "" then . else . + {flow_run_id:$flow_run_id} end
       | if $spec_path == "" then . else . + {spec_path:$spec_path} end
       | if $lane == "implement" then . + {req:($req | if . == "" then [] else split(",") end),allow_main_tree:($allow_main_tree == "1")}

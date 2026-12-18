@@ -619,6 +619,12 @@ open, `doctor` keeps installed-content drift at WARN but FAILs on an unreviewed
 implement; report that expected mid-flow failure rather than reinstalling or
 trying to bypass the review.
 
+`run-state.sh close` then writes `.charles/runs/<id>/mission.json` through
+`scripts/mission.sh`: the goal, plan hash, base commit, lanes with their times,
+the reviewers' findings, proven/dropped/open counts, the last green run, and the PR and
+merge commit. It is derived from `RUN.md` and the dispatch log, so running it again
+gives the same file. A fact it cannot find is `null` and listed in `missing`.
+
 In a repo with a `no-mistakes` git remote, the no-mistakes pipeline is the final gate
 instead of the plugin review: record `run-state.sh phase <dir> review "no-mistakes: passed, <PR url>"`
 and close reports unreviewed implements as a NOTE ("graded by no-mistakes"), no `--force` needed.

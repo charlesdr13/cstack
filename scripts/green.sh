@@ -47,6 +47,14 @@ if [ -z "$green" ]; then
 fi
 
 echo "green.sh: $green" >&2
+t0="$(date +%s)"
+# What is being tested, read before the command: it may commit or change files itself.
+g=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -C "$root")
+head="$("${g[@]}" rev-parse --verify -q HEAD 2>/dev/null || true)"
+dirty=null
+if st="$("${g[@]}" status --porcelain 2>/dev/null)"; then
+  dirty=false; [ -z "$(grep -v ' \.charles/$' <<<"$st" || true)" ] || dirty=true
+fi
 if command -v timeout >/dev/null 2>&1; then
   out="$(cd "$root" && timeout "${green_timeout}s" bash -c "$green" 2>&1)"
 else
@@ -54,6 +62,7 @@ else
   out="$(cd "$root" && eval "$green" 2>&1)"
 fi
 rc=$?
+secs=$(( $(date +%s) - t0 ))
 
 if [ "$QUIET" -eq 1 ]; then printf '%s\n' "$out" | tail -20; else printf '%s\n' "$out"; fi
 
@@ -64,4 +73,18 @@ elif [ $rc -eq 124 ]; then
 else
   echo "RED (exit $rc) — \`$green\` failed" >&2
 fi
+
+# Record the run for mission.sh. Best effort: nothing here may change the output or
+# exit code. Like log_start it writes under .charles/, but a repo that neither has
+# that folder nor ignores it is left alone, so no stray untracked folder appears.
+(
+  . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/run-common.sh" || exit 0
+  command -v jq >/dev/null 2>&1 || exit 0
+  [ -d "$root/.charles" ] || "${g[@]}" check-ignore -q .charles/dispatches.jsonl 2>/dev/null || exit 0
+  mkdir -p "$root/.charles" || exit 0
+  jq -nc --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson rc "$rc" --arg head "$head" \
+     --argjson dirty "$dirty" --arg dir "$root" --argjson secs "$secs" \
+     '{ts:$ts,event:"green",rc:$rc,head:($head | if . == "" then null else . end),dirty:$dirty,dir:$dir,secs:$secs}' \
+    | charles_append_receipt "$root" "$root/.charles/dispatches.jsonl"
+) >/dev/null 2>&1 || true
 exit $rc

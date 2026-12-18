@@ -35,16 +35,30 @@ if [ "$(jq -r '.hook_event_name // empty' <<<"$payload")" = "SubagentStop" ]; th
   sub="$(jq -r '.agent_type // empty' <<<"$payload")"
   transcript="$(jq -r '.agent_transcript_path // empty' <<<"$payload")"
   [ -f "$transcript" ] || exit 0
-  prompt="$(jq -rs 'map(select(.type == "user") | (.message.content // "")
-        | if type == "string" then . else (map(.text? // empty) | join("\n")) end
-        | select(test("(^|\n)charles-run: ")))[0] // ""' \
-      "$transcript" 2>/dev/null)" || true
+  # Line by line, so a torn line costs only itself; any message record but the agent's
+  # own may carry the prompt, because a transcript that lost its head keeps it only in a
+  # blob record. Text parts only: a tool result can quote another lane's headers.
+  # First match in file order wins. -c keeps a multi-line prompt on one line.
+  prompt="$(jq -cR 'fromjson? | select(type == "object" and .type != "assistant") | .message | objects
+        | select(.role != "assistant") | .content
+        | if type == "array" then (map(objects | select(.type == "text") | .text | strings) | join("\n")) else strings end
+        | select(test("(^|\n)charles-run: "))' \
+      "$transcript" 2>/dev/null | head -1 | jq -r '.' 2>/dev/null)" || true
+  final="$(jq -r '.last_assistant_message // empty' <<<"$payload" 2>/dev/null)" || true
+  if [ -z "$final" ]; then
+    final="$(jq -cR 'fromjson? | select(.type == "assistant") | .message.content
+          | if type == "string" then . else (map(select(.type == "text") | .text) | join("\n")) end
+          | select(length > 0)' "$transcript" 2>/dev/null | tail -1 | jq -r '.' 2>/dev/null)" || true
+  fi
 else
   tool="$(jq -r '.tool_name // empty' <<<"$payload")"
   case "$tool" in Agent|Task) ;; *) exit 0 ;; esac
   [ "$(jq -r '.tool_response.isAsync // false' <<<"$payload" 2>/dev/null)" = "true" ] && exit 0
   sub="$(jq -r '.tool_input.subagent_type // empty' <<<"$payload")"
   prompt="$(jq -r '.tool_input.prompt // empty' <<<"$payload")"
+  final="$(jq -r '.tool_response | if type == "string" then .
+        elif (.content | type) == "array" then (.content | map(.text? // empty) | join("\n"))
+        elif (.content | type) == "string" then .content else empty end' <<<"$payload" 2>/dev/null)" || true
 fi
 
 lane="" model=""
@@ -92,9 +106,23 @@ start_record="$(jq -cR --arg r "$run_id" --arg l "$lane" \
 rc="${CHARLES_LANE_RC:-0}"
 case "$rc" in ""|*[!0-9]*) rc=0 ;; esac
 now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-end_record="$(jq -c --arg ts "$now" --arg model "$model" --argjson rc "$rc" \
-  '.ts = $ts | .event = "end" | .engine = "claude" | .model = $model | .rc = $rc' \
-  <<<"$start_record" 2>/dev/null)" || exit 0
+# A review lane's last fenced json block, checked against the reviewer's contract.
+# The text is untrusted: it only ever goes through jq on stdin, and a bad block
+# just means no `review` field, never a lost end event.
+review=""
+if [ "$lane" = "review" ] && [ -n "$final" ]; then
+  review="$(printf '%s' "$final" | jq -Rsc '
+    [scan("(?:^|\\n)```json[ \\t]*\\r?\\n([\\s\\S]*?)\\n```[ \\t]*\\r?(?:\\n|$)")] | last | .[0] | fromjson
+    | select(type == "object" and (.verdict | IN("SATISFIES PLAN", "GAPS FOUND", "CANNOT TELL"))
+        and (.findings | type == "array")
+        and all(.findings[]; type == "object" and (.severity | IN("Critical", "Required", "Nit"))
+          and all(.title, .file, .repro; . == null or type == "string")))
+    | {verdict, findings: [.findings[] | {severity, title, file, repro}]}' 2>/dev/null)" || review=""
+fi
+# On stdin, not --argjson: one argument over 128 KB would stop jq and lose the event.
+end_record="$(printf '%s\n' "$start_record" "${review:-null}" | jq -nc --arg ts "$now" --arg model "$model" --argjson rc "$rc" \
+  'input as $start | input as $review | $start | .ts = $ts | .event = "end" | .engine = "claude" | .model = $model | .rc = $rc
+   | if $review == null then . else .review = $review end' 2>/dev/null)" || exit 0
 charles_append_line "$log" <<<"$end_record" 2>/dev/null || exit 0
 
 # In a linked worktree codex-run mirrored the start to the main checkout's log

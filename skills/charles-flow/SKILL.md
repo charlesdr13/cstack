@@ -64,7 +64,7 @@ Feature, debug, polish and fast-flow run the loop below; each command says only 
    it. The plan says `merge: hold <reason>` if told not to merge yet, to show someone
    first, or the repo is theirs. No-mistakes repos keep their own path.
 
-Record `run-state.sh phase` at implement, review (proof must end `<verdict>; open: <n>`, else refused: unfixed Critical plus
+Record `run-state.sh phase` at implement, review (proof is `<n> proven, <m> dropped; open: <n>`, and must end `open: <n>`, else refused: unfixed Critical plus
 unfixed proven Required) and verify (the green run), with real output (`47 passed, 0 failed`).
 A discovery you cannot finish now is `run-state.sh defer "$(pwd)" "<text>"`, not a dispatch.
 
