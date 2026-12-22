@@ -32,7 +32,7 @@ LOOPBACK = re.compile(r"https?://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?(/[!-
 SPAWN = re.compile(r"(?:<j5_crew_delivery_context>\n)?<j5_spawn_context>\n(?:(?!</j5_spawn_context>).)*"
                    r"\n</j5_spawn_context>\n\n<j5_crew_context>\n((?:(?!</j5_crew_context>).)*)\n</j5_crew_context>", re.S)
 
-LIBC, PR_SET_PDEATHSIG = ctypes.CDLL(None), 1
+LIBC, PR_SET_PDEATHSIG, PID = ctypes.CDLL(None), 1, os.getpid()
 turn_lock = threading.Lock()  # one turn at a time, and one sync at a time
 out_lock = threading.Lock()
 turn = None       # the open turn's start record
@@ -299,13 +299,19 @@ def pump_out(claude):
         send(line)
 
 
+def die_with_filter():
+    # the filter may be gone before the signal is set: then claude must not start
+    if LIBC.prctl(PR_SET_PDEATHSIG, signal.SIGKILL) != 0 or os.getppid() != PID:
+        os._exit(1)
+
+
 def main():
     args = claude_args(sys.argv[2:])
     if SOLDIER_MODE:
         close_dead_turn()
     # claude dies with this process, and holds the worktree's lock (fd 9) itself: a new session never meets the old one
     claude = subprocess.Popen([CFG["claude"], *args], env=CFG["env"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              pass_fds=(9,) if SOLDIER_MODE else (), preexec_fn=lambda: LIBC.prctl(PR_SET_PDEATHSIG, signal.SIGKILL))
+                              pass_fds=(9,) if SOLDIER_MODE else (), preexec_fn=die_with_filter)
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(number, lambda n, _: claude.send_signal(n))
     threading.Thread(target=pump_in, args=(claude,), daemon=True).start()

@@ -7683,6 +7683,24 @@ for wt_d in "$S" "$WT_/proj"; do
   [ -n "$wt_dead" ] && [ ! -e "$wt_dead" ] && [ -n "$wt_orphan" ] && ! kill -0 "$wt_orphan" 2>/dev/null
   wt_t "a killed session takes its claude with it, and its temp folder goes at the next start (${wt_d##*/})" $? "$wt_dead $wt_orphan"
 done
+# the filter dies after the fork, before claude's death signal is set
+python3 -I - "$wt_repo/scripts/warcamp-filter.py" "$WT_/raced" <<'EOF2'
+import json, os, subprocess, sys, threading, time
+path, mark = sys.argv[1:]
+source = open(path).read().rsplit("\nmain()", 1)[0]
+filter_pid = os.fork()
+if filter_pid == 0:
+    sys.argv = [path, json.dumps({"mode": "idle", "state": "/", "tools": ""})]
+    names = {}
+    exec(source, names)
+    threading.Timer(0.1, lambda: os._exit(7)).start()
+    subprocess.Popen(["touch", mark], preexec_fn=lambda: (time.sleep(0.4), names["die_with_filter"]()))
+    os._exit(0)
+code = os.waitstatus_to_exitcode(os.waitpid(filter_pid, 0)[1])
+time.sleep(0.8)
+sys.exit(code != 7 or os.path.exists(mark))
+EOF2
+wt_t "claude does not start when the filter dies first" $?
 [ -d "$WT_/home/.cache/wc.lane" ] && [ -d "$WT_/home/.cache/wt.young" ]; wt_t "the sweep leaves wc. folders and folders younger than a minute" $?
 
 # R4, R10: the real wrapper with the real sync, two turns in one session; only claude is a stub
