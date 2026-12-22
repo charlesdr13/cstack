@@ -6,9 +6,9 @@ Run the **lean loop** from the `charles-flow` skill on: $ARGUMENTS
 
 A named command always runs the full loop: `run-state.sh init`, an implement lane in a linked worktree, one isolated review, verify, sign-off, ship. Only an auto-triggered skill may skip it for a small ask.
 
-For a small or medium ask. Needs a `.charles.toml` (else offer
-`/cstack:init`); if a run is already open, offer
-`/cstack:resolve`.
+For a small or medium ask. No `.charles.toml`: run `"$SCRIPTS/init-repo.sh" "$(pwd)"`
+(`SCRIPTS` as below), say so in one line and carry on; ask for the green command only
+if it came out empty. If a run is already open, offer `/cstack:resolve`.
 
 ```bash
 SCRIPTS="$(dirname "$(readlink -f "$(command -v codex-run)")")"

@@ -295,7 +295,7 @@ check_workflows_and_paths() { # R6 + R7
   grep -E "$risky_re" </dev/null >/dev/null 2>&1; [ $? -eq 2 ] && hold "bad config: risky_paths"
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    if grep -qiE "$risky_re" <<<"$f" && ! { [ "$f" = .charles.toml ] && { [ -z "$extra" ] || ! grep -qiE "$extra" <<<"$f"; } && toml_timeout_only "$f"; }; then hold "risky path: $f"; fi
+    if grep -qiE "$risky_re" <<<"$f" && ! { [ "$f" = .charles.toml ] && { [ -z "$extra" ] || ! grep -qiE -e "$extra" <<<"$f"; } && toml_timeout_only "$f"; }; then hold "risky path: $f"; fi
     while IFS= read -r cand; do
       [ -n "$cand" ] || continue
       hit=""

@@ -8,7 +8,8 @@ This is a **router, not a flow**. `impeccable` is the source of truth for taste;
 do not reimplement its judgment. This adds what it lacks: durable run state, a
 codex lane for the mechanical half of the audit, and a scope-creep review.
 
-**Gate:** requires `.charles.toml`. No file → offer `/cstack:init`.
+**Gate:** no `.charles.toml`: run `"$SCRIPTS/init-repo.sh" "$(pwd)"` (`SCRIPTS` as
+below), say so in one line and carry on; ask for the green command only if it came out empty.
 
 **Scope: one route or one component.** If the user names more, polish the first
 and say what you deferred.

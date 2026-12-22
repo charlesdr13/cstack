@@ -16,4 +16,4 @@ codex-run --lane implement --dir <repo> --req <R1,A3> --timeout 2700 "<task>"
 
 Review for scope creep, polish's characteristic failure.
 
-No `.charles.toml`: stop and offer `/cstack:init`.
+No `.charles.toml`: run `"$SCRIPTS/init-repo.sh" "$(pwd)"` (`SCRIPTS="$(dirname "$(readlink -f "$(command -v codex-run)")")"`), say so in one line and carry on; ask for the green command only if it came out empty.
