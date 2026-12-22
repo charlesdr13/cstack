@@ -94,7 +94,7 @@ keep() { echo "soldier-lane.sh: $1. Read its files, but run no git in it: its .g
 
 # the clone's files against D's HEAD, using D's git data and a scratch index: the clone's own .git is never read
 tree="$(IDX="$TMP/index" g -C "$DIR" --work-tree="$CLONE" read-tree HEAD \
-  && IDX="$TMP/index" g -C "$DIR" --work-tree="$CLONE" add -A -- . ':(exclude).charles' \
+  && IDX="$TMP/index" g -C "$DIR" --work-tree="$CLONE" add -A -- . ':(exclude)[.]charles' ':(exclude)[.]charles/*' \
   && IDX="$TMP/index" g -C "$DIR" write-tree)" || keep "cannot read the clone's files; $DIR is unchanged"
 # git would carry a nested repo over as an empty folder, and the clone holds the only copy
 [ -z "$(gitlinks "$DIR" "$tree")" ] || keep "the clone has a git repo inside it; $DIR is unchanged"

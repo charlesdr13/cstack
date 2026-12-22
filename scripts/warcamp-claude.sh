@@ -106,6 +106,11 @@ if [ "$MODE" = soldier ]; then
       && cp -- "$CWD/.git" "$COPY/.git" && : > "$built" || die "cannot make the copy $COPY"
   fi
 
+  # the refs that keep a sync's objects from git's cleanup outlive their worktree
+  g -C "$CWD" for-each-ref --format='%(refname)' refs/warcamp | while IFS= read -r r; do
+    id="${r#refs/warcamp/}"; [ -d "$COMMON/worktrees/${id%/*}" ] || g -C "$CWD" update-ref -d "$r"
+  done
+
   # C13 looks a thread's history up by the worktree's path; claude files it under the copy's
   # shortcut: claude shortens folder names past 200 characters, and C13 finds no history there
   proj="$HOME/.claude/projects"; from="$proj/${CWD//[^a-zA-Z0-9]/-}"; to="$proj/${COPY//[^a-zA-Z0-9]/-}"
@@ -114,8 +119,12 @@ if [ "$MODE" = soldier ]; then
 fi
 
 # claude keeps its proxy sockets in TMPDIR: /tmp is hidden, and a socket path must stay under 108 bytes
+# a killed session leaves its own behind; in soldier mode the lock above says it is over
+old="$(cat "$STATE/tmp" 2>/dev/null)"
+if [ "$MODE" = soldier ] && [[ "$old" == "$HOME"/.cache/wc.* ]]; then chmod -R u+rwX "$old" 2>/dev/null; rm -rf -- "$old"; fi
 mkdir -p "$HOME/.cache" && CTMP="$(mktemp -d "$HOME/.cache/wc.XXXXXX")" || die "cannot make a temp folder"
 trap 'rm -rf "$CTMP"' EXIT
+printf '%s\n' "$CTMP" > "$STATE/tmp"
 CACHE="$CTMP/c"; mkdir "$CACHE" || die "cannot make $CACHE"
 
 hook="$(printf '%q %q %q' "$BASH" "$SCRIPT_DIR/warcamp-to-commander.sh" "$STATE/commander")"

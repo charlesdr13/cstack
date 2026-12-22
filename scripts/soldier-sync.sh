@@ -10,9 +10,9 @@ set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE
 
 usage() { echo "usage: soldier-sync.sh in|out|recover <worktree> <copy>" >&2; exit 2; }
-[ $# -eq 3 ] && [ -d "$2" ] && [ -d "$3" ] || usage
+[ $# -eq 3 ] && [ -d "$2" ] && { [ -d "$3" ] || [ "$1" = recover ]; } || usage
 MODE="$1"; case "$MODE" in in|out|recover) ;; *) usage ;; esac
-WT="$(cd "$2" && pwd -P)"; CP="$(cd "$3" && pwd -P)"
+WT="$(cd "$2" && pwd -P)"; CP="$(realpath -m -- "$3")"
 GD="$(git -C "$WT" rev-parse --absolute-git-dir 2>/dev/null)" || usage
 
 TMP="$(mktemp -d)" || exit 1
@@ -31,9 +31,11 @@ setref() { ref update-ref "$KEEP/$1" "$2" && ref update-ref "refs/worktree/warca
 delref() { ref update-ref -d "refs/worktree/warcamp-$1" && ref update-ref -d "$KEEP/$1"; }
 getref() { ref rev-parse -q --verify "refs/worktree/warcamp-$1"; }
 # snap DIR INDEX BASE: print DIR as a tree, and leave INDEX equal to it
+# [.] because git add fails when an ignored path matches an exclude written plainly
+PRIVATE=(':(top,exclude)[.]charles' ':(top,exclude)[.]charles/*' ':(top,exclude)[.]claude' ':(top,exclude)[.]claude/*' ':(top,exclude)[.]mcp.json')
 snap() { rm -f "$TMP/$2"
   at "$1" "$2" read-tree "$3" 2>"$TMP/err" \
-    && at "$1" "$2" add -A -- . ':(top,exclude).charles' ':(top,exclude).claude' ':(top,exclude).mcp.json' >/dev/null 2>"$TMP/err" \
+    && at "$1" "$2" add -A -- . "${PRIVATE[@]}" >/dev/null 2>"$TMP/err" \
     && at "$1" "$2" write-tree 2>"$TMP/err"; }
 # git would carry a nested repo over as an empty folder
 no_nested() { [ -z "$(ref ls-tree -r "$1" | awk '$1 == "160000"')" ] || die "there is a git repo inside $2: move it away"; }
@@ -66,7 +68,7 @@ recover() {
   local from to side dir before target meta path mode sha p linked
   from="$(getref from)" && to="$(getref to)" || return 0
   side="$(cat "$GD/warcamp-landing" 2>/dev/null)"
-  case "$side" in worktree) dir="$WT" ;; copy) dir="$CP" ;; *) die "cannot tell where the cut landing went: no $GD/warcamp-landing" ;; esac
+  case "$side" in worktree) dir="$WT" ;; copy) dir="$CP"; [ -d "$CP" ] || { drop; return; } ;; *) die "cannot tell where the cut landing went: no $GD/warcamp-landing" ;; esac
   ref diff-tree -r -z --no-renames "$from" "$to" > "$TMP/raw" || die "cannot read the cut landing"
   snap "$dir" here.idx "$from" >/dev/null || die "cannot read the files in $dir: $(why)"
   # what the landing already wrote may be ignored by now: keep it in the -before tree too

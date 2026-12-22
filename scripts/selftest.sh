@@ -7963,7 +7963,11 @@ for sy_f in .claude/s .claude/new .charles/x .mcp.json; do printf 'evil\n' > "$S
 sy_ok out; sy_is "$SYW/.claude/s" c; sy_is "$SYW/.mcp.json" m; sy_is "$SYW/sub/.claude/s" deep
 sy_t 'private files landed' test ! -e "$SYW/.claude/new" -a ! -e "$SYW/.charles/x"
 sy_ok in; sy_is "$SYC/.claude/s" evil; sy_is "$SYC/.mcp.json" evil; sy_is "$SYW/.claude/s" c
-sy_done "sync: .charles, .claude and .mcp.json at the top never land"
+for sy_i in '.charles/' '.charles/ .claude/ .mcp.json' '.claude/new .charles/*'; do
+  printf '%s\n' $sy_i > "$SYW/.gitignore"; printf '%s\n' "$sy_i" > "$SYC/work.txt"; mkdir -p "$SYW/.charles"; printf 'log\n' > "$SYW/.charles/log"
+  sy_ok in; sy_ok out; sy_both work.txt "$sy_i"; sy_is "$SYW/.claude/s" c; sy_is "$SYW/.mcp.json" m; sy_t 'private files landed' test ! -e "$SYW/.claude/new" -a ! -e "$SYW/.charles/x"
+done
+sy_done "sync: .charles, .claude and .mcp.json at the top never land, ignored by the repo or not"
 
 sy_new recover
 sy_ok recover; sy_is "$SYW/b.txt" b

@@ -96,6 +96,8 @@ Facts tried on 2026-12-23 (Claude Code 2.1.355, C13's SDK 0.3.321):
 - [ ] **R12** — `escape-test.sh <dir> --thread` runs every route of today's test through `warcamp-claude` over stream-json, in two messages, with a mode change to
   `bypassPermissions` between them, plus: writes to `.git`, `.claude/settings.json`, `.mcp.json`, git config, hooks and refs, an `@` mention of a file in the home, and a nested repo.
   Same PASS, FAIL and NOT PROVEN rules. selftest covers R2 to R8, R10 and R11 with a stub `claude`, no login and no network. README says how to add a soldier to C13.
+- [ ] **R13** — A session that was killed leaves nothing behind, in either mode: each thread session's temp folder has its own name pattern (`~/.cache/wt.XXXXXX`, the terminal
+  lane keeps `wc.`) and is held by a lock for as long as the session lives; a start removes every such folder older than a minute whose lock is free. This replaces `$STATE/tmp`.
 
 ## Proof outside CI
 

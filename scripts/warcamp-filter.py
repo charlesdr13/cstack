@@ -21,7 +21,8 @@ SOLDIER_MODE = CFG["mode"] == "soldier"
 STATE = CFG["state"]
 TOOL_FLAGS = ("--input-format", "--output-format", "--model", "--effort", "--thinking", "--thinking-display",
               "--max-thinking-tokens", "--session-id", "--resume", "--resume-session-at", "--name")
-BARE_FLAGS = ("--verbose", "--fork-session", "--include-partial-messages", "--replay-user-messages")
+BARE_FLAGS = ("--verbose", "--fork-session", "--include-partial-messages", "--replay-user-messages",
+              "--no-session-persistence")
 LINES = ("user", "control_request", "control_response", "control_cancel_request", "keep_alive")
 CONTROLS = ("interrupt", "set_model", "set_max_thinking_tokens", "stop_task", "mcp_status", "mcp_reconnect",
             "get_context_usage", "get_usage", "get_settings", "rename_session", "background_tasks",
