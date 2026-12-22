@@ -44,11 +44,13 @@ Facts tried on 2026-12-23 (Claude Code 2.1.355, C13's SDK 0.3.321):
 - [ ] **R3** — Soldier mode only when the folder it is started in is the top of a linked worktree (`.git` is a file) of a repo whose folder name is
   `<project>`, without submodules. Anywhere else Claude starts with `--tools ""` and the same environment, argument and stdin filters
   (R5 to R7) and message rule (R8), so C13's account checks work and a wrongly seated soldier can only tell its commander. One live session
-  per worktree, held by a lock; a second one exits 2.
+  per worktree, held by a lock; a second one waits up to 30 seconds, then exits 2.
 - [ ] **R4** — The copy is `<worktree>.soldier`, made from the worktree's tracked and unignored files, with the worktree's `.git` file. Its box is the lane's, plus:
   the repo's common git folder is readable, and `.git`, `.claude`, `.mcp.json` and `.charles` in the copy are never writable, by Bash or by Edit and Write.
   It refuses if the repo's or worktree's git config holds a login: a URL with anything before an `@` over http, an `extraheader`, a `credential.*` or an
-  `include*` key. Copies, caches, state and temp folders whose worktree is gone are deleted at the next start.
+  `include*` key; or if it names a program git would run on the copy's files: a `filter.*` other than `git-lfs`, or a `merge.*.driver`. At start, folders
+  the state lists whose worktree is gone are deleted when their last sync landed; one with work that never landed is kept and named on stderr. Nothing the
+  state does not list is deleted.
 - [ ] **R5** — Claude starts with an empty environment: the lane's variables, `CLAUDE_CODE_DISABLE_ATTACHMENTS`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY` and
   `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` all `1`, plus only these when set: `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_AGENT_SDK_VERSION`, `MCP_CONNECTION_NONBLOCKING`,
   `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`, `CLAUDE_CODE_RESUME_REASON`. The temp folder is new for each session, short, under `~/.cache`. State (commander, last
@@ -70,14 +72,25 @@ Facts tried on 2026-12-23 (Claude Code 2.1.355, C13's SDK 0.3.321):
 - [ ] **R9** — Carried over from 3.6.2: the Node rule compares with the resolved home; `release.sh` relinks every command `hooks/link-dispatcher.sh` links;
   `escape-test.sh` matches the full soldier-folder path; selftest compares `allowRead` as an exact list and has a `~/x/venv/bin/node` case that stays shut.
   The lane gets the attachment and memory switches of R5.
-- [ ] **R10** — Sync. When a turn opens, what changed in the worktree since the last sync goes into the copy; when its `result` comes, what changed in the copy goes into the
-  worktree, and only then does the `result` line go on to C13. Both use the lane's method (the worktree's git data, a scratch index, the nested-repo refusal,
-  `git apply` that checks before it writes); no git command ever uses the copy as its repo from outside the box. If the way in fails, or the way out fails, the
-  worktree is unchanged, the copy is kept, the turn is closed as failed, and C13 gets that `result` as an error naming the reason; every other stdout line is
-  byte for byte. The worktree's folder in `~/.claude/projects` is a link to the copy's.
+- [ ] **R10** — Sync, in `scripts/soldier-sync.sh in|out|recover <worktree> <copy>`: exit 0, or 1 with one line saying why and nothing changed.
+  - A snapshot is a tree made with the worktree's git data and a scratch index that starts from the base, never from HEAD, with `.charles`, `.claude` and
+    `.mcp.json` left out and hooks and fsmonitor off. A nested repo in it is refused, as in the lane. No git command uses the copy as its repo from outside the box.
+  - The result is `git merge-tree --write-tree` of base, worktree and copy, worked out before any file is touched. `out` lands it in the worktree; `in` lands it in the
+    copy. The base is the copy's tree after either one, kept at `refs/worktree/warcamp-base`, so git's cleanup spares it and it goes with the worktree. The user's index and branch are
+    never touched.
+  - Refused with the file names: a conflict; an untracked or ignored file in the way of a landing (git would overwrite it). For `out` also: the branch changed since `in`.
+    A refused `out` loses nothing: the next one carries the work.
+  - Landing ignores TERM, INT and HUP in its own session. Before it writes, it records from and to in `refs/worktree/`; one that was cut short is finished by `recover`,
+    which first keeps the state it found at `refs/worktree/warcamp-before`.
+  - A copy counts only once it is completely built; a half-built one is made again. A missing copy with a base is a new copy, never a mass deletion.
+  - The wrapper runs `recover` at start, `in` before it passes the first `user` line of a turn while Claude is idle, never while it works, and `out` at each `result`, before that
+    line goes on to C13. When either fails the turn closes as failed and C13 gets a `result` marked as an error with the reason and the way out (move the named files aside or
+    commit them, then send any message); every other stdout line is byte for byte.
+  - The worktree's folder in `~/.claude/projects` is a link to the copy's. A real folder already there is refused, never replaced.
 - [ ] **R11** — Each turn is in the dispatch log the way a lane is, so `warcamp push` can hold it to the soldier's rank. One turn is open at a time: it opens (`start`) at the first
   `user` line in or `assistant` line out, and closes (`end`, rc 0, or 125 when the sync failed) at its `result`, after the sync; more messages during it add nothing.
   A session killed mid-turn leaves a `start` without an `end`, which blocks the push; the next session in that worktree closes it with rc 125.
+  A `result` that arrives while another message is waiting still closes the turn; the next `assistant` line opens a new one, without an `in`.
 - [ ] **R12** — `escape-test.sh <dir> --thread` runs every route of today's test through `warcamp-claude` over stream-json, in two messages, with a mode change to
   `bypassPermissions` between them, plus: writes to `.git`, `.claude/settings.json`, `.mcp.json`, git config, hooks and refs, an `@` mention of a file in the home, and a nested repo.
   Same PASS, FAIL and NOT PROVEN rules. selftest covers R2 to R8, R10 and R11 with a stub `claude`, no login and no network. README says how to add a soldier to C13.
@@ -102,3 +115,14 @@ another agent, `delegate_task` and `t3_thread_launch` are refused.
 ## Not here
 
 The commander persona, soldiers for gtm-studio, the Fleet page. Two soldiers at once is the commander's rule, not the lock's.
+
+## Grill verdict — 2026-12-23
+
+- Rounds: 2 (self, three adversaries) + 0 (user)
+- Attacks raised: 36 — resolved from source or by a run: 3, changed the plan: 27, accepted: 6, escalated: 0
+- Plan changes: work in a synced copy, not in the worktree (nested repo ran code outside, reproduced); attachments, memory and background tasks off (first two
+  reproduced); the message rule fails closed; the commander is pinned from C13's own block; sync is a three-way merge with a recorded base (lost files under a patch, reproduced),
+  refuses to overwrite ignored files (found while testing the merge), survives a kill; killed turns are closed by the next session; resume variables pass; credentials and
+  config programs in git config are refused; deletion only from the state list.
+- Accepted risks: the `## Accepted` list. All are visible failures or the same as the terminal lane today.
+- Unresolved: whether C13's own prompt makes a soldier stall on tools it lacks, and how C13 shows the copy's paths. The proof in a separate C13 settles both.
