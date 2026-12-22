@@ -7394,6 +7394,7 @@ cat > "$WT_/plug/scripts/soldier-sync.sh" <<'EOF2'
 #!/usr/bin/env bash
 c="$(dirname "$0")/../../ctl"; echo "$1 $2 $3" >> "$c/sync.log"
 [ ! -e "$c/fail-$1" ] || { cat "$c/fail-$1"; exit 1; }
+[ "$1" != out ] || [ ! -e "$c/break-log" ] || { l="$2/.charles/dispatches.jsonl"; mv "$l" "$l.kept"; mkdir "$l"; }
 EOF2
 printf '#!/usr/bin/env bash\nexit 0\n' > "$WT_/bin/socat"; cp "$WT_/bin/socat" "$WT_/bin/bwrap"
 cat > "$WT_/bin/claude" <<'EOF2'
@@ -7478,6 +7479,8 @@ wt_no() { # wt_no LABEL TEXT args...
 }
 wt_no print 'stream-json' -p --output-format json hi
 wt_no half 'stream-json' --output-format=stream-json
+wt_no last 'stream-json' "${wt_args[@]}" --output-format=json
+wt_no last2 'stream-json' "${wt_args[@]}" --input-format text
 CLAUDE_CONFIG_DIR=/x wt_no config-dir 'CLAUDE_CONFIG_DIR' "${wt_args[@]}"
 mv "$wt_wh/proj/rex/agent.md" "$WT_/agent.md"; wt_no agent 'agent.md' "${wt_args[@]}"; mv "$WT_/agent.md" "$wt_wh/proj/rex/agent.md"
 echo github.com > "$wt_wh/hosts"; wt_no hosts 'would reach GitHub' "${wt_args[@]}"; rm "$wt_wh/hosts"
@@ -7590,6 +7593,13 @@ rm -f "$WT_/ctl/fail-out" "$S/.charles/dispatches.jsonl"; echo 'junk.txt is in t
 [ "$(wt_starts)$(wt_ends)" = 1125 ] && ! grep -q '"type": "user"' "$WT_/out/stdin" && jq -es 'length == 1 and .[0].is_error and (.[0].result | contains("junk.txt"))' "$WT_/out/c13" >/dev/null
 wt_t "a failed sync in keeps the message from claude and closes the turn as failed" $? "$(cat "$WT_/out/c13")"
 rm -f "$WT_/ctl/fail-in"
+
+# a turn whose end could not be written stays on record: no new turn until it is closed
+rm -f "$S/.charles/dispatches.jsonl"; touch "$WT_/ctl/break-log"; wt_l="$S/.charles/dispatches.jsonl"
+{ wt_user f1; echo @result; echo "@run rm '$WT_/ctl/break-log'"; wt_user f2; echo @result; echo "@run rmdir '$wt_l' && mv '$wt_l.kept' '$wt_l'"; wt_user f3; echo @result; } | wt_talk "$S"
+[ "$(wt_log | jq -rs 'map(.event) | join(",")')" = start,end,start,end ] && [ "$(wt_ends)" = 125,0 ] && [ "$(wt_log | jq -rs '.[0].run == .[1].run')" = true ] \
+  && ! grep -q f2 "$WT_/out/stdin" && grep -q f3 "$WT_/out/stdin" && [ ! -e "$wt_state/turn" ]
+wt_t "a turn whose end could not be logged blocks the next message until it is" $? "$(wt_log)"
 
 # a killed session leaves its turn open, which blocks the push; the next one closes it with 125
 rm -f "$S/.charles/dispatches.jsonl" "$WT_/proj/.charles/dispatches.jsonl"; echo hang > "$WT_/ctl/mode"
@@ -8065,6 +8075,12 @@ sy_t 'before lacks the found state' [ "$(sy_git -C "$SYW" show refs/worktree/war
 sy_t 'refs left' [ -z "$(sy_git -C "$SYW" for-each-ref refs/worktree/warcamp-from refs/worktree/warcamp-to)" ]
 sy_cut copy; printf 'n\n' > "$SYC/n"; sy_ok in; sy_is "$SYC/b.txt" B; sy_is "$SYC/d/f" d
 sy_done "sync: a landing cut short is finished by recover, in the worktree or the copy"
+sy_git -C "$SYW" add -A; sy_git -C "$SYW" commit -qm landed; sy_ok in; sy_from="$(sy_git -C "$SYW" rev-parse 'HEAD^{tree}')"
+printf 'late\n' > "$SYW/b.txt"; sy_git -C "$SYW" add -A; sy_to="$(sy_git -C "$SYW" write-tree)"; sy_git -C "$SYW" reset -q --hard
+sy_git -C "$SYW" checkout -q -b elsewhere; sy_cut worktree
+for sy_v in out in recover; do sy_no "$sy_v" 'switch back'; sy_is "$SYW/b.txt" B; done
+sy_git -C "$SYW" checkout -q feat; sy_ok recover; sy_is "$SYW/b.txt" late
+sy_done "sync: a landing cut short never finishes on another branch"
 
 sy_new signal; sy_ok in; mkdir "$SY/bin"
 printf '#!/usr/bin/env bash\ncase " $* " in *" read-tree -m -u "*) : > "%s"; sleep 1 ;; esac\nexec "%s" "$@"\n' "$SY/landing" "$(command -v git)" > "$SY/bin/git"; chmod +x "$SY/bin/git"

@@ -63,12 +63,18 @@ write_tree_to() { # write_tree_to DIR INDEX FROM TO
     setsid -w git -C "$1" -c core.hooksPath=/dev/null -c core.fsmonitor=false read-tree -m -u "$3" "$4" >/dev/null 2>"$TMP/err"
 }
 drop() { delref from && delref to; }
+head_of() { ref symbolic-ref -q HEAD || ref rev-parse HEAD || die "cannot read HEAD of $WT"; }
+# the soldier's work belongs to the branch the worktree had at the last `in`
+same_branch() { local was now # same_branch [WHAT TO DO]
+  [ -f "$GD/warcamp-branch" ] || return 0
+  was="$(cat "$GD/warcamp-branch")" && now="$(head_of)" || die "${now:-cannot read $GD/warcamp-branch}"
+  [ "$was" = "$now" ] || die "the branch of $WT changed during the turn (was $was, is $now)${1:-}"; }
 
 recover() {
   local from to side dir before target meta path mode sha p linked
   from="$(getref from)" && to="$(getref to)" || return 0
   side="$(cat "$GD/warcamp-landing" 2>/dev/null)"
-  case "$side" in worktree) dir="$WT" ;; copy) dir="$CP"; [ -d "$CP" ] || { drop; return; } ;; *) die "cannot tell where the cut landing went: no $GD/warcamp-landing" ;; esac
+  case "$side" in worktree) dir="$WT"; same_branch ", and a landing on the first was cut short: switch back to it" ;; copy) dir="$CP"; [ -d "$CP" ] || { drop; return; } ;; *) die "cannot tell where the cut landing went: no $GD/warcamp-landing" ;; esac
   ref diff-tree -r -z --no-renames "$from" "$to" > "$TMP/raw" || die "cannot read the cut landing"
   snap "$dir" here.idx "$from" >/dev/null || die "cannot read the files in $dir: $(why)"
   # what the landing already wrote may be ignored by now: keep it in the -before tree too
@@ -113,10 +119,8 @@ land() {
 recover
 [ "$MODE" != recover ] || exit 0
 
-branch="$(ref symbolic-ref -q HEAD || ref rev-parse HEAD)" || die "cannot read HEAD of $WT"
-if [ "$MODE" = out ] && [ -f "$GD/warcamp-branch" ] && [ "$(cat "$GD/warcamp-branch")" != "$branch" ]; then
-  die "the branch of $WT changed during the turn (was $(cat "$GD/warcamp-branch"), is $branch)"
-fi
+branch="$(head_of)" || die "$branch"
+[ "$MODE" != out ] || same_branch
 
 base="$(getref base || ref rev-parse -q --verify 'HEAD^{tree}')" || die "$WT has no commit"
 w="$(snap "$WT" w.idx "$base")" || die "cannot read the files in $WT: $(why)"

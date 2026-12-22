@@ -24,11 +24,11 @@ PROJECT="$(basename -- "$PROJECT_DIR")"; WH="$(dirname -- "$PROJECT_DIR")"
 [ -z "${CLAUDE_CONFIG_DIR:-}" ] || die "this account has its own CLAUDE_CONFIG_DIR; a soldier uses the default one"
 fin=""; fout=""; prev=""
 for a in "$@"; do
-  case "$a" in --input-format=stream-json) fin=1 ;; --output-format=stream-json) fout=1 ;; esac
-  [ "$a" != stream-json ] || case "$prev" in --input-format) fin=1 ;; --output-format) fout=1 ;; esac
+  case "$a" in --input-format=*) fin="${a#*=}" ;; --output-format=*) fout="${a#*=}" ;; esac
+  case "$prev" in --input-format) fin="$a" ;; --output-format) fout="$a" ;; esac   # claude takes the last one
   prev="$a"
 done
-[ -n "$fin" ] && [ -n "$fout" ] || die "only stream-json in and out (titles and commit text need another account)"
+[ "$fin" = stream-json ] && [ "$fout" = stream-json ] || die "only stream-json in and out (titles and commit text need another account)"
 
 [[ "$NAME" =~ ^[a-z][a-z0-9-]*$ ]] || die "bad soldier name '$NAME' (lowercase letters, digits, dashes)"
 [ -f "$SOLDIER/agent.md" ] || die "no $SOLDIER/agent.md"

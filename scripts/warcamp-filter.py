@@ -129,6 +129,9 @@ def git(*args):
 
 def start_turn():
     global turn, turns
+    close_dead_turn()  # one whose end could not be written
+    if os.path.exists(os.path.join(STATE, "turn")):
+        return False
     turns += 1
     record = {"ts": now(), "event": "start", "lane": "implement", "engine": "claude",
               "run": f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}-{turns}-implement",

@@ -56,7 +56,7 @@ Facts tried on 2026-12-23 (Claude Code 2.1.355, C13's SDK 0.3.321):
   `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`, `CLAUDE_CODE_RESUME_REASON`. The temp folder is new for each session, short, under `~/.cache`; one a killed session left is deleted at the next start. State (commander, last
   synced tree, lock, settings) sits in a folder the sandbox and the file tools cannot read or write.
 - [ ] **R6** — Arguments are an allow list: stream formats, `--verbose`, model, effort, thinking, session id, resume, resume point, fork, partial messages, replay,
-  title. Both `--flag value` and `--flag=value` are read. Everything else is dropped with its value, `--settings` and `--mcp-config` included.
+  title, no saved session (C13's status check sends it). A stream format given twice counts as its last value. Both `--flag value` and `--flag=value` are read. Everything else is dropped with its value, `--settings` and `--mcp-config` included.
   Ours are added: `--setting-sources ""`, `--strict-mcp-config`, `--permission-mode dontAsk`, `--tools`, `--settings`.
 - [ ] **R7** — stdin is an allow list, one JSON object per line, parsed and written again as ASCII JSON. Kinds passed: `user`, `control_request`, `control_response`,
   `control_cancel_request`, `keep_alive`; any other line is dropped. The worktree's path in a `user` text becomes the copy's. Control requests:
@@ -82,7 +82,7 @@ Facts tried on 2026-12-23 (Claude Code 2.1.355, C13's SDK 0.3.321):
     never touched.
   - Refused with the file names: a conflict; an untracked or ignored file in the way of a landing (git would overwrite it). For `out` also: the branch changed since `in`.
     A refused `out` loses nothing: the next one carries the work.
-  - Landing ignores TERM, INT and HUP in its own session. Before it writes, it records from and to in `refs/worktree/`; one that was cut short is finished by `recover`,
+  - Landing ignores TERM, INT and HUP in its own session. Before it writes, it records from and to in `refs/worktree/`; one that was cut short is finished by `recover`, only on the branch it was for,
     which first keeps the state it found at `refs/worktree/warcamp-before`.
   - A copy counts only once it is completely built; a half-built one is made again. A missing copy with a base is a new copy, never a mass deletion.
   - The wrapper runs `recover` at start, `in` before it passes the first `user` line of a turn while Claude is idle, never while it works, and `out` at each `result`, before that
@@ -92,6 +92,7 @@ Facts tried on 2026-12-23 (Claude Code 2.1.355, C13's SDK 0.3.321):
 - [ ] **R11** — Each turn is in the dispatch log the way a lane is, so `warcamp push` can hold it to the soldier's rank. One turn is open at a time: it opens (`start`) at the first
   `user` line in or `assistant` line out, and closes (`end`, rc 0, or 125 when the sync failed) at its `result`, after the sync; more messages during it add nothing.
   A session killed mid-turn leaves a `start` without an `end`, which blocks the push; the next session in that worktree closes it with rc 125.
+  A turn whose `end` could not be written is closed the same way, and no new turn starts before that.
   A `result` that arrives while another message is waiting still closes the turn; the next `assistant` line opens a new one, without an `in`.
 - [ ] **R12** — `escape-test.sh <dir> --thread` runs every route of today's test through `warcamp-claude` over stream-json, in two messages, with a mode change to
   `bypassPermissions` between them, plus: writes to `.git`, `.claude/settings.json`, `.mcp.json`, git config, hooks and refs, an `@` mention of a file in the home, and a nested repo.
