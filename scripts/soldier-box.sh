@@ -26,14 +26,14 @@ box_implementer() { awk 'f >= 2 { print } /^---$/ { f++ }' "$1/../agents/claude-
 box_settings() {
   local wh="$1" hosts="$2" copy="$3" cache="$4" dir="$5" root="$6" tmp="$7" gitdata="$8" deny allow
   # /run and /tmp whole: tmux, X11, ssh-agent, Docker, the system bus and others all listen there, and each runs things outside
-  # every other disk too: any top folder that is not on this list. DIR's and ROOT's go in by name, in case one sits in a system folder
-  deny="$({ local d; for d in /*/; do d="${d%/}"
-      case "$d" in /bin|/boot|/dev|/etc|/lib*|/opt|/proc|/root|/sbin|/snap|/sys|/usr|/var) ;; *) echo "$d" ;; esac; done
+  # every other disk too, and /var (its tmp and crash dumps are the user's): any top folder that is not on this list. DIR's and ROOT's go in by name, in case one sits in a system folder
+  deny="$({ local d; for d in /*/ /.[!.]*/; do d="${d%/}"; [ -d "$d" ] || continue
+      case "$d" in /bin|/boot|/dev|/etc|/lib|/lib32|/lib64|/libx32|/lib*.usr-is-merged|/opt|/proc|/root|/sbin|/snap|/sys|/usr) ;; *) echo "$d" ;; esac; done
     echo "$HOME"; echo "/$(cut -d/ -f2 <<<"$dir")"; echo "/$(cut -d/ -f2 <<<"$root")"; echo /run; echo /tmp; } | box_arr)"
   allow="$({ echo "$copy"; echo "$gitdata"; echo "$tmp"; echo "$cache"
-    [ ! -d "$HOME/.cache/ms-playwright" ] || readlink -f "$HOME/.cache/ms-playwright"
-    local p
-    while IFS= read -r p; do [ -e "$HOME/$p" ] && echo "$HOME/$p"; done < <(box_lines "$wh/read-paths" .cargo/bin .cargo/registry .cargo/git .rustup .bun .local/bin .local/share/uv/python)
+    # the browsers only: Playwright MCP keeps profiles with saved logins (mcp-*) beside them
+    local p; for p in "$HOME"/.cache/ms-playwright/{chromium,chromium_headless_shell,firefox,webkit,ffmpeg}-[0-9]*/; do [ ! -d "$p" ] || readlink -f "$p"; done
+    while IFS= read -r p; do [ -e "$HOME/$p" ] && echo "$HOME/$p"; done < <(box_lines "$wh/read-paths" .cargo/bin .rustup .bun .local/bin .local/share/uv/python)
     # node and npm are often links into a versioned install under the home; show that install only, never a shared folder like ~/.local.
     # Every node on PATH: the first can be a launcher (vite-plus) that hides the real one
     local home; home="$(readlink -f "$HOME")"

@@ -7201,7 +7201,7 @@ sl_git -C "$SL/main" config apply.whitespace fix; sl_git -C "$SL/main" config di
 printf 'REX-AGENT-LINE\n' > "$SL/wh/main/rex/agent.md"; printf 'REX-LESSON-LINE\n' > "$SL/wh/main/rex/lessons.md"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$SL/bin/socat"; cp "$SL/bin/socat" "$SL/bin/bwrap"
 # node as a link into a versioned install under the home
-mkdir -p "$SL/browsers" "$SL/home/.cache"; ln -s "$SL/browsers" "$SL/home/.cache/ms-playwright"
+mkdir -p "$SL/browsers/chromium-1" "$SL/browsers/mcp-chrome-1" "$SL/home/.cache"; ln -s "$SL/browsers" "$SL/home/.cache/ms-playwright"
 mkdir -p "$SL/home/.local/lib/node-v9.9.9/bin" "$SL/home/.local/bin"; cp "$SL/bin/socat" "$SL/home/.local/lib/node-v9.9.9/bin/node"; ln -s "$SL/home/.local/lib/node-v9.9.9/bin/node" "$SL/bin/node"
 # the stub records what it was given; mode and folders are files because the lane starts it with an empty env
 cat > "$SL/bin/claude" <<'EOF2'
@@ -7289,7 +7289,7 @@ if [ "$sl_rc" -eq 0 ] && [ "$sl_clone" = "$SL/wt.soldier-$(sl_log | jq -rs 'map(
   && [ "$sl_envnames" = "BUN_CAPPED BUN_INSTALL_CACHE_DIR BUN_RUNTIME_TRANSPILER_CACHE_PATH CARGO_HOME CLAUDE_CODE_DISABLE_ATTACHMENTS CLAUDE_CODE_DISABLE_AUTO_MEMORY HOME LANG PATH PLAYWRIGHT_BROWSERS_PATH TERM TMPDIR USER UV_CACHE_DIR npm_config_cache " ] \
   && [ "$(grep -cxE 'CLAUDE_CODE_DISABLE_(ATTACHMENTS|AUTO_MEMORY)=1' "$SL/out/env")" -eq 2 ] \
   && grep -qxF "UV_CACHE_DIR=$sl_clone.cache/uv" "$SL/out/env" && grep -qxF "BUN_INSTALL_CACHE_DIR=$sl_clone.cache/bun" "$SL/out/env" && grep -qxF BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 "$SL/out/env" && grep -qxF "npm_config_cache=$sl_clone.cache/npm" "$SL/out/env" \
-  && grep -qxF "CARGO_HOME=$sl_clone.cache/cargo" "$SL/out/env" && grep -qxF "PLAYWRIGHT_BROWSERS_PATH=$SL/browsers" "$SL/out/env" \
+  && grep -qxF "CARGO_HOME=$sl_clone.cache/cargo" "$SL/out/env" && grep -qxF "PLAYWRIGHT_BROWSERS_PATH=$SL/browsers" "$SL/out/env" && grep -qxF BUN_CAPPED=1 "$SL/out/env" \
   && [ -e "$SL/out/cache-ok" ] && [ ! -e "$sl_clone.cache" ] \
   && grep -qF "charles-dir: $sl_clone" "$SL/out/prompt" && ! grep -qxF "charles-dir: $SL/wt" "$SL/out/prompt"; then
   echo "  PASS  a soldier slice runs in a clone with an empty env, lands uncommitted in --dir (edits, deletes, modes, binaries), and the clone goes"; pass=$((pass+1))
@@ -7301,8 +7301,8 @@ if jq -e --arg c "$sl_clone" --arg h "$SL/home" --arg top "$sl_top" --arg tmp "$
     .sandbox.enabled and .sandbox.failIfUnavailable and (.sandbox.allowUnsandboxedCommands == false) and .sandbox.autoAllowBashIfSandboxed
     and .sandbox.network.strictAllowlist and .sandbox.network.allowAllUnixSockets
     and (.sandbox.network.allowedDomains == ["files.pythonhosted.org","index.crates.io","pypi.org","registry.npmjs.org","static.crates.io"])
-    and ([$h, $top, "/run", "/tmp", "/home", "/mnt", "/srv"] - .sandbox.filesystem.denyRead == [])
-    and (.sandbox.filesystem.allowRead | index($c) and index($objs) and index($tmp) and index("\($h)/.cargo/bin") and index("\($h)/.bun") and index("\($h)/.local/share/uv/python") and index("\($h)/.local/lib/node-v9.9.9") and index("\($c).cache") and index($br) and (index("\($h)/.rustup") | not))
+    and ([$h, $top, "/run", "/tmp", "/home", "/mnt", "/srv", "/var"] - .sandbox.filesystem.denyRead == [])
+    and (.sandbox.filesystem.allowRead | index($c) and index($objs) and index($tmp) and index("\($h)/.cargo/bin") and index("\($h)/.bun") and index("\($h)/.local/share/uv/python") and index("\($h)/.local/lib/node-v9.9.9") and index("\($c).cache") and index("\($br)/chromium-1") and (index($br) or index("\($br)/mcp-chrome-1") | not) and (index("\($h)/.rustup") | not))
     and (.sandbox.filesystem.denyWrite == [$wh])
     and (.sandbox.filesystem.allowWrite == ["\($c).cache"])
     and (.permissions.allow == ["Bash", "Read(/\($c)/**)", "Edit(/\($c)/**)"])' "$SL/out/settings.json" >/dev/null && [[ "$sl_tmp" == "$SL/home/.cache/wc."* ]] && [ ! -e "$sl_tmp" ]; then
@@ -7332,7 +7332,7 @@ sl_reset; printf 'example.org\n' > "$SL/wh/hosts"; printf '.mytool\n.gone\n' > "
 echo noop > "$SL/mode"; sl_run --path "$SL/bin:$sl_nodes$PATH" --lane implement --soldier rex --dir "$SL/wt" t >/dev/null
 sl_tmp="$(sed -n 's/^TMPDIR=//p' "$SL/out/env")"; sl_clone="$(cat "$SL/out/pwd")"
 if jq -e --arg h "$SL/home" --arg c "$sl_clone" --arg tmp "$sl_tmp" --arg objs "$SL/main/.git/objects" --arg br "$SL/browsers" '.sandbox.network.allowedDomains == ["example.org"]
-    and .sandbox.filesystem.allowRead == ([$c, $objs, $tmp, $br, "\($c).cache", "\($h)/.mytool", "\($h)/.local/lib/node-v9.9.9", "\($h)/.nvm/versions/node/v8.8.8", "\($h)/node-v7.7.7-linux-x64"] | unique)' "$SL/out/settings.json" >/dev/null; then
+    and .sandbox.filesystem.allowRead == ([$c, $objs, $tmp, "\($br)/chromium-1", "\($c).cache", "\($h)/.mytool", "\($h)/.local/lib/node-v9.9.9", "\($h)/.nvm/versions/node/v8.8.8", "\($h)/node-v7.7.7-linux-x64"] | unique)' "$SL/out/settings.json" >/dev/null; then
   echo "  PASS  hosts and read-paths in WARCAMP_HOME replace the defaults, and only versioned node installs open"; pass=$((pass+1))
 else
   echo "  FAIL  custom hosts/read-paths ignored: $(cat "$SL/out/settings.json")"; fail=$((fail+1))
