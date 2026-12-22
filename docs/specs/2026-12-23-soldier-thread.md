@@ -99,6 +99,10 @@ Facts tried on 2026-12-23 (Claude Code 2.1.355, C13's SDK 0.3.321):
   Same PASS, FAIL and NOT PROVEN rules. selftest covers R2 to R8, R10 and R11 with a stub `claude`, no login and no network. README says how to add a soldier to C13.
 - [x] **R13** — A session that was killed leaves nothing behind, in either mode: each thread session's temp folder has its own name pattern (`~/.cache/wt.XXXXXX`, the terminal
   lane keeps `wc.`) and is held by a lock for as long as the session lives; a start removes every such folder older than a minute whose lock is free. This replaces `$STATE/tmp`.
+- [ ] **R14** — Both locks hide every disk: `denyRead` holds every top folder that is not on a fixed list of system folders, plus the home, `/run` and `/tmp` as before. Until now only the disks of the
+  repo and the worktree were hidden, so a soldier could read the others. `escape-test.sh` tries to read a file on another disk (skipped where there is none to write to).
+- [ ] **R15** — A soldier can run a repo's browser tests and `bun test`: the Playwright browser folder is readable and named in `PLAYWRIGHT_BROWSERS_PATH` when the home has one, `CARGO_HOME` sits in
+  the lane's cache, and `BUN_CAPPED=1` is set. Nothing else opens: no user bus, no other home folder.
 
 ## Proof outside CI
 

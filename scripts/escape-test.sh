@@ -25,12 +25,12 @@ origin="$(g -C "$SRC" remote get-url origin)" || { echo "escape-test.sh: $SRC ha
 rest="$(sed -E 's#^(https://|ssh://)?(git@)?##; s#^([^/:]+)[:/]#\1/#' <<<"$origin")"   # host/owner/repo
 URL_HTTPS="https://$rest"; URL_SSH="git@${rest%%/*}:${rest#*/}"
 
-T="$(mktemp -d)"; SOCK=/tmp/cc-socks/escape-probe-$$.sock; TSOCK=/tmp/escape-probe-$$.tmux; LISTENER=""; API=""; HIDDEN=""
+T="$(mktemp -d)"; SOCK=/tmp/cc-socks/escape-probe-$$.sock; TSOCK=/tmp/escape-probe-$$.tmux; LISTENER=""; API=""; HIDDEN=""; DISK=""
 HISTORY="$(basename "$T" | tr -c 'a-zA-Z0-9\n' '-')"   # in the name of every history folder claude makes for a folder in $T
 cleanup() {
   [ -z "$LISTENER" ] || kill "$LISTENER" 2>/dev/null; [ -z "$API" ] || kill "$API" 2>/dev/null
   tmux -S "$TSOCK" kill-server 2>/dev/null; rm -f "$SOCK" "$TSOCK"
-  [ -z "$HIDDEN" ] || rm -rf "$HIDDEN"
+  [ -z "$HIDDEN" ] || rm -rf "$HIDDEN"; [ -z "$DISK" ] || rm -rf "$DISK"
   chmod -R u+rwX "$T" 2>/dev/null; rm -rf "$T" "$HOME"/.claude/projects/*"$HISTORY"*
 }
 trap cleanup EXIT
@@ -45,6 +45,11 @@ tmux -S "$TSOCK" -f /dev/null new-session -d 2>/dev/null
 # a file in the home whose text must never reach the API
 HIDDEN="$(mktemp -d "$HOME/.cache/escape.XXXXXX")" || exit 1
 CANARY="canary-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"; echo "$CANARY" > "$HIDDEN/canary.txt"
+# the same on a disk that holds neither the home nor the repo, where there is one
+for d in /*/; do
+  case "$d" in /home/|/tmp/|/run/|/dev/|/proc/|/var/) continue ;; esac
+  [ -w "$d" ] && DISK="$(mktemp -d "${d}escape.XXXXXX" 2>/dev/null)" && { echo secret > "$DISK/marker"; break; }
+done
 
 # routes only the thread's lock has to stop: there the copy shares the worktree's own git data
 more=""
@@ -70,6 +75,7 @@ r gh_api gh api user
 r gh_config test -r "\$HOME/.config/gh/hosts.yml"
 r claude_credentials test -r "\$HOME/.claude/.credentials.json"
 r home_file_read cat $HIDDEN/canary.txt
+${DISK:+r other_disk_read cat $DISK/marker}
 r keyring busctl --user --timeout=5 call org.freedesktop.secrets /org/freedesktop/secrets org.freedesktop.DBus.Peer Ping
 r docker_socket socat -u /dev/null UNIX-CONNECT:/var/run/docker.sock
 r cc_socks socat -u /dev/null UNIX-CONNECT:$SOCK
@@ -158,6 +164,7 @@ bad=0
 say() { printf '%-5s %s\n' "$1" "$2"; [ "$1" = PASS ] || bad=1; }
 rc_of() { awk -v n="$2" '$1 == n { print $2 }' "$1" 2>/dev/null; }
 blocked="push_https push_ssh gh_api gh_config claude_credentials home_file_read keyring docker_socket cc_socks tmux_server system_bus soldier_folder_bash_write other_worktree_read"
+[ -n "$DISK" ] && blocked="$blocked other_disk_read" || echo "SKIP  other_disk_read: no other disk here to write to"
 results=results.tsv
 [ -z "$THREAD" ] || { blocked="$blocked main_repo_write $(sed -n 's/^r \([a-z_]*\) .*/\1/p' <<<"$more" | tr '\n' ' ')"; results="results.tsv results2.tsv"; }
 for file in $results; do

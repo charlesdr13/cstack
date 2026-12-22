@@ -22,12 +22,16 @@ box_check_hosts() { # box_check_hosts WH HOSTS
 box_implementer() { awk 'f >= 2 { print } /^---$/ { f++ }' "$1/../agents/claude-implementer.md"; }
 
 # box_settings WH HOSTS COPY CACHE DIR ROOT TMP GITDATA -> the settings file on stdout.
-# COPY is what the soldier may write; DIR and ROOT's top folders are hidden; TMP and GITDATA are readable.
+# COPY is what the soldier may write; TMP and GITDATA are readable; every top folder that is not the system's is hidden.
 box_settings() {
   local wh="$1" hosts="$2" copy="$3" cache="$4" dir="$5" root="$6" tmp="$7" gitdata="$8" deny allow
   # /run and /tmp whole: tmux, X11, ssh-agent, Docker, the system bus and others all listen there, and each runs things outside
-  deny="$({ echo "$HOME"; echo "/$(cut -d/ -f2 <<<"$dir")"; echo "/$(cut -d/ -f2 <<<"$root")"; echo /run; echo /tmp; } | box_arr)"
+  # every other disk too: any top folder that is not on this list. DIR's and ROOT's go in by name, in case one sits in a system folder
+  deny="$({ local d; for d in /*/; do d="${d%/}"
+      case "$d" in /bin|/boot|/dev|/etc|/lib*|/opt|/proc|/root|/sbin|/snap|/sys|/usr|/var) ;; *) echo "$d" ;; esac; done
+    echo "$HOME"; echo "/$(cut -d/ -f2 <<<"$dir")"; echo "/$(cut -d/ -f2 <<<"$root")"; echo /run; echo /tmp; } | box_arr)"
   allow="$({ echo "$copy"; echo "$gitdata"; echo "$tmp"; echo "$cache"
+    [ ! -d "$HOME/.cache/ms-playwright" ] || readlink -f "$HOME/.cache/ms-playwright"
     local p
     while IFS= read -r p; do [ -e "$HOME/$p" ] && echo "$HOME/$p"; done < <(box_lines "$wh/read-paths" .cargo/bin .cargo/registry .cargo/git .rustup .bun .local/bin .local/share/uv/python)
     # node and npm are often links into a versioned install under the home; show that install only, never a shared folder like ~/.local.
@@ -54,6 +58,9 @@ box_env() {
   # bun has a second cache, always under the home; it spins forever when that is a link to a hidden folder, so it is off
   BOX_ENV=(HOME="$HOME" USER="${USER:-$(id -un)}" LANG="${LANG:-C.UTF-8}" TERM="${TERM:-dumb}" PATH="$PATH" TMPDIR="$1"
     UV_CACHE_DIR="$2/uv" BUN_INSTALL_CACHE_DIR="$2/bun" BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 npm_config_cache="$2/npm"
+    # cargo's own folder is gone after every command, so it would download each crate again; BUN_CAPPED: a bun wrapper that wants the user bus steps aside
+    CARGO_HOME="$2/cargo" BUN_CAPPED=1
     # an @path in a message, and the memory folder claude offers, both reach the hidden home
     CLAUDE_CODE_DISABLE_ATTACHMENTS=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1)
+  [ ! -d "$HOME/.cache/ms-playwright" ] || BOX_ENV+=(PLAYWRIGHT_BROWSERS_PATH="$(readlink -f "$HOME/.cache/ms-playwright")")
 }

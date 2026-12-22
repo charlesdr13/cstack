@@ -679,8 +679,8 @@ your own `gh` and GitHub access and a network, so run it by hand. The sandbox ne
 
 Three honest limits. This stops a confused agent, not an attacker. The green command still runs the
 soldier's code outside the sandbox, as it does for every lane. And the sandbox doesn't block Unix
-sockets as such: it hides `/run`, `/tmp`, your home and the repo's disk, so a service whose socket
-lives elsewhere is reachable.
+sockets as such: it hides your home and every top folder that isn't the system's (`/run`, `/tmp`, other disks), so
+a service whose socket lives elsewhere is reachable.
 
 ## A soldier in C13 Code
 
