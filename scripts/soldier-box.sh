@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# soldier-box.sh — sourced by soldier-lane.sh and warcamp-claude.sh: the box a soldier's claude runs in,
+# its settings file and its environment. The caller defines die().
+
+box_lines() { local f="$1"; shift; if [ -f "$f" ]; then grep -v '^[[:space:]]*$' "$f" || true; else printf '%s\n' "$@"; fi; }
+box_arr() { jq -Rn '[inputs | select(length > 0)] | unique'; }
+
+box_hosts() { # box_hosts WH -> the hosts the box may reach, one per line
+  box_lines "$1/hosts" registry.npmjs.org index.crates.io static.crates.io pypi.org files.pythonhosted.org
+}
+box_check_hosts() { # box_check_hosts WH HOSTS
+  local h
+  while IFS= read -r h; do
+    h="${h,,}"; h="${h%.}"
+    [[ -z "$h" || "$h" =~ ^[a-z0-9*.-]+$ ]] || die "host '$h' in $1/hosts is not a plain host name"
+    case "$h" in *'*'*|github.com|*.github.com|githubusercontent.com|*.githubusercontent.com)
+      die "host '$h' in $1/hosts would reach GitHub" ;; esac
+  done <<<"$2"
+}
+
+# claude-implementer's body, without its front matter
+box_implementer() { awk 'f >= 2 { print } /^---$/ { f++ }' "$1/../agents/claude-implementer.md"; }
+
+# box_settings WH HOSTS COPY CACHE DIR ROOT TMP GITDATA -> the settings file on stdout.
+# COPY is what the soldier may write; DIR and ROOT's top folders are hidden; TMP and GITDATA are readable.
+box_settings() {
+  local wh="$1" hosts="$2" copy="$3" cache="$4" dir="$5" root="$6" tmp="$7" gitdata="$8" deny allow
+  # /run and /tmp whole: tmux, X11, ssh-agent, Docker, the system bus and others all listen there, and each runs things outside
+  deny="$({ echo "$HOME"; echo "/$(cut -d/ -f2 <<<"$dir")"; echo "/$(cut -d/ -f2 <<<"$root")"; echo /run; echo /tmp; } | box_arr)"
+  allow="$({ echo "$copy"; echo "$gitdata"; echo "$tmp"; echo "$cache"
+    local p
+    while IFS= read -r p; do [ -e "$HOME/$p" ] && echo "$HOME/$p"; done < <(box_lines "$wh/read-paths" .cargo/bin .cargo/registry .cargo/git .rustup .bun .local/bin .local/share/uv/python)
+    # node and npm are often links into a versioned install under the home; show that install only, never a shared folder like ~/.local.
+    # Every node on PATH: the first can be a launcher (vite-plus) that hides the real one
+    while IFS= read -r p; do p="$(readlink -f "$p")"
+      [[ "$p" =~ ^"$HOME"/(.*/)?(node-v[0-9][^/]*|v[0-9.]+)/bin/node$ ]] && echo "${p%/bin/node}"
+    done < <(type -aP node)
+  } | box_arr)"
+  # allowAllUnixSockets: the sandbox cannot install its socket filter on some Ubuntu versions; the read denials hide the sockets instead.
+  # Rule paths need a double slash for an absolute path, and Edit covers the Write tool too.
+  jq -n --arg c "$copy" --arg cache "$cache" --arg wh "$wh" --argjson hosts "$(box_arr <<<"$hosts")" \
+    --argjson deny "$deny" --argjson allow "$allow" '{
+    permissions: {allow: ["Bash", "Read(/\($c)/**)", "Edit(/\($c)/**)"]},
+    sandbox: {enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, autoAllowBashIfSandboxed: true,
+      network: {allowedDomains: $hosts, strictAllowlist: true, allowAllUnixSockets: true},
+      filesystem: {allowWrite: [$cache], denyWrite: [$wh], denyRead: $deny, allowRead: $allow}}}'
+}
+
+# box_env TMP CACHE -> BOX_ENV, everything a soldier's claude gets (use with env -i)
+box_env() {
+  # package tools keep their cache under the hidden home; give them one of their own.
+  # Never XDG_CACHE_HOME: claude writes there itself, outside the sandbox, and a soldier could plant a link in it.
+  # bun has a second cache, always under the home; it spins forever when that is a link to a hidden folder, so it is off
+  BOX_ENV=(HOME="$HOME" USER="${USER:-$(id -un)}" LANG="${LANG:-C.UTF-8}" TERM="${TERM:-dumb}" PATH="$PATH" TMPDIR="$1"
+    UV_CACHE_DIR="$2/uv" BUN_INSTALL_CACHE_DIR="$2/bun" BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 npm_config_cache="$2/npm")
+}

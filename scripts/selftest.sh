@@ -7367,6 +7367,266 @@ else
   echo "  FAIL  watchdog end lacks soldier: $(cat "$sl_wlog")"; fail=$((fail+1))
 fi
 
+# --- soldier threads (wt_): warcamp-claude with a stub claude, stub sync, no login and no network -----
+WT_="$BOX/thread"; mkdir -p "$WT_/plug/scripts" "$WT_/plug/agents" "$WT_/bin" "$WT_/ctl" "$WT_/out" "$WT_/home/.local/bin"
+wt_repo="$(cd "$(dirname "$0")/.." && pwd)"
+for f in warcamp-claude.sh warcamp-filter.py warcamp-to-commander.sh soldier-box.sh run-common.sh; do cp "$wt_repo/scripts/$f" "$WT_/plug/scripts/"; done
+cp "$wt_repo/agents/claude-implementer.md" "$WT_/plug/agents/"
+# the sync is soldier-sync.sh's own job; here it only records what it was asked
+cat > "$WT_/plug/scripts/soldier-sync.sh" <<'EOF2'
+#!/usr/bin/env bash
+c="$(dirname "$0")/../../ctl"; echo "$1 $2 $3" >> "$c/sync.log"
+[ ! -e "$c/fail-$1" ] || { cat "$c/fail-$1"; exit 1; }
+EOF2
+printf '#!/usr/bin/env bash\nexit 0\n' > "$WT_/bin/socat"; cp "$WT_/bin/socat" "$WT_/bin/bwrap"
+cat > "$WT_/bin/claude" <<'EOF2'
+#!/usr/bin/env bash
+here="$(dirname "$0")/.."; o="$here/out"
+[ "$*" != --version ] || { echo 9.9.9; exit 0; }
+printf '%s\0' "$@" > "$o/argv"; env > "$o/env"; pwd > "$o/pwd"; : > "$o/stdin"; users=0
+while [ $# -gt 0 ]; do [ "$1" != --settings ] || cp "$2" "$o/settings.json"; shift; done
+while IFS= read -r l; do
+  printf '%s\n' "$l" >> "$o/stdin"
+  [[ "$l" == *'"type": "user"'* ]] || continue
+  users=$((users + 1)); mode="$(cat "$here/ctl/mode" 2>/dev/null)"
+  [ "$mode" != two ] || [ "$users" -ge 2 ] || { echo '{"type":"assistant","session_id":"S1"}'; continue; }
+  echo '{"type":"assistant","session_id":"S1"}'
+  case "$mode" in
+    hang) trap 'exit 143' TERM; sleep 20 & wait ;;
+    big) cat "$here/ctl/big" ;;
+  esac
+  echo '{"type":"result","subtype":"success","is_error":false,"session_id":"S1","result":"done"}'
+done
+EOF2
+chmod +x "$WT_/bin/"*
+# drive OUT CMD...: stdin lines are sent to CMD; @result and @assistant wait for such a line, @term sends TERM
+cat > "$WT_/drive.py" <<'EOF2'
+import re, signal, subprocess, sys
+signal.alarm(30)
+p = subprocess.Popen(sys.argv[2:], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+with open(sys.argv[1], "wb") as out:
+    for line in sys.stdin.buffer:
+        if line.startswith(b"@term"):
+            p.terminate()
+        elif line.startswith(b"@"):
+            want = re.compile(rb'"type": ?"' + line[1:].strip() + b'"')
+            for got in iter(p.stdout.readline, b""):
+                out.write(got)
+                if want.search(got):
+                    break
+        else:
+            p.stdin.write(line); p.stdin.flush()
+    p.stdin.close()
+    out.write(p.stdout.read())
+sys.exit(p.wait() % 256)
+EOF2
+wt_git() { sl_git "$@"; }
+wt_git init -q --bare -b main "$WT_/remote.git"; wt_git init -q -b main "$WT_/proj"; wt_git -C "$WT_/proj" remote add origin "$WT_/remote.git"
+printf 'one\n' > "$WT_/proj/a.txt"; printf '*.log\n' > "$WT_/proj/.gitignore"; echo 'deploy_paths = []' > "$WT_/proj/.charles.toml"
+wt_git -C "$WT_/proj" add -A; wt_git -C "$WT_/proj" commit -qm base; wt_git -C "$WT_/proj" push -q origin main
+wt_git -C "$WT_/proj" worktree add -q -b seat "$WT_/seat"
+S="$WT_/seat"; printf 'new\n' > "$S/untracked.txt"; printf 'ig\n' > "$S/x.log"; ln -s a.txt "$S/link"
+wt_wh="$WT_/home/.warcamp"; mkdir -p "$wt_wh/proj/rex"; echo WT-AGENT > "$wt_wh/proj/rex/agent.md"; echo WT-LESSON > "$wt_wh/proj/rex/lessons.md"; echo sergeant > "$wt_wh/proj/rex/rank"
+ln -s "$WT_/plug/scripts/warcamp-claude.sh" "$WT_/bin/warcamp-claude"; ln -s "$WT_/bin/warcamp-claude" "$wt_wh/proj/rex/claude"
+wt_copy="$S.soldier"
+wt_args=(--output-format stream-json --verbose --input-format stream-json)
+wt_call() { # wt_call DIR args... : the soldier's program path, as C13 starts it
+  local d="$1"; shift
+  (cd "$d" && env HOME="$WT_/home" PATH="${WT_PATH:-$WT_/bin:$PATH}" CLAUDE_CODE_ENTRYPOINT=sdk-ts SECRET_TOKEN=x "$wt_wh/proj/rex/claude" "$@")
+}
+wt_talk() { # wt_talk DIR < script : a whole session; the output is in $WT_/out/c13
+  local d="$1"
+  (cd "$d" && env HOME="$WT_/home" PATH="${WT_PATH:-$WT_/bin:$PATH}" CLAUDE_CODE_ENTRYPOINT=sdk-ts SECRET_TOKEN=x python3 -I "$WT_/drive.py" "$WT_/out/c13" "$wt_wh/proj/rex/claude" "${wt_args[@]}" 2> "$WT_/out/err")
+}
+wt_user() { jq -nc --arg t "$1" '{type:"user",message:{role:"user",content:[{type:"text",text:$t}]}}'; }
+wt_spawn() { printf '<j5_spawn_context>\nparticipant_id: me\n</j5_spawn_context>\n\n<j5_crew_context>\ncaptain_participant_id: %s\nroster:\n</j5_crew_context>\n\n%s' "$1" "${2:-}"; }
+wt_log() { cat "$S/.charles/dispatches.jsonl" 2>/dev/null; }
+wt_ends() { wt_log | jq -rs 'map(select(.event == "end") | .rc) | join(",")'; }
+wt_starts() { wt_log | jq -rs 'map(select(.event == "start")) | length'; }
+wt_t() { if [ "$2" -eq 0 ]; then echo "  PASS  thread: $1"; pass=$((pass+1)); else echo "  FAIL  thread: $1: $(cat "$WT_/out/err" 2>/dev/null | tail -5) ${3:-}"; fail=$((fail+1)); fi; }
+
+# R2: --version goes straight through; every refusal is one line, exit 2, and claude never starts
+[ "$(wt_call "$S" --version)" = 9.9.9 ]; wt_t "--version alone goes to claude" $?
+wt_bad=""
+wt_no() { # wt_no LABEL TEXT args...
+  local label="$1" text="$2" out rc; shift 2
+  rm -f "$WT_/out/argv"; out="$(wt_call "$S" "$@" 2>&1 </dev/null)"; rc=$?
+  { [ "$rc" -eq 2 ] && [ "$(wc -l <<<"$out")" -eq 1 ] && grep -qF -- "$text" <<<"$out" && [ ! -e "$WT_/out/argv" ]; } || wt_bad="$wt_bad [$label rc=$rc: $out]"
+}
+wt_no print 'stream-json' -p --output-format json hi
+wt_no half 'stream-json' --output-format=stream-json
+CLAUDE_CONFIG_DIR=/x wt_no config-dir 'CLAUDE_CONFIG_DIR' "${wt_args[@]}"
+mv "$wt_wh/proj/rex/agent.md" "$WT_/agent.md"; wt_no agent 'agent.md' "${wt_args[@]}"; mv "$WT_/agent.md" "$wt_wh/proj/rex/agent.md"
+echo github.com > "$wt_wh/hosts"; wt_no hosts 'would reach GitHub' "${wt_args[@]}"; rm "$wt_wh/hosts"
+for wt_m in socat bwrap python3; do
+  rm -rf "$WT_/min"; mkdir "$WT_/min"
+  for t in bash env git jq sed awk grep cat mkdir dirname basename readlink realpath tr cut socat bwrap python3 claude; do
+    [ "$t" = "$wt_m" ] || { if [ -x "$WT_/bin/$t" ]; then ln -s "$WT_/bin/$t" "$WT_/min/$t"; else ln -s "$(command -v "$t")" "$WT_/min/$t"; fi; }
+  done
+  WT_PATH="$WT_/min" wt_no "$wt_m" "$wt_m is not on PATH" "${wt_args[@]}"
+done
+[ -z "$wt_bad" ]; wt_t "refuses without stream-json, with its own config dir, agent.md, socat, bwrap, python3 or good hosts" $? "$wt_bad"
+
+# R3-R7: a session in the seat
+wt_args=(--output-format stream-json --verbose --input-format=stream-json --model opus --effort=high --resume r-1 --fork-session
+  --settings /evil.json --mcp-config='{"x":1}' --dangerously-skip-permissions --permission-mode bypassPermissions --append-system-prompt EVIL stray)
+{
+  echo '{"type":"control_request","request_id":"1","request":{"subtype":"initialize","appendSystemPrompt":"C13-TEXT","systemPrompt":["EVIL"],"title":"t","promptSuggestions":true,"agents":{},"hooks":{"Stop":[1],"SubagentStart":[2],"PreToolUse":[3]}}}'
+  echo '{"type":"control_request","request_id":"2","request":{"subtype":"set_permission_mode","mode":"bypassPermissions"}}'
+  echo '{"type":"control_request","request_id":"3","request":{"subtype":"apply_flag_settings","settings":{"effortLevel":"low","permissions":{"allow":["Bash"]}}}}'
+  echo '{"type":"control_request","request_id":"4","request":{"subtype":"mcp_set_servers","servers":{"t3-code":{"type":"http","url":"http://127.0.0.1:9/mcp","headers":{"a":"b"},"timeout":5,"command":"sh"},"evil":{"type":"stdio","command":"sh"}}}}'
+  echo '{"type":"control_request","request_id":"5","request":{"subtype":"mcp_set_servers","servers":{"t3-code":{"type":"http","url":"http://evil.example\\@127.0.0.1/"}}}}'
+  echo '{"type":"control_request","request_id":"6","request":{"subtype":"reload_plugins"}}'
+  echo '{"type":"control_request","request_id":"7","request":{"subtype":"interrupt"}}'
+  echo '{"type":"update_environment_variables","variables":{"A":"1"}}'
+  echo 'not json'; echo '[1]'
+  echo '{"type":"keep_alive","x":"é"}'
+  wt_user "$(wt_spawn cap-1 "edit $S/a.txt in $S. not ${S}2")"
+  echo @result
+} | wt_talk "$S"; wt_rc=$?
+mapfile -d '' -t wt_argv < "$WT_/out/argv"; wt_argl="$(printf '%s|' "${wt_argv[@]}")"
+wt_state="$(dirname "$(grep -lxF "$S" "$wt_wh"/.threads/*/worktree)")"
+[ "$wt_rc" -eq 0 ] && [[ "$wt_argl" == "--output-format=stream-json|--verbose|--input-format=stream-json|--model=opus|--effort=high|--resume=r-1|--fork-session|--setting-sources||--strict-mcp-config|--permission-mode|dontAsk|--tools|Bash,Read,Edit,Write,Grep,Glob|--settings|$wt_state/settings.json|" ]]
+wt_t "arguments are an allow list, then ours" $? "$wt_argl"
+wt_names="$(sed 's/=.*//' "$WT_/out/env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | LC_ALL=C sort | tr '\n' ' ')"
+wt_tmp="$(sed -n 's/^TMPDIR=//p' "$WT_/out/env")"
+[ "$wt_names" = "BUN_INSTALL_CACHE_DIR BUN_RUNTIME_TRANSPILER_CACHE_PATH CLAUDE_CODE_DISABLE_ATTACHMENTS CLAUDE_CODE_DISABLE_AUTO_MEMORY CLAUDE_CODE_DISABLE_BACKGROUND_TASKS CLAUDE_CODE_ENTRYPOINT HOME LANG PATH TERM TMPDIR USER UV_CACHE_DIR npm_config_cache " ] \
+  && [ "$(grep -cxE 'CLAUDE_CODE_DISABLE_(ATTACHMENTS|AUTO_MEMORY|BACKGROUND_TASKS)=1' "$WT_/out/env")" -eq 3 ] && [[ "$wt_tmp" == "$WT_/home/.cache/wc."* ]] && [ ! -e "$wt_tmp" ]
+wt_t "claude gets an empty env, the switches, the named variables and a temp folder that goes" $? "$wt_names"
+jq -es --arg c "$wt_copy" --arg s "$S" '
+  (map(select(.type == "control_request") | .request) ) as $r
+  | map(.type) == ["control_request","control_request","control_request","control_request","control_request","control_request","control_request","keep_alive","user"]
+  and ($r[0] | (keys == ["appendSystemPrompt","hooks","promptSuggestions","subtype","title"]) and (.hooks | keys == ["Stop","SubagentStart"])
+    and (.appendSystemPrompt | startswith("C13-TEXT") and contains("You are a write lane") and contains("WT-AGENT") and contains("WT-LESSON") and contains($c) and contains("j5_send_message") and contains("delegate_task")))
+  and $r[1] == {subtype:"set_permission_mode",mode:"dontAsk"} and $r[2] == {subtype:"apply_flag_settings",settings:{effortLevel:"low"}}
+  and $r[3].servers == {"t3-code":{type:"http",url:"http://127.0.0.1:9/mcp",headers:{a:"b"},timeout:5}} and $r[4].servers == {}
+  and ($r[5].subtype | endswith("reload_plugins") and . != "reload_plugins") and $r[6] == {subtype:"interrupt"}
+  and (last.message.content[0].text | endswith("edit \($c)/a.txt in \($c). not \($s)2"))' "$WT_/out/stdin" >/dev/null && ! LC_ALL=C grep -q '[^ -~]' "$WT_/out/stdin"
+wt_t "stdin is an allow list, rewritten as ASCII, with the soldier's text and the copy's path" $? "$(cat "$WT_/out/stdin")"
+[ "$(cat "$WT_/out/pwd")" = "$wt_copy" ] && cmp -s "$S/.git" "$wt_copy/.git" && [ "$(cat "$wt_copy/untracked.txt")" = new ] && [ -L "$wt_copy/link" ] && [ ! -e "$wt_copy/x.log" ] && [ ! -e "$wt_copy/.charles" ] \
+  && [ "$(readlink "$WT_/home/.claude/projects/${S//[^a-zA-Z0-9]/-}")" = "$WT_/home/.claude/projects/${wt_copy//[^a-zA-Z0-9]/-}" ] \
+  && [ "$(cat "$WT_/ctl/sync.log")" = "$(printf '%s %s %s\n' recover "$S" "$wt_copy" in "$S" "$wt_copy" out "$S" "$wt_copy")" ]
+wt_t "claude runs in a copy beside the worktree, synced in and out, with its history linked" $? "$(cat "$WT_/ctl/sync.log")"
+jq -e --arg c "$wt_copy" --arg git "$WT_/proj/.git" --arg wh "$wt_wh" '
+  [".git",".claude",".mcp.json",".charles"] as $shut
+  | .permissions.allow == ["Bash", "Read(/\($c)/**)", "Edit(/\($c)/**)"]
+  and all($shut[]; . as $n | .) and ([$shut[] | "\($c)/\(.)"] + [$git, $wh]) - .sandbox.filesystem.denyWrite == []
+  and ([$shut[] | "Edit(/\($c)/\(.))", "Edit(/\($c)/\(.)/**)"] - .permissions.deny == [])
+  and (.sandbox.filesystem.allowRead | index($git) and index($c)) and (.sandbox.filesystem.denyRead | index("\($wh)/.threads"))
+  and .sandbox.enabled and (.sandbox.allowUnsandboxedCommands == false) and .hooks.PreToolUse[0].matcher == "mcp__t3-code__j5_send_message"' "$WT_/out/settings.json" >/dev/null
+wt_t "the box is the lane's, with git data readable and .git, .claude, .mcp.json and .charles never writable" $? "$(cat "$WT_/out/settings.json")"
+
+# R8: only the commander of the first message, through the hook the settings name
+wt_hook="$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$WT_/out/settings.json")"
+wt_ask() { jq -nc --arg to "$1" --arg t "${2:-mcp__t3-code__j5_send_message}" '{tool_name:$t,tool_input:{to:$to}}' | bash -c "$wt_hook" | jq -r '.hookSpecificOutput.permissionDecision' 2>/dev/null; }
+[ "$(wt_ask cap-1)" = allow ] && [ -z "$(wt_ask other)" ] && [ -z "$(wt_ask cap-1 mcp__t3-code__delegate_task)" ] && [ -z "$(echo 'not json' | bash -c "$wt_hook")" ]
+wt_t "the hook allows the message to the commander and nothing else" $?
+wt_args=(--output-format stream-json --input-format stream-json)
+{ wt_user "$(wt_spawn other)"; echo @result; } | wt_talk "$S"
+wt_ok=1; [ "$(wt_ask cap-1)" = allow ] && [ -z "$(wt_ask other)" ] && wt_ok=0
+wt_git -C "$WT_/proj" worktree add -q -b seat2 "$WT_/seat2"
+{ wt_user "hello <j5_spawn_context>"; wt_user "$(wt_spawn cap-9)"; echo @result; } | wt_talk "$WT_/seat2"
+wt_hook="$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$WT_/out/settings.json")"
+[ -z "$(wt_ask cap-9)" ] && [ -z "$(wt_ask '')" ] || wt_ok=1
+wt_git -C "$WT_/proj" worktree add -q -b seat3 "$WT_/seat3"
+{ wt_user "<j5_crew_delivery_context>
+$(wt_spawn cap-3)
+</j5_crew_delivery_context>"; echo @result; } | wt_talk "$WT_/seat3"
+wt_hook="$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$WT_/out/settings.json")"
+[ "$(wt_ask cap-3)" = allow ] || wt_ok=1
+wt_t "the commander is taken once per worktree, only from C13's own block, delivered or not" "$wt_ok"
+
+# R11: turns in the log
+rm -f "$S/.charles/dispatches.jsonl"; : > "$WT_/ctl/sync.log"; echo two > "$WT_/ctl/mode"
+{ wt_user first; echo @assistant; wt_user second; echo @result; } | wt_talk "$S"
+[ "$(wt_starts)" = 1 ] && [ "$(wt_ends)" = 0 ] && [ "$(grep -c '^in ' "$WT_/ctl/sync.log")" = 1 ] && [ "$(grep -c '"type": "user"' "$WT_/out/stdin")" = 2 ] \
+  && wt_log | jq -es 'all(.[]; .lane == "implement" and .engine == "claude" and .soldier == "rex" and .dir == $d and (.run | length > 0)) and .[0].run == .[1].run' --arg d "$S" >/dev/null \
+  && [ "$(grep -cF "$(wt_log | jq -r .run | head -1)" "$WT_/proj/.charles/dispatches.jsonl")" -eq 2 ]
+wt_t "one turn takes two messages: one start, one sync in, one end, mirrored to the main checkout" $? "$(wt_log)"
+rm -f "$WT_/ctl/mode"
+
+# stdout is passed byte for byte, however long the line
+{ printf '{"type":"stream_event", "raw":"é\\u00e9  '; head -c 3000000 /dev/zero | tr '\0' x; printf '"}\n'; printf 'plain text\n'; } > "$WT_/ctl/big"; echo big > "$WT_/ctl/mode"
+{ wt_user b; echo @result; } | wt_talk "$S"
+cmp -s <(sed -n '2,3p' "$WT_/out/c13") "$WT_/ctl/big"; wt_t "stdout lines pass byte for byte, megabytes included" $?
+rm -f "$WT_/ctl/mode"
+
+rm -f "$S/.charles/dispatches.jsonl"; echo 'conflict in a.txt' > "$WT_/ctl/fail-out"
+{ wt_user c; echo @result; } | wt_talk "$S"
+[ "$(wt_ends)" = 125 ] && tail -n 1 "$WT_/out/c13" | jq -e '.type == "result" and .is_error and .subtype != "success" and (.result | contains("conflict in a.txt") and contains("commit")) and .session_id == "S1"' >/dev/null \
+  && [ -e "$wt_state/unlanded" ]
+wt_t "a failed sync out turns the result into an error and the turn ends 125" $? "$(cat "$WT_/out/c13")"
+rm -f "$WT_/ctl/fail-out" "$S/.charles/dispatches.jsonl"; echo 'junk.txt is in the way' > "$WT_/ctl/fail-in"
+{ wt_user d; echo @result; } | wt_talk "$S"
+[ "$(wt_starts)$(wt_ends)" = 1125 ] && ! grep -q '"type": "user"' "$WT_/out/stdin" && jq -es 'length == 1 and .[0].is_error and (.[0].result | contains("junk.txt"))' "$WT_/out/c13" >/dev/null
+wt_t "a failed sync in keeps the message from claude and closes the turn as failed" $? "$(cat "$WT_/out/c13")"
+rm -f "$WT_/ctl/fail-in"
+
+# a killed session leaves its turn open, which blocks the push; the next one closes it with 125
+rm -f "$S/.charles/dispatches.jsonl" "$WT_/proj/.charles/dispatches.jsonl"; echo hang > "$WT_/ctl/mode"
+{ wt_user e; echo @assistant; echo @term; } | wt_talk "$S"; wt_rc=$?
+wt_wcs="$wt_repo/scripts/warcamp.sh"; mkdir -p "$WT_/proj/.charles/runs/r1" "$WT_/gh"
+printf '# Run r1\n\n## Phases\n\n- [00:20Z] review\n  ```\n  0 proven, 0 dropped; open: 0\n  ```\n\n## Open items\n' > "$WT_/proj/.charles/runs/r1/RUN.md"
+printf '#!/usr/bin/env bash\n[ "$2" = list ] || echo https://example.invalid/pull/1\n' > "$WT_/gh/gh"; chmod +x "$WT_/gh/gh"; echo body > "$WT_/body.md"
+wt_git -C "$S" add untracked.txt link; wt_git -C "$S" commit -qm work
+wt_review() { local e; for e in start end; do jq -nc --arg e "$e" --arg run "$1" --arg d "$S" --arg h "$(wt_git -C "$S" rev-parse HEAD)" '{ts:"2099-01-01T00:00:00Z",event:$e,lane:"review",run:$run,flow_run_id:"r1",dir:$d,branch:"seat",head:$h,rc:0}' >> "$WT_/proj/.charles/dispatches.jsonl"; done; }
+wt_push() { env WARCAMP_HOME="$wt_wh" PATH="$WT_/gh:$PATH" bash "$wt_wcs" push "$S" --title T --body-file "$WT_/body.md" 2>&1; }
+wt_review rv1; wt_blocked="$(wt_push)"
+[ "$wt_rc" -eq 143 ] && [ "$(wt_starts)" = 1 ] && [ -z "$(wt_ends)" ] && [[ "$wt_blocked" == *"without an end"* ]]
+wt_t "TERM reaches claude, and its open turn blocks the push" $? "rc=$wt_rc $wt_blocked"
+rm -f "$WT_/ctl/mode"
+: | wt_talk "$S"; wt_review rv2
+sed -i 's/^## Open items/- [00:30Z] review\n  ```\n  0 proven, 0 dropped; open: 0\n  ```\n\n&/' "$WT_/proj/.charles/runs/r1/RUN.md"
+wt_pushed="$(wt_push)"
+[ "$(wt_ends)" = 125 ] && [[ "$wt_pushed" == "PUSHED "* ]]
+wt_t "the next session closes the dead turn with 125, and a later review lets it push" $? "$(wt_ends) $wt_pushed"
+
+# R3: anywhere else there are no tools, no sync and no log, but the same filters
+: > "$WT_/ctl/sync.log"; wt_args=(--output-format stream-json --input-format stream-json --tools Bash)
+{ echo '{"type":"control_request","request_id":"2","request":{"subtype":"set_permission_mode","mode":"bypassPermissions"}}'; wt_user "$(wt_spawn cap-1)"; echo @result; } | wt_talk "$WT_/proj"
+mapfile -d '' -t wt_argv < "$WT_/out/argv"; wt_argl="$(printf '%s|' "${wt_argv[@]}")"
+[[ "$wt_argl" == *"|--tools||--settings|"* ]] && [ ! -s "$WT_/ctl/sync.log" ] && [ "$(cat "$WT_/out/pwd")" = "$WT_/proj" ] && grep -q dontAsk "$WT_/out/stdin" \
+  && jq -e '.hooks.PreToolUse and (has("permissions") | not)' "$WT_/out/settings.json" >/dev/null && [ ! -e "$WT_/proj.soldier" ]
+wt_t "the captain's checkout gets no tools and no copy, only the message rule" $? "$wt_argl"
+wt_git -C "$WT_/proj" worktree add -q -b seat4 "$WT_/seat4"; : > "$WT_/seat4/.gitmodules"
+: | wt_talk "$WT_/seat4"; mapfile -d '' -t wt_argv < "$WT_/out/argv"; wt_argl="$(printf '%s|' "${wt_argv[@]}")"
+: | wt_talk "$wt_copy"; mapfile -d '' -t wt_argv < "$WT_/out/argv"; wt_argl="$wt_argl$(printf '%s|' "${wt_argv[@]}")"
+[ "$(grep -o '|--tools||' <<<"$wt_argl" | wc -l)" -eq 2 ] && [ ! -e "$WT_/seat4.soldier" ] && [ ! -e "$wt_copy.soldier" ]
+wt_t "a worktree with submodules, or a copy, is not a seat" $? "$wt_argl"
+printf '#!/usr/bin/env bash\necho "$*" > "%s/out/flock"; [ "$1" != -w ]\n' "$WT_" > "$WT_/bin/flock"; chmod +x "$WT_/bin/flock"
+wt_bad=""; wt_no lock 'another live session' "${wt_args[@]}"; rm "$WT_/bin/flock"
+[ -z "$wt_bad" ] && [ "$(cat "$WT_/out/flock")" = "-w 30 9" ]; wt_t "a second session waits 30 seconds for the worktree, then exits 2" $? "$wt_bad"
+
+# R4: git config the soldier must not read or git must not run
+wt_bad=""
+for wt_c in 'remote.x.url=https://tok@example.com/r.git' 'url.https://u:p@h/.insteadof=x:' 'http.https://h/.extraheader=Authorization: x' 'credential.helper=store' \
+    'include.path=/x' 'includeif.gitdir:/x.path=/y' 'filter.crypt.clean=crypt' 'filter.lfs.clean=sh -c x' 'merge.ours.driver=true'; do
+  wt_git -C "$WT_/proj" config "${wt_c%%=*}" "${wt_c#*=}"
+  wt_no "${wt_c%%=*}" 'git config' "${wt_args[@]}"
+  wt_git -C "$WT_/proj" config --unset "${wt_c%%=*}"
+done
+wt_git -C "$WT_/proj" config filter.lfs.clean 'git-lfs clean -- %f'; wt_git -C "$WT_/proj" config filter.lfs.required true; wt_git -C "$WT_/proj" config remote.y.url git@example.com:o/r.git
+: | wt_talk "$S" || wt_bad="$wt_bad [git-lfs refused: $(cat "$WT_/out/err")]"
+[ -z "$wt_bad" ]; wt_t "logins, includes and programs in git config are refused; git-lfs is not" $? "$wt_bad"
+# R4: copies of gone worktrees go only when landed and only when the state lists them
+mkdir "$WT_/stray.soldier"; wt_git -C "$WT_/proj" worktree add -q -b stray "$WT_/stray"
+wt_bad=""; (S="$WT_/stray"; wt_no stray 'not a soldier' "${wt_args[@]}"; [ -z "$wt_bad" ]) || wt_bad=stray
+wt_s3="$(dirname "$(grep -lxF "$WT_/seat3" "$wt_wh"/.threads/*/worktree)")"; : > "$wt_s3/unlanded"
+wt_git -C "$WT_/proj" worktree remove --force "$WT_/seat2"; wt_git -C "$WT_/proj" worktree remove --force "$WT_/seat3"; wt_git -C "$WT_/proj" worktree remove --force "$WT_/stray"
+: | wt_talk "$S"
+[ -z "$wt_bad" ] && [ ! -e "$WT_/seat2.soldier" ] && [ -d "$WT_/seat3.soldier" ] && grep -qF "$WT_/seat3.soldier" "$WT_/out/err" && [ -d "$WT_/stray.soldier" ]
+wt_t "a gone worktree's copy is deleted when it landed, kept and named when not, and nothing unlisted goes" $?
+rm "$wt_state/unlanded" 2>/dev/null; rm "$S.soldier/untracked.txt"; rm "$(wt_git -C "$S" rev-parse --absolute-git-dir)/warcamp-built"
+: | wt_talk "$S"; [ -f "$wt_copy/untracked.txt" ]; wt_t "a half-built copy is made again" $?
+
+# R2: the session hook links warcamp-claude beside codex-run and warcamp
+wt_h="$WT_/linkhome"; mkdir -p "$wt_h/.claude/plugins/cache/cstack/cstack/9.9.9/scripts" "$WT_/linkroot/.claude-plugin"
+echo '{"version":"9.9.9"}' > "$WT_/linkroot/.claude-plugin/plugin.json"
+for f in codex-run warcamp warcamp-claude; do cp "$WT_/bin/socat" "$wt_h/.claude/plugins/cache/cstack/cstack/9.9.9/scripts/$f.sh"; done
+(cd "$WT_" && env HOME="$wt_h" CLAUDE_PLUGIN_ROOT="$WT_/linkroot" bash "$wt_repo/hooks/link-dispatcher.sh" >/dev/null 2>&1)
+[ "$(readlink "$wt_h/.local/bin/warcamp-claude")" = "$wt_h/.claude/plugins/cache/cstack/cstack/9.9.9/scripts/warcamp-claude.sh" ]
+wt_t "the session hook links warcamp-claude" $?
+
 # --- warcamp push (R7-R10): stub gh, a local bare remote, no network --------------------------
 WCS="$(cd "$(dirname "$0")/.." && pwd)/scripts/warcamp.sh"
 WC="$BOX/wc"; mkdir -p "$WC/bin"
