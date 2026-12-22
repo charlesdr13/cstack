@@ -6924,6 +6924,7 @@ ship_new t6; tomlp $'@@ -1 +1,2 @@\n green_timeout = 60\n+green_timeout = 120'; 
 ship_new t7; tomlp $'@@ -1 +1,2 @@\n green_timeout = 60\n+[deploy]'; ship_case "a .charles.toml table header holds" "HOLD: risky path: .charles.toml" 1
 ship_new t8; tomlp $'@@ -1 +1,2 @@\n green_timeout = 60\n+x_timeout = """'; ship_case "a .charles.toml multi-line string opener holds" "HOLD: risky path: .charles.toml" 1
 ship_new t9; printf 'enabled = true\nallow = ["example-org/*"]\nrisky_paths = ["charles"]\n' > "$S/cfg/cstack/automerge.toml"; tomlp $'@@ -1 +1,2 @@\n green_timeout = 60\n+# note'; ship_case "operator risky_paths still holds a timeout-only .charles.toml" "HOLD: risky path: .charles.toml" 1
+ship_new t10; printf 'enabled = true\nallow = ["example-org/*"]\nrisky_paths = ["-?charles"]\n' > "$S/cfg/cstack/automerge.toml"; tomlp $'@@ -1 +1,2 @@\n-green_timeout = 60\n+green_timeout = 120'; ship_case "a risky_paths entry starting with a dash still holds a timeout-only .charles.toml" "HOLD: risky path: .charles.toml" 1
 
 # R7 deploy on merge
 ship_new r7a; ship_put_dir .github/workflows deploy.yml; ship_put .github/workflows/deploy.yml $'on: push\njobs:\n  d:\n    steps:\n      - run: npx wrangler deploy'
@@ -7164,8 +7165,19 @@ else
   echo "  FAIL  close and mission.sh: ok=$mm_ok_rc/$mm_ok_out miss=$mm_miss_rc/$mm_miss_out fail=$mm_fail_rc/$mm_fail_out"; fail=$((fail+1))
 fi
 
+# --- a missing .charles.toml never stops a command -----------------------------
+nocfg_bad=""
+for c in feature polish debug fast-flow ui; do
+  { ! grep -qF '/cstack:init' "$REPO_ROOT/commands/$c.md" && grep -qF '"$SCRIPTS/init-repo.sh" "$(pwd)"' "$REPO_ROOT/commands/$c.md"; } || nocfg_bad="$nocfg_bad $c"
+done
+if [ -z "$nocfg_bad" ]; then
+  echo "  PASS  commands run init-repo.sh and carry on without a .charles.toml"; pass=$((pass+1))
+else
+  echo "  FAIL  commands still stop without a .charles.toml:$nocfg_bad"; fail=$((fail+1))
+fi
+
 # --- soldier lane (R1-R5): stub claude, socat and bwrap; no network, no login ---------
-SL="$BOX/sl"; mkdir -p "$SL/bin" "$SL/out" "$SL/home/.cargo/bin" "$SL/home/.bun" "$SL/home/.mytool" "$SL/state" "$SL/wh/main/rex"
+SL="$BOX/sl"; mkdir -p "$SL/bin" "$SL/out" "$SL/home/.cargo/bin" "$SL/home/.bun" "$SL/home/.mytool" "$SL/home/.local/share/uv/python" "$SL/state" "$SL/wh/main/rex"
 sl_git() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -c user.name=t -c user.email=t@example.invalid "$@"; }
 sl_git init -q "$SL/main"
 printf 'one\n' > "$SL/main/a.txt"; printf 'two\n' > "$SL/main/b.txt"; printf '*.log\n' > "$SL/main/.gitignore"
@@ -7180,6 +7192,8 @@ sl_git -C "$SL/wt-link" update-index --add --cacheinfo "160000,$(sl_git -C "$SL/
 sl_git -C "$SL/main" config apply.whitespace fix; sl_git -C "$SL/main" config diff.noprefix true; sl_git -C "$SL/main" config diff.context 0
 printf 'REX-AGENT-LINE\n' > "$SL/wh/main/rex/agent.md"; printf 'REX-LESSON-LINE\n' > "$SL/wh/main/rex/lessons.md"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$SL/bin/socat"; cp "$SL/bin/socat" "$SL/bin/bwrap"
+# node as a link into a versioned install under the home
+mkdir -p "$SL/home/.local/lib/node-v9.9.9/bin" "$SL/home/.local/bin"; cp "$SL/bin/socat" "$SL/home/.local/lib/node-v9.9.9/bin/node"; ln -s "$SL/home/.local/lib/node-v9.9.9/bin/node" "$SL/bin/node"
 # the stub records what it was given; mode and folders are files because the lane starts it with an empty env
 cat > "$SL/bin/claude" <<'EOF2'
 #!/usr/bin/env bash
@@ -7189,6 +7203,8 @@ for last; do :; done; printf '%s' "$last" > "$o/prompt"
 while [ $# -gt 0 ]; do
   case "$1" in --settings) cp "$2" "$o/settings.json" ;; --append-system-prompt-file) cp "$2" "$o/system.md" ;; esac; shift
 done
+# a tool fills the cache, and may leave read-only folders there
+mkdir -p "$UV_CACHE_DIR/ro" && echo x > "$UV_CACHE_DIR/ro/f" && chmod 555 "$UV_CACHE_DIR/ro" && : > "$o/cache-ok"
 case "$mode" in
   ok) echo changed > a.txt; echo new > new.txt; rm b.txt; printf '#!/bin/sh\n' > tool.sh; chmod +x tool.sh
       printf '\0\1\2\377' > bin.dat; echo ig > ignored.log; mkdir -p .charles; echo x > .charles/forged; mkdir sub; echo c > sub/c.txt
@@ -7252,7 +7268,7 @@ fi
 # R1, R2, R3, R5: a good slice
 echo ok > "$SL/mode"; sl_out="$(sl_run --lane implement --soldier rex --dir "$SL/wt" "do it")"; sl_rc=$?
 sl_clone="$(cat "$SL/out/pwd")"; mapfile -d '' -t sl_argv < "$SL/out/argv"; sl_args="$(printf '%s|' "${sl_argv[@]}")"
-sl_envnames="$(sed 's/=.*//' "$SL/out/env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\n' ' ')"
+sl_envnames="$(sed 's/=.*//' "$SL/out/env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | LC_ALL=C sort | tr '\n' ' ')"
 if [ "$sl_rc" -eq 0 ] && [ "$sl_clone" = "$SL/wt.soldier-$(sl_log | jq -rs 'map(select(.event == "start")) | .[0].run')" ] \
   && [ "$(cat "$SL/wt/a.txt")" = changed ] && [ "$(cat "$SL/wt/new.txt")" = new ] && [ ! -e "$SL/wt/b.txt" ] \
   && [ -x "$SL/wt/tool.sh" ] && [ "$(od -An -tx1 "$SL/wt/bin.dat" | tr -d ' \n')" = 000102ff ] && [ -f "$SL/wt/sub/c.txt" ] \
@@ -7261,7 +7277,9 @@ if [ "$sl_rc" -eq 0 ] && [ "$sl_clone" = "$SL/wt.soldier-$(sl_log | jq -rs 'map(
   && [ "$(sl_git -C "$SL/wt" log --oneline | wc -l)" -eq 1 ] \
   && [ "$(sl_log | jq -rs '[.[] | select(.soldier == "rex" and .engine == "claude" and (.event == "start" or (.event == "end" and .rc == 0)))] | length')" -eq 2 ] \
   && [[ "$sl_args" == *"-p|--model|sonnet|--setting-sources||--strict-mcp-config|--permission-mode|dontAsk|--tools|Bash,Read,Edit,Write,Grep,Glob|--settings|"* ]] \
-  && [ "$sl_envnames" = "HOME LANG PATH TERM TMPDIR USER " ] \
+  && [ "$sl_envnames" = "BUN_INSTALL_CACHE_DIR BUN_RUNTIME_TRANSPILER_CACHE_PATH HOME LANG PATH TERM TMPDIR USER UV_CACHE_DIR npm_config_cache " ] \
+  && grep -qxF "UV_CACHE_DIR=$sl_clone.cache/uv" "$SL/out/env" && grep -qxF "BUN_INSTALL_CACHE_DIR=$sl_clone.cache/bun" "$SL/out/env" && grep -qxF BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 "$SL/out/env" && grep -qxF "npm_config_cache=$sl_clone.cache/npm" "$SL/out/env" \
+  && [ -e "$SL/out/cache-ok" ] && [ ! -e "$sl_clone.cache" ] \
   && grep -qF "charles-dir: $sl_clone" "$SL/out/prompt" && ! grep -qxF "charles-dir: $SL/wt" "$SL/out/prompt"; then
   echo "  PASS  a soldier slice runs in a clone with an empty env, lands uncommitted in --dir (edits, deletes, modes, binaries), and the clone goes"; pass=$((pass+1))
 else
@@ -7271,28 +7289,39 @@ sl_top="/$(cut -d/ -f2 <<<"$SL")"; sl_tmp="$(sed -n 's/^TMPDIR=//p' "$SL/out/env
 if jq -e --arg c "$sl_clone" --arg h "$SL/home" --arg top "$sl_top" --arg tmp "$sl_tmp" --arg objs "$SL/main/.git/objects" --arg wh "$SL/wh" '
     .sandbox.enabled and .sandbox.failIfUnavailable and (.sandbox.allowUnsandboxedCommands == false) and .sandbox.autoAllowBashIfSandboxed
     and .sandbox.network.strictAllowlist and .sandbox.network.allowAllUnixSockets
-    and (.sandbox.network.allowedDomains == ["index.crates.io","registry.npmjs.org","static.crates.io"])
+    and (.sandbox.network.allowedDomains == ["files.pythonhosted.org","index.crates.io","pypi.org","registry.npmjs.org","static.crates.io"])
     and ([$h, $top, "/run", "/tmp"] - .sandbox.filesystem.denyRead == [])
-    and (.sandbox.filesystem.allowRead | index($c) and index($objs) and index($tmp) and index("\($h)/.cargo/bin") and index("\($h)/.bun") and (index("\($h)/.rustup") | not))
+    and (.sandbox.filesystem.allowRead | index($c) and index($objs) and index($tmp) and index("\($h)/.cargo/bin") and index("\($h)/.bun") and index("\($h)/.local/share/uv/python") and index("\($h)/.local/lib/node-v9.9.9") and index("\($c).cache") and (index("\($h)/.rustup") | not))
     and (.sandbox.filesystem.denyWrite == [$wh])
+    and (.sandbox.filesystem.allowWrite == ["\($c).cache"])
     and (.permissions.allow == ["Bash", "Read(/\($c)/**)", "Edit(/\($c)/**)"])' "$SL/out/settings.json" >/dev/null && [[ "$sl_tmp" == "$SL/home/.cache/wc."* ]] && [ ! -e "$sl_tmp" ]; then
   echo "  PASS  the settings file sandboxes Bash, allows only the clone, hides the home, repos and sockets, and lists the default hosts and paths"; pass=$((pass+1))
 else
   echo "  FAIL  settings file wrong: $(cat "$SL/out/settings.json")"; fail=$((fail+1))
 fi
 sl_n1="$(grep -n 'You are a write lane' "$SL/out/system.md" | head -1 | cut -d: -f1)"; sl_n2="$(grep -n REX-AGENT-LINE "$SL/out/system.md" | cut -d: -f1)"; sl_n3="$(grep -n REX-LESSON-LINE "$SL/out/system.md" | cut -d: -f1)"
+sl_n4="$(grep -n 'fresh clone with no installed packages' "$SL/out/system.md" | cut -d: -f1)"
+if [ -n "$sl_n4" ] && [ "$sl_n1" -lt "$sl_n4" ] && [ "$sl_n4" -lt "$sl_n2" ] && grep -qF "repo's own tool" "$SL/out/system.md" && grep -qF 'ignored files are not copied back' "$SL/out/system.md"; then
+  echo "  PASS  the system prompt tells the soldier to install packages in its clone first"; pass=$((pass+1))
+else
+  echo "  FAIL  system prompt lacks the install note ($sl_n1 $sl_n4 $sl_n2)"; fail=$((fail+1))
+fi
 if [ -n "$sl_n1" ] && [ -n "$sl_n2" ] && [ -n "$sl_n3" ] && [ "$sl_n1" -lt "$sl_n2" ] && [ "$sl_n2" -lt "$sl_n3" ] && ! grep -q '^name: claude-implementer' "$SL/out/system.md"; then
   echo "  PASS  the system prompt is the implementer body, then agent.md, then lessons.md"; pass=$((pass+1))
 else
   echo "  FAIL  system prompt order wrong ($sl_n1 $sl_n2 $sl_n3)"; fail=$((fail+1))
 fi
 
-# R4: machine lists from WARCAMP_HOME replace the defaults
+# R4: machine lists from WARCAMP_HOME replace the defaults. Every versioned node install on PATH still opens
+# (nvm's v<N>, one right in the home); a node in ~/.local/bin or below a folder that only looks like a version opens nothing
+sl_nodes=""; for sl_n in .local/bin work/v2/.local/bin .nvm/versions/node/v8.8.8/bin node-v7.7.7-linux-x64/bin; do
+  mkdir -p "$SL/home/$sl_n"; cp "$SL/bin/socat" "$SL/home/$sl_n/node"; sl_nodes="$sl_nodes$SL/home/$sl_n:"
+done
 sl_reset; printf 'example.org\n' > "$SL/wh/hosts"; printf '.mytool\n.gone\n' > "$SL/wh/read-paths"
-echo noop > "$SL/mode"; sl_run --lane implement --soldier rex --dir "$SL/wt" t >/dev/null
+echo noop > "$SL/mode"; sl_run --path "$SL/bin:$sl_nodes$PATH" --lane implement --soldier rex --dir "$SL/wt" t >/dev/null
 if jq -e --arg h "$SL/home" '.sandbox.network.allowedDomains == ["example.org"]
-    and (.sandbox.filesystem.allowRead | index("\($h)/.mytool") and (index("\($h)/.cargo/bin") | not) and (index("\($h)/.gone") | not))' "$SL/out/settings.json" >/dev/null; then
-  echo "  PASS  hosts and read-paths in WARCAMP_HOME replace the defaults"; pass=$((pass+1))
+    and (.sandbox.filesystem.allowRead | index("\($h)/.mytool") and (index("\($h)/.cargo/bin") | not) and (index("\($h)/.gone") | not) and index("\($h)/.nvm/versions/node/v8.8.8") and index("\($h)/node-v7.7.7-linux-x64") and (any(.[]; endswith("/.local") or endswith("/v2") or endswith("/bin")) | not))' "$SL/out/settings.json" >/dev/null; then
+  echo "  PASS  hosts and read-paths in WARCAMP_HOME replace the defaults, and only versioned node installs open"; pass=$((pass+1))
 else
   echo "  FAIL  custom hosts/read-paths ignored: $(cat "$SL/out/settings.json")"; fail=$((fail+1))
 fi
@@ -7303,8 +7332,8 @@ sl_fail_case() { # sl_fail_case MODE -> sets sl_rc, sl_out, sl_kept
   sl_reset; echo "$1" > "$SL/mode"; sl_out="$(sl_run --lane implement --soldier rex --dir "$SL/wt" "do it")"; sl_rc=$?
   sl_kept="$(ls -d "$SL"/wt.soldier-* 2>/dev/null | head -1)"
 }
-sl_fail_case fail
-sl_ok1=0; [ "$sl_rc" -eq 3 ] && [ -z "$(sl_git -C "$SL/wt" status --porcelain --untracked-files=all -- . ':(exclude).charles')" ] && [ -n "$sl_kept" ] \
+rm -f "$SL/out/cache-ok"; sl_fail_case fail
+sl_ok1=0; [ "$sl_rc" -eq 3 ] && [ -e "$SL/out/cache-ok" ] && [ ! -e "$sl_kept.cache" ] && [ -z "$(sl_git -C "$SL/wt" status --porcelain --untracked-files=all -- . ':(exclude).charles')" ] && [ -n "$sl_kept" ] \
   && grep -qF "$sl_kept" <<<"$sl_out" && [ "$(sl_log | jq -rs 'map(select(.event == "end")) | last | .rc')" -eq 3 ] && sl_ok1=1
 sl_fail_case conflict
 sl_ok2=0; [ "$sl_rc" -ne 0 ] && [ "$(cat "$SL/wt/a.txt")" = owner ] && [ ! -e "$SL/wt/new.txt" ] && [ -n "$sl_kept" ] && grep -qF "$sl_kept" <<<"$sl_out" && sl_ok2=1

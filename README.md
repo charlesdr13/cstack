@@ -652,7 +652,10 @@ off and no force, and opens the PR (or keeps the open one). Every try is logged 
 
 A soldier's folder is `${WARCAMP_HOME:-~/.warcamp}/<project>/<name>/` (`<project>` is the repo
 folder's name): `agent.md` (required), `lessons.md`, and `rank`. `WARCAMP_HOME` also holds the
-machine lists `read-paths` and `hosts`, one entry per line.
+machine lists `read-paths` and `hosts`, one entry per line (a list file replaces the default whole).
+
+The clone has no installed packages, so the soldier installs them there first. It may reach npm,
+crates.io and PyPI, and gets a throwaway cache folder `<clone>.cache`, deleted when the lane ends.
 
 | rank | may push |
 |---|---|

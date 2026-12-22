@@ -45,21 +45,23 @@ basename of the run root. Files: `agent.md` (required), `lessons.md` and `rank` 
   fails, or if `--dir`'s HEAD moved meanwhile, `--dir` stays unchanged, the clone is kept, its
   path is printed and the lane's rc is non-zero. One script does all of it, so the logged rc
   covers the copy-back.
-- **R3** The process starts with `env -i` and only HOME, USER, LANG, TERM, PATH and TMPDIR, plus
+- **R3** The process starts with `env -i` and only HOME, USER, LANG, TERM, PATH, TMPDIR, BUN_RUNTIME_TRANSPILER_CACHE_PATH=0, UV_CACHE_DIR, BUN_INSTALL_CACHE_DIR and npm_config_cache (in a
+  `<clone>.cache` folder beside the clone, deleted when the lane ends), plus
   `--setting-sources ""`, `--strict-mcp-config`, `--permission-mode dontAsk`,
   `--tools Bash,Read,Edit,Write,Grep,Glob` and a generated settings file. Sandbox: on,
   `failIfUnavailable`, no unsandboxed commands, Bash allowed inside it, strict allowlist
   network. Reads denied: the home folder, the top-level folder holding `--dir` and the one
   holding the main repo (not `/tmp`; then the parent folder), `/run/user/<uid>`, the Docker
   sockets, `/tmp/cc-socks`. Allowed back: the clone, the main repo's `.git/objects`, the
-  `read-paths`. Writes to `WARCAMP_HOME` denied. Read and Edit rules name only the clone.
+  `read-paths`, the cache folder and a versioned `node` install under the home. Writes allowed to the cache folder, denied to `WARCAMP_HOME`. Read and Edit rules name only the clone.
 - **R4** Machine-specific lists live in `WARCAMP_HOME`, one entry per line, outside any repo a
   soldier can edit: `read-paths` (default `.cargo/bin`, `.cargo/registry`, `.cargo/git`,
-  `.rustup`, `.bun`, `.local/bin`, relative to home) and `hosts` (default
-  `registry.npmjs.org`, `index.crates.io`, `static.crates.io`). A `hosts` entry that is
+  `.rustup`, `.bun`, `.local/bin`, `.local/share/uv/python`, relative to home) and `hosts` (default
+  `registry.npmjs.org`, `index.crates.io`, `static.crates.io`, `pypi.org`,
+  `files.pythonhosted.org`). A `hosts` entry that is
   `github.com`, `githubusercontent.com`, a subdomain of either, or contains `*` is refused.
 - **R5** `--append-system-prompt-file` (no `--agent`: the plugin isn't loaded) gets the body of
-  `agents/claude-implementer.md`, then `agent.md`, then `lessons.md`. The plan path in the
+  `agents/claude-implementer.md`, then a line about installing packages, then `agent.md`, then `lessons.md`. The plan path in the
   prompt points into the clone, so the plan must be committed.
 - **R6** `scripts/escape-test.sh <dir>` runs a real soldier lane with a fixed probe script in
   a throwaway repo and prints one line per route. Each must be blocked: `git push --dry-run`
