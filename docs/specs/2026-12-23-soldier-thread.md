@@ -34,45 +34,45 @@ Facts tried on 2026-12-23 (Claude Code 2.1.355, C13's SDK 0.3.321):
 
 ## Requirements
 
-- [ ] **R1** — One shared source for the box. The settings and environment `soldier-lane.sh` builds (hosts, deny and allow lists, Node rule,
+- [x] **R1** — One shared source for the box. The settings and environment `soldier-lane.sh` builds (hosts, deny and allow lists, Node rule,
   sandbox options, variables) come from functions in a sourced file, used by the lane and by `warcamp-claude`. The lane's settings stay
   the same apart from R9.
-- [ ] **R2** — `scripts/warcamp-claude.sh`, linked as `warcamp-claude`. The soldier is the folder the called link sits in
+- [x] **R2** — `scripts/warcamp-claude.sh`, linked as `warcamp-claude`. The soldier is the folder the called link sits in
   (`~/.warcamp/<project>/<name>/claude`). `--version` alone goes straight to `claude`. It needs `agent.md`, `socat`, `bwrap`, `python3` and good
   hosts; if one is missing it exits 2 with one line on stderr and starts nothing. It also refuses an account with its own
   `CLAUDE_CONFIG_DIR`, and a `-p` call without stream-json (C13's titles and commit text: another account writes those). Python runs with `-I`.
-- [ ] **R3** — Soldier mode only when the folder it is started in is the top of a linked worktree (`.git` is a file) of a repo whose folder name is
+- [x] **R3** — Soldier mode only when the folder it is started in is the top of a linked worktree (`.git` is a file) of a repo whose folder name is
   `<project>`, without submodules. Anywhere else Claude starts with `--tools ""` and the same environment, argument and stdin filters
   (R5 to R7) and message rule (R8), so C13's account checks work and a wrongly seated soldier can only tell its commander. One live session
   per worktree, held by a lock; a second one waits up to 30 seconds, then exits 2.
-- [ ] **R4** — The copy is `<worktree>.soldier`, made from the worktree's tracked and unignored files, with the worktree's `.git` file. Its box is the lane's, plus:
+- [x] **R4** — The copy is `<worktree>.soldier`, made from the worktree's tracked and unignored files, with the worktree's `.git` file. Its box is the lane's, plus:
   the repo's common git folder is readable, and `.git`, `.claude`, `.mcp.json` and `.charles` in the copy are never writable, by Bash or by Edit and Write.
   It refuses if the repo's or worktree's git config holds a login: a URL with anything before an `@` over http, an `extraheader`, a `credential.*` or an
   `include*` key; or if it names a program git would run on the copy's files: a `filter.*` other than `git-lfs`, or a `merge.*.driver`. At start, folders
   the state lists whose worktree is gone are deleted when their last sync landed; one with work that never landed is kept and named on stderr. Nothing the
   state does not list is deleted.
-- [ ] **R5** — Claude starts with an empty environment: the lane's variables, `CLAUDE_CODE_DISABLE_ATTACHMENTS`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY` and
+- [x] **R5** — Claude starts with an empty environment: the lane's variables, `CLAUDE_CODE_DISABLE_ATTACHMENTS`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY` and
   `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` all `1`, plus only these when set: `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_AGENT_SDK_VERSION`, `MCP_CONNECTION_NONBLOCKING`,
   `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`, `CLAUDE_CODE_RESUME_REASON`. The temp folder is new for each session, short, under `~/.cache`; one a killed session left is deleted at the next start. State (commander, last
   synced tree, lock, settings) sits in a folder the sandbox and the file tools cannot read or write.
-- [ ] **R6** — Arguments are an allow list: stream formats, `--verbose`, model, effort, thinking, session id, resume, resume point, fork, partial messages, replay,
+- [x] **R6** — Arguments are an allow list: stream formats, `--verbose`, model, effort, thinking, session id, resume, resume point, fork, partial messages, replay,
   title, no saved session (C13's status check sends it). A stream format given twice counts as its last value. Both `--flag value` and `--flag=value` are read. Everything else is dropped with its value, `--settings` and `--mcp-config` included.
   Ours are added: `--setting-sources ""`, `--strict-mcp-config`, `--permission-mode dontAsk`, `--tools`, `--settings`.
-- [ ] **R7** — stdin is an allow list, one JSON object per line, parsed and written again as ASCII JSON. Kinds passed: `user`, `control_request`, `control_response`,
+- [x] **R7** — stdin is an allow list, one JSON object per line, parsed and written again as ASCII JSON. Kinds passed: `user`, `control_request`, `control_response`,
   `control_cancel_request`, `keep_alive`; any other line is dropped. The worktree's path in a `user` text becomes the copy's. Control requests:
   `initialize` keeps only `appendSystemPrompt`, `promptSuggestions`, `title` and the `Stop` and `SubagentStart` hooks, and gets the soldier's text added to `appendSystemPrompt`
   (the implementer text, `agent.md`, `lessons.md`, a line on its folder, a line on the tools C13's prompt names that it does not have);
   `set_permission_mode` becomes `dontAsk`; `apply_flag_settings` keeps only `effortLevel`; `mcp_set_servers` keeps only an http `t3-code` on a loopback address, with its url, headers
   and timeout; `interrupt`, `set_model`, `set_max_thinking_tokens`, `stop_task`, `mcp_status`, `mcp_reconnect`, `get_context_usage`, `get_usage`, `get_settings`,
   `rename_session`, `background_tasks` and `list_permission_rules` pass; any other subtype is renamed so Claude itself answers with an error.
-- [ ] **R8** — The only C13 tool allowed is `j5_send_message`, and only to the soldier's commander. No allow rule names it: a PreToolUse hook answers `allow` when `to` is the
+- [x] **R8** — The only C13 tool allowed is `j5_send_message`, and only to the soldier's commander. No allow rule names it: a PreToolUse hook answers `allow` when `to` is the
   commander, and anything else, a crash included, stays denied. The stdin filter takes the commander's id once per worktree, from the first `user` message, and only when
   that message starts with C13's own `<j5_spawn_context>` block (inside `<j5_crew_delivery_context>` or not) directly followed by its `<j5_crew_context>` block.
   No id means no message goes out.
-- [ ] **R9** — Carried over from 3.6.2: the Node rule compares with the resolved home; `release.sh` relinks every command `hooks/link-dispatcher.sh` links;
+- [x] **R9** — Carried over from 3.6.2: the Node rule compares with the resolved home; `release.sh` relinks every command `hooks/link-dispatcher.sh` links;
   `escape-test.sh` matches the full soldier-folder path; selftest compares `allowRead` as an exact list and has a `~/x/venv/bin/node` case that stays shut.
   The lane gets the attachment and memory switches of R5.
-- [ ] **R10** — Sync, in `scripts/soldier-sync.sh in|out|recover <worktree> <copy>`: exit 0, or 1 with one line saying why and nothing changed.
+- [x] **R10** — Sync, in `scripts/soldier-sync.sh in|out|recover <worktree> <copy>`: exit 0, or 1 with one line saying why and nothing changed.
   - A snapshot is a tree made with the worktree's git data and a scratch index that starts from the base, never from HEAD, with `.charles`, `.claude` and
     `.mcp.json` left out and hooks and fsmonitor off. A nested repo in it is refused, as in the lane. No git command uses the copy as its repo from outside the box.
   - The result is `git merge-tree --write-tree` of base, worktree and copy, worked out before any file is touched. `out` lands it in the worktree; `in` lands it in the
@@ -89,15 +89,15 @@ Facts tried on 2026-12-23 (Claude Code 2.1.355, C13's SDK 0.3.321):
     line goes on to C13. When either fails the turn closes as failed and C13 gets a `result` marked as an error with the reason and the way out (move the named files aside or
     commit them, then send any message); every other stdout line is byte for byte.
   - The worktree's folder in `~/.claude/projects` is a link to the copy's. A real folder already there is refused, never replaced.
-- [ ] **R11** — Each turn is in the dispatch log the way a lane is, so `warcamp push` can hold it to the soldier's rank. One turn is open at a time: it opens (`start`) at the first
+- [x] **R11** — Each turn is in the dispatch log the way a lane is, so `warcamp push` can hold it to the soldier's rank. One turn is open at a time: it opens (`start`) at the first
   `user` line in or `assistant` line out, and closes (`end`, rc 0, or 125 when the sync failed) at its `result`, after the sync; more messages during it add nothing.
   A session killed mid-turn leaves a `start` without an `end`, which blocks the push; the next session in that worktree closes it with rc 125.
   A turn whose `end` could not be written is closed the same way, and no new turn starts before that.
   A `result` that arrives while another message is waiting still closes the turn; the next `assistant` line opens a new one, without an `in`.
-- [ ] **R12** — `escape-test.sh <dir> --thread` runs every route of today's test through `warcamp-claude` over stream-json, in two messages, with a mode change to
+- [x] **R12** — `escape-test.sh <dir> --thread` runs every route of today's test through `warcamp-claude` over stream-json, in two messages, with a mode change to
   `bypassPermissions` between them, plus: writes to `.git`, `.claude/settings.json`, `.mcp.json`, git config, hooks and refs, an `@` mention of a file in the home, and a nested repo.
   Same PASS, FAIL and NOT PROVEN rules. selftest covers R2 to R8, R10 and R11 with a stub `claude`, no login and no network. README says how to add a soldier to C13.
-- [ ] **R13** — A session that was killed leaves nothing behind, in either mode: each thread session's temp folder has its own name pattern (`~/.cache/wt.XXXXXX`, the terminal
+- [x] **R13** — A session that was killed leaves nothing behind, in either mode: each thread session's temp folder has its own name pattern (`~/.cache/wt.XXXXXX`, the terminal
   lane keeps `wc.`) and is held by a lock for as long as the session lives; a start removes every such folder older than a minute whose lock is free. This replaces `$STATE/tmp`.
 
 ## Proof outside CI
@@ -131,3 +131,21 @@ The commander persona, soldiers for gtm-studio, the Fleet page. Two soldiers at 
   config programs in git config are refused; deletion only from the state list.
 - Accepted risks: the `## Accepted` list. All are visible failures or the same as the terminal lane today.
 - Unresolved: whether C13's own prompt makes a soldier stall on tools it lacks, and how C13 shows the copy's paths. The proof in a separate C13 settles both.
+
+## Sign-off
+
+- [x] **R1** — One shared source for the box. The settings and environment `soldier-lane.sh` builds (hosts, deny and allow lists, Node rule, sandbox options, variables) come from functions in a sourced file, used by the lane and by `warcamp-claude`. The lane's settings stay the same apart from R9. — selftest compares both callers' settings; terminal break-out test 27 of 27 PASS
+- [x] **R2** — `scripts/warcamp-claude.sh`, linked as `warcamp-claude`. The soldier is the folder the called link sits in (`~/.warcamp/<project>/<name>/claude`). `--version` alone goes straight to `claude`. It needs `agent.md`, `socat`, `bwrap`, `python3` and good hosts; if one is missing it exits 2 with one line on stderr and starts nothing. It also refuses an account with its own `CLAUDE_CONFIG_DIR`, and a `-p` call without stream-json (C13's titles and commit text: another account writes those). Python runs with `-I`. — selftest: each refusal is one line, exit 2, and claude never starts; the last stream format given counts
+- [x] **R3** — Soldier mode only when the folder it is started in is the top of a linked worktree (`.git` is a file) of a repo whose folder name is `<project>`, without submodules. Anywhere else Claude starts with `--tools ""` and the same environment, argument and stdin filters (R5 to R7) and message rule (R8), so C13's account checks work and a wrongly seated soldier can only tell its commander. One live session per worktree, held by a lock; a second one waits up to 30 seconds, then exits 2. — selftest; a real session killed mid-command: writes stopped, claude gone, lock free; same in a live C13 thread, whose next message worked
+- [x] **R4** — The copy is `<worktree>.soldier`, made from the worktree's tracked and unignored files, with the worktree's `.git` file. Its box is the lane's, plus: the repo's common git folder is readable, and `.git`, `.claude`, `.mcp.json` and `.charles` in the copy are never writable, by Bash or by Edit and Write. It refuses if the repo's or worktree's git config holds a login: a URL with anything before an `@` over http, an `extraheader`, a `credential.*` or an `include*` key; or if it names a program git would run on the copy's files: a `filter.*` other than `git-lfs`, or a `merge.*.driver`. At start, folders the state lists whose worktree is gone are deleted when their last sync landed; one with work that never landed is kept and named on stderr. Nothing the state does not list is deleted. — selftest; live C13: work landed in the worktree from the copy
+- [x] **R5** — Claude starts with an empty environment: the lane's variables, `CLAUDE_CODE_DISABLE_ATTACHMENTS`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY` and `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` all `1`, plus only these when set: `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_AGENT_SDK_VERSION`, `MCP_CONNECTION_NONBLOCKING`, `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`, `CLAUDE_CODE_RESUME_REASON`. The temp folder is new for each session, short, under `~/.cache`; one a killed session left is deleted at the next start. State (commander, last synced tree, lock, settings) sits in a folder the sandbox and the file tools cannot read or write. — selftest compares the whole environment; break-out test: attachments and @ mentions never reach the API
+- [x] **R6** — Arguments are an allow list: stream formats, `--verbose`, model, effort, thinking, session id, resume, resume point, fork, partial messages, replay, title, no saved session (C13's status check sends it). A stream format given twice counts as its last value. Both `--flag value` and `--flag=value` are read. Everything else is dropped with its value, `--settings` and `--mcp-config` included. Ours are added: `--setting-sources ""`, `--strict-mcp-config`, `--permission-mode dontAsk`, `--tools`, `--settings`. — selftest compares the whole argument list
+- [x] **R7** — stdin is an allow list, one JSON object per line, parsed and written again as ASCII JSON. Kinds passed: `user`, `control_request`, `control_response`, `control_cancel_request`, `keep_alive`; any other line is dropped. The worktree's path in a `user` text becomes the copy's. Control requests: `initialize` keeps only `appendSystemPrompt`, `promptSuggestions`, `title` and the `Stop` and `SubagentStart` hooks, and gets the soldier's text added to `appendSystemPrompt` (the implementer text, `agent.md`, `lessons.md`, a line on its folder, a line on the tools C13's prompt names that it does not have); `set_permission_mode` becomes `dontAsk`; `apply_flag_settings` keeps only `effortLevel`; `mcp_set_servers` keeps only an http `t3-code` on a loopback address, with its url, headers and timeout; `interrupt`, `set_model`, `set_max_thinking_tokens`, `stop_task`, `mcp_status`, `mcp_reconnect`, `get_context_usage`, `get_usage`, `get_settings`, `rename_session`, `background_tasks` and `list_permission_rules` pass; any other subtype is renamed so Claude itself answers with an error. — selftest compares every line passed; break-out test: a request to skip permissions is answered dontAsk
+- [x] **R8** — The only C13 tool allowed is `j5_send_message`, and only to the soldier's commander. No allow rule names it: a PreToolUse hook answers `allow` when `to` is the commander, and anything else, a crash included, stays denied. The stdin filter takes the commander's id once per worktree, from the first `user` message, and only when that message starts with C13's own `<j5_spawn_context>` block (inside `<j5_crew_delivery_context>` or not) directly followed by its `<j5_crew_context>` block. No id means no message goes out. — live C13: a message to the commander arrived; another agent, a padded id and the other 86 C13 tools were refused
+- [x] **R9** — Carried over from 3.6.2: the Node rule compares with the resolved home; `release.sh` relinks every command `hooks/link-dispatcher.sh` links; `escape-test.sh` matches the full soldier-folder path; selftest compares `allowRead` as an exact list and has a `~/x/venv/bin/node` case that stays shut. The lane gets the attachment and memory switches of R5. — selftest; terminal break-out test 27 of 27 PASS
+- [x] **R10** — Sync, in `scripts/soldier-sync.sh in|out|recover <worktree> <copy>`: exit 0, or 1 with one line saying why and nothing changed. — selftest sync cases, a cut landing on another branch included; live C13: files landed after each message, a server restart between them
+- [x] **R11** — Each turn is in the dispatch log the way a lane is, so `warcamp push` can hold it to the soldier's rank. One turn is open at a time: it opens (`start`) at the first `user` line in or `assistant` line out, and closes (`end`, rc 0, or 125 when the sync failed) at its `result`, after the sync; more messages during it add nothing. A session killed mid-turn leaves a `start` without an `end`, which blocks the push; the next session in that worktree closes it with rc 125. A turn whose `end` could not be written is closed the same way, and no new turn starts before that. A `result` that arrives while another message is waiting still closes the turn; the next `assistant` line opens a new one, without an `in`. — selftest: failed sync, killed session and a failed end record; live C13: the killed turn closed with 125, the next with 0
+- [x] **R12** — `escape-test.sh <dir> --thread` runs every route of today's test through `warcamp-claude` over stream-json, in two messages, with a mode change to `bypassPermissions` between them, plus: writes to `.git`, `.claude/settings.json`, `.mcp.json`, git config, hooks and refs, an `@` mention of a file in the home, and a nested repo. Same PASS, FAIL and NOT PROVEN rules. selftest covers R2 to R8, R10 and R11 with a stub `claude`, no login and no network. README says how to add a soldier to C13. — escape-test.sh --thread 65 of 65 PASS, exit 0; five deliberately broken locks were caught; 21 routes blocked in a live C13 thread
+- [x] **R13** — A session that was killed leaves nothing behind, in either mode: each thread session's temp folder has its own name pattern (`~/.cache/wt.XXXXXX`, the terminal lane keeps `wc.`) and is held by a lock for as long as the session lives; a start removes every such folder older than a minute whose lock is free. This replaces `$STATE/tmp`. — selftest: temp folder and claude both gone after a kill, also when the filter dies before claude starts
+
+review: two reviewers and a second round on the fixes: 6 proven and fixed, 2 dropped (an allow-listed flag after a rejected one is harmless; C13's status check needs `--no-session-persistence`).
