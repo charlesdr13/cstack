@@ -119,7 +119,7 @@ The commander persona, soldiers for gtm-studio, the Fleet page. Two soldiers at 
 ## Grill verdict — 2026-12-23
 
 - Rounds: 2 (self, three adversaries) + 0 (user)
-- Attacks raised: 36 — resolved from source or by a run: 3, changed the plan: 27, accepted: 6, escalated: 0
+- Attacks raised: 36 — resolved from source: 1, changed the plan: 33, accepted: 2, escalated: 0
 - Plan changes: work in a synced copy, not in the worktree (nested repo ran code outside, reproduced); attachments, memory and background tasks off (first two
   reproduced); the message rule fails closed; the commander is pinned from C13's own block; sync is a three-way merge with a recorded base (lost files under a patch, reproduced),
   refuses to overwrite ignored files (found while testing the merge), survives a kill; killed turns are closed by the next session; resume variables pass; credentials and
