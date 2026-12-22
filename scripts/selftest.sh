@@ -7595,5 +7595,155 @@ wc_new mission sergeant; bash "$MS" "$W/proj" --run r1 >/dev/null 2>&1
 { [ "$(jq -r .soldier "$W/proj/.charles/runs/r1/mission.json")" = rex ]; }; wc_t "mission.json names the soldier" $?
 { [ "$(mm_json .soldier "$mm_id")" = '"plain"' ]; }; wc_t "mission.json says plain for a run without soldiers" $?
 
+# --- soldier sync (R10): real git in a temp repo; no network, no claude ----------------------
+SY_SH="$(cd "$(dirname "$0")/.." && pwd)/scripts/soldier-sync.sh"
+sy_git() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -c user.name=t -c user.email=t@example.invalid "$@"; }
+sy_new() { # sy_new NAME: repo, linked worktree $SYW, its copy $SYC
+  SY="$BOX/sy/$1"; SYW="$SY/wt"; SYC="$SY/wt.soldier"; mkdir -p "$SY"
+  sy_git init -q -b main "$SY/main"
+  printf '1\n2\n3\n4\n5\n6\n7\n8\n9\n' > "$SY/main/a.txt"; printf 'b\n' > "$SY/main/b.txt"; printf '*.log\nprivate.cfg\n' > "$SY/main/.gitignore"
+  sy_git -C "$SY/main" add -A; sy_git -C "$SY/main" commit -qm base
+  sy_git -C "$SY/main" worktree add -q -b feat "$SYW"
+  cp -a "$SYW" "$SYC"
+}
+sy() { sy_out="$(bash "$SY_SH" "$1" "$SYW" "$SYC" 2>"$SY/err")"; sy_rc=$?; }
+sy_ok() { sy "$1"; [ "$sy_rc" -eq 0 ] && [ -z "$sy_out" ] || sy_bad="$sy_bad [$1 rc=$sy_rc $sy_out $(head -3 "$SY/err")]"; }
+sy_no() { sy "$1"; [ "$sy_rc" -eq 1 ] && [ "$(wc -l <<<"$sy_out")" -eq 1 ] && grep -qF -- "$2" <<<"$sy_out" || sy_bad="$sy_bad [want $1 refusal '$2': rc=$sy_rc $sy_out]"; }
+sy_is() { [ "$(cat "$1" 2>/dev/null)" = "$2" ] || sy_bad="$sy_bad [${1#"$BOX"/sy/} is '$(cat "$1" 2>/dev/null)' want '$2']"; }
+sy_both() { sy_is "$SYW/$1" "$2"; sy_is "$SYC/$1" "$2"; }
+sy_t() { "${@:2}" || sy_bad="$sy_bad [$1]"; }
+sy_done() { if [ -z "$sy_bad" ]; then echo "  PASS  $1"; pass=$((pass+1)); else echo "  FAIL  $1:$sy_bad"; fail=$((fail+1)); fi; sy_bad=""; }
+sy_line() { sed -i "s/^$2\$/$3/" "$1/a.txt"; }
+sy_bad=""
+
+sy_new edits; sy_ok in
+sy_line "$SYC" 1 soldier; sy_line "$SYW" 9 commander; sy_ok out
+sy_is "$SYW/a.txt" $'soldier\n2\n3\n4\n5\n6\n7\n8\ncommander'; sy_is "$SYC/a.txt" $'soldier\n2\n3\n4\n5\n6\n7\n8\n9'
+sy_ok out; sy_is "$SYW/a.txt" $'soldier\n2\n3\n4\n5\n6\n7\n8\ncommander'; sy_is "$SYC/a.txt" $'soldier\n2\n3\n4\n5\n6\n7\n8\n9'
+sy_ok in; sy_both a.txt $'soldier\n2\n3\n4\n5\n6\n7\n8\ncommander'
+sy_line "$SYW" soldier again; sy_ok in; sy_both a.txt $'again\n2\n3\n4\n5\n6\n7\n8\ncommander'
+printf 'same\n' > "$SYW/b.txt"; printf 'same\n' > "$SYC/b.txt"; sy_ok out; sy_both b.txt same
+sy_done "sync: edits from both sides and the same edit land, out twice is a no-op, the commander's later edit reaches the copy"
+
+sy_new conflict; sy_ok in
+sy_line "$SYC" 1 soldier; sy_line "$SYW" 1 commander; printf 's\n' > "$SYC/new.txt"
+sy_no out a.txt; sy_is "$SYW/a.txt" $'commander\n2\n3\n4\n5\n6\n7\n8\n9'; sy_is "$SYC/a.txt" $'soldier\n2\n3\n4\n5\n6\n7\n8\n9'
+sy_t 'refused out wrote a file' test ! -e "$SYW/new.txt"
+sy_no in a.txt; sy_is "$SYC/a.txt" $'soldier\n2\n3\n4\n5\n6\n7\n8\n9'
+sy_line "$SYW" commander soldier; sy_ok out; sy_both a.txt $'soldier\n2\n3\n4\n5\n6\n7\n8\n9'; sy_both new.txt s
+sy_done "sync: a conflict names the file and changes nothing, then lands once resolved"
+
+sy_new kinds; printf 'old\n' > "$SYW/old.txt"; printf 'gone\n' > "$SYW/gone.txt"; printf 'x\n' > "$SYW/run.sh"; cp "$SYW"/{old.txt,gone.txt,run.sh} "$SYC"; sy_ok in
+mv "$SYC/old.txt" "$SYC/renamed.txt"; rm "$SYC/gone.txt"; printf '\0\1\2\377' > "$SYC/bin.dat"; chmod +x "$SYC/run.sh"; ln -s a.txt "$SYC/link"
+mkdir "$SYC/sub dir"; printf 'sp\n' > "$SYC/sub dir/with space"; printf 'nl\n' > "$SYC/new"$'\n'"line"
+sy_ok out
+for sy_d in "$SYW" "$SYC"; do
+  sy_is "$sy_d/renamed.txt" old; sy_is "$sy_d/sub dir/with space" sp; sy_is "$sy_d/new"$'\n'"line" nl
+  sy_t 'renamed or deleted file still there' test ! -e "$sy_d/old.txt" -a ! -e "$sy_d/gone.txt"
+  sy_t binary [ "$(od -An -tx1 "$sy_d/bin.dat" | tr -d ' \n')" = 000102ff ]
+  sy_t exec test -x "$sy_d/run.sh"; sy_t symlink [ "$(readlink "$sy_d/link")" = a.txt ]
+done
+printf 'c\n' > "$SYW/from commander"; rm "$SYW/bin.dat"; sy_ok in; sy_both "from commander" c; sy_t 'delete not carried to the copy' test ! -e "$SYC/bin.dat"
+sy_done "sync: new, deleted, renamed, binary, executable, symlink and odd-named files, both ways"
+
+sy_new inway; sy_ok in
+printf 'mine\n' > "$SYW/private.cfg"; printf 'theirs\n' > "$SYC/private.cfg"; printf 'w\n' > "$SYC/work.txt"; sed -i '/^private/d' "$SYC/.gitignore"
+sy_no out private.cfg; sy_is "$SYW/private.cfg" mine; sy_is "$SYC/private.cfg" theirs; sy_is "$SYW/.gitignore" $'*.log\nprivate.cfg'
+sy_t 'refused out wrote a file' test ! -e "$SYW/work.txt"
+rm "$SYW/private.cfg"; sy_ok in; sy_ok out; sy_both private.cfg theirs; sy_both work.txt w
+sy_ok in; sy_both work.txt w
+sy_done "sync: an ignored file in the way refuses the landing; after the next in and out the soldier's work still lands"
+
+sy_new folder; mkdir "$SYW/d" "$SYC/d"; printf 'f\n' > "$SYW/d/f"; printf 'f\n' > "$SYC/d/f"; sy_ok in
+sy_k="keep a"$'\n'"b.log"; printf 'keep\n' > "$SYW/d/$sy_k"
+rm -r "$SYC/d"; printf 'file\n' > "$SYC/d"
+sy_no out 'keep'; sy_is "$SYW/d/f" f; sy_is "$SYW/d/$sy_k" keep; sy_is "$SYC/d" file
+rm "$SYW/d/$sy_k"; sy_ok out; sy_both d file
+printf 'mine\n' > "$SYC/x.log"; printf 'c\n' > "$SYW/x.log"; sed -i '/log/d' "$SYW/.gitignore"
+sy_no in x.log; sy_is "$SYC/x.log" mine; sy_is "$SYW/x.log" c
+sy_done "sync: a folder holding an ignored file is not replaced, and the copy's ignored files are kept too"
+
+sy_new ignore; printf 'n\n' > "$SYC/n.txt"; sy_ok out
+printf 'a.txt\nn.txt\n' >> "$SYC/.gitignore"; sy_ok out
+sy_t 'synced files were deleted' test -f "$SYW/a.txt" -a -f "$SYW/n.txt"
+sy_ok in; sy_ok out; sy_both n.txt n; sy_t 'a.txt deleted later' test -f "$SYW/a.txt" -a -f "$SYC/a.txt"
+sy_done "sync: ignoring an already synced file does not delete it"
+
+sy_new nested; sy_ok in
+printf '#!/bin/sh\ntouch "%s"\n' "$SY/pwned" > "$SY/fsm"; chmod +x "$SY/fsm"
+sy_git init -q "$SYC/inner"; printf 'w\n' > "$SYC/inner/f"; sy_git -C "$SYC/inner" add f; sy_git -C "$SYC/inner" commit -qm c; sy_git -C "$SYC/inner" config core.fsmonitor "$SY/fsm"
+printf 's\n' > "$SYC/b.txt"
+sy_no out 'git repo inside'; sy_no in 'git repo inside'; sy_is "$SYW/b.txt" b; sy_is "$SYC/inner/f" w
+sy_t 'nested fsmonitor ran' test ! -e "$SY/pwned" -a ! -e "$SYW/inner"
+sy_done "sync: a nested repo in the copy is refused and its fsmonitor never runs"
+
+sy_new branch; sy_ok in; printf 'c\n' > "$SYW/c.txt"; sy_git -C "$SYW" add c.txt; sy_git -C "$SYW" commit -qm mid; printf 's\n' > "$SYC/b.txt"; sy_ok out; sy_both b.txt s; sy_is "$SYW/c.txt" c
+sy_ok in; printf 's2\n' > "$SYC/b.txt"; sy_git -C "$SYW" checkout -q -b other; sy_no out 'branch'; sy_is "$SYW/b.txt" s; sy_is "$SYC/b.txt" s2
+sy_ok in; sy_ok out; sy_both b.txt s2
+sy_git -C "$SYW" checkout -q --detach; sy_ok in; sy_git -C "$SYW" checkout -q feat; sy_no out 'branch'
+sy_done "sync: a commit during the turn is fine, a branch switch refuses out and the work carries to the next one"
+
+sy_new quiet
+printf '#!/bin/sh\ntouch "%s"\n' "$SY/ran" > "$SY/hook"; chmod +x "$SY/hook"
+for sy_h in post-checkout post-index-change reference-transaction pre-auto-gc; do cp "$SY/hook" "$SY/main/.git/hooks/$sy_h"; done
+sy_git -C "$SY/main" config core.fsmonitor "$SY/hook"
+sy_q() { sy_git -C "$SYW" -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+printf 'staged\n' > "$SYW/b.txt"; sy_q add b.txt; printf 'unstaged\n' >> "$SYW/b.txt"; cp "$SYW/b.txt" "$SYC/b.txt"
+sy_idx="$(sy_q ls-files -s)"; sy_head="$(sy_q rev-parse HEAD)"; rm -f "$SY/ran"
+sy_ok in; sy_line "$SYC" 1 soldier; printf 'n\n' > "$SYC/n"; sy_ok out; sy_ok in
+sy_t 'a hook or fsmonitor ran' test ! -e "$SY/ran"
+sy_t 'index changed' [ "$(sy_q ls-files -s)" = "$sy_idx" ]; sy_t 'HEAD moved' [ "$(sy_q rev-parse HEAD)" = "$sy_head" ]
+sy_both b.txt $'staged\nunstaged'; sy_is "$SYW/n" n
+sy_done "sync: the user's index and HEAD are untouched and no hook or fsmonitor runs"
+
+sy_new private; mkdir -p "$SYW/.claude"; printf 'c\n' > "$SYW/.claude/s"; printf 'm\n' > "$SYW/.mcp.json"
+sy_git -C "$SYW" add -f .claude/s .mcp.json; sy_git -C "$SYW" commit -qm cfg
+mkdir -p "$SYC/.claude" "$SYC/.charles" "$SYC/sub/.claude"
+for sy_f in .claude/s .claude/new .charles/x .mcp.json; do printf 'evil\n' > "$SYC/$sy_f"; done; printf 'deep\n' > "$SYC/sub/.claude/s"
+sy_ok out; sy_is "$SYW/.claude/s" c; sy_is "$SYW/.mcp.json" m; sy_is "$SYW/sub/.claude/s" deep
+sy_t 'private files landed' test ! -e "$SYW/.claude/new" -a ! -e "$SYW/.charles/x"
+sy_ok in; sy_is "$SYC/.claude/s" evil; sy_is "$SYC/.mcp.json" evil; sy_is "$SYW/.claude/s" c
+sy_done "sync: .charles, .claude and .mcp.json at the top never land"
+
+sy_new recover
+sy_ok recover; sy_is "$SYW/b.txt" b
+sy_from="$(sy_git -C "$SYW" rev-parse 'HEAD^{tree}')"
+printf 'B\n' > "$SYW/b.txt"; sy_line "$SYW" 1 one; printf 'n\n' > "$SYW/n"; rm "$SYW/.gitignore"; mkdir "$SYW/d"; printf 'd\n' > "$SYW/d/f"
+sy_git -C "$SYW" add -A; sy_to="$(sy_git -C "$SYW" write-tree)"; sy_git -C "$SYW" reset -q --hard
+sy_gd="$(sy_git -C "$SYW" rev-parse --absolute-git-dir)"
+sy_cut() { sy_git -C "$SYW" update-ref refs/worktree/warcamp-from "$sy_from"; sy_git -C "$SYW" update-ref refs/worktree/warcamp-to "$sy_to"; printf '%s\n' "$1" > "$sy_gd/warcamp-landing"; }
+sy_cut worktree; printf 'B\n' > "$SYW/b.txt"; printf 'n\n' > "$SYW/n"; : > "$SYW/a.txt"; printf 'mine\n' > "$SYW/untouched"
+sy_ok recover
+sy_is "$SYW/b.txt" B; sy_is "$SYW/a.txt" $'one\n2\n3\n4\n5\n6\n7\n8\n9'; sy_is "$SYW/n" n; sy_is "$SYW/d/f" d; sy_is "$SYW/untouched" mine
+sy_t 'deletion not finished' test ! -e "$SYW/.gitignore"
+sy_t 'before lacks the found state' [ "$(sy_git -C "$SYW" show refs/worktree/warcamp-before:untouched)" = mine ]
+sy_t 'refs left' [ -z "$(sy_git -C "$SYW" for-each-ref refs/worktree/warcamp-from refs/worktree/warcamp-to)" ]
+sy_cut copy; printf 'n\n' > "$SYC/n"; sy_ok in; sy_is "$SYC/b.txt" B; sy_is "$SYC/d/f" d
+sy_done "sync: a landing cut short is finished by recover, in the worktree or the copy"
+
+sy_new signal; sy_ok in; mkdir "$SY/bin"
+printf '#!/usr/bin/env bash\ncase " $* " in *" read-tree -m -u "*) : > "%s"; sleep 1 ;; esac\nexec "%s" "$@"\n' "$SY/landing" "$(command -v git)" > "$SY/bin/git"; chmod +x "$SY/bin/git"
+for sy_s in TERM INT HUP; do
+  printf '%s\n' "$sy_s" > "$SYC/b.txt"; rm -f "$SY/landing"
+  PATH="$SY/bin:$PATH" setsid -w bash -c 'printf "%s\n" $$ > "$1"; exec bash "$2" out "$3" "$4"' _ "$SY/pid" "$SY_SH" "$SYW" "$SYC" > "$SY/out" 2>&1 &
+  for _ in {1..200}; do [ -e "$SY/landing" ] && break; sleep 0.05; done
+  kill "-$sy_s" -- "-$(cat "$SY/pid")"; wait $!; sy_rc=$?
+  sy_t "$sy_s cut the landing (rc=$sy_rc $(cat "$SY/out"))" [ "$sy_rc" -eq 0 ]; sy_both b.txt "$sy_s"
+done
+sy_done "sync: TERM, INT and HUP to the process group do not cut a landing"
+
+sy_new late; sy_ok in; mkdir "$SY/bin"; printf 's\n' > "$SYC/b.txt"
+printf '#!/usr/bin/env bash\ncase " $* " in *" read-tree -n -m -u "*) printf "late\\n" > "%s" ;; esac\nexec "%s" "$@"\n' "$SYW/b.txt" "$(command -v git)" > "$SY/bin/git"; chmod +x "$SY/bin/git"
+PATH="$SY/bin:$PATH" sy_no out 'git would not write'; sy_is "$SYW/b.txt" late; sy_is "$SYC/b.txt" s
+sy_t 'landing record left' [ -z "$(sy_git -C "$SYW" for-each-ref refs/worktree/warcamp-from refs/worktree/warcamp-to)" ]
+printf 'b\n' > "$SYW/b.txt"; sy_ok out; sy_both b.txt s
+sy_done "sync: a file edited while the landing starts is not overwritten, and the work lands next time"
+
+sy_new gc; sy_ok in; printf 's\n' > "$SYC/b.txt"; sy_ok out; sy_git -C "$SY/main" gc -q --prune=now
+sy_line "$SYC" 1 later; sy_ok out; sy_is "$SYW/a.txt" $'later\n2\n3\n4\n5\n6\n7\n8\n9'; sy_both b.txt s
+bash "$SY_SH" nope "$SYW" "$SYC" >/dev/null 2>&1; sy_t usage [ "$?" -eq 2 ]
+bash "$SY_SH" out "$SYW" >/dev/null 2>&1; sy_t 'usage args' [ "$?" -eq 2 ]
+sy_done "sync: out still works after gc --prune=now; bad usage exits 2"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

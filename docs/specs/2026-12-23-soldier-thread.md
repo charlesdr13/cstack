@@ -53,7 +53,7 @@ Facts tried on 2026-12-23 (Claude Code 2.1.355, C13's SDK 0.3.321):
   state does not list is deleted.
 - [ ] **R5** — Claude starts with an empty environment: the lane's variables, `CLAUDE_CODE_DISABLE_ATTACHMENTS`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY` and
   `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` all `1`, plus only these when set: `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_AGENT_SDK_VERSION`, `MCP_CONNECTION_NONBLOCKING`,
-  `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`, `CLAUDE_CODE_RESUME_REASON`. The temp folder is new for each session, short, under `~/.cache`. State (commander, last
+  `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`, `CLAUDE_CODE_RESUME_REASON`. The temp folder is new for each session, short, under `~/.cache`; one a killed session left is deleted at the next start. State (commander, last
   synced tree, lock, settings) sits in a folder the sandbox and the file tools cannot read or write.
 - [ ] **R6** — Arguments are an allow list: stream formats, `--verbose`, model, effort, thinking, session id, resume, resume point, fork, partial messages, replay,
   title. Both `--flag value` and `--flag=value` are read. Everything else is dropped with its value, `--settings` and `--mcp-config` included.
@@ -76,7 +76,9 @@ Facts tried on 2026-12-23 (Claude Code 2.1.355, C13's SDK 0.3.321):
   - A snapshot is a tree made with the worktree's git data and a scratch index that starts from the base, never from HEAD, with `.charles`, `.claude` and
     `.mcp.json` left out and hooks and fsmonitor off. A nested repo in it is refused, as in the lane. No git command uses the copy as its repo from outside the box.
   - The result is `git merge-tree --write-tree` of base, worktree and copy, worked out before any file is touched. `out` lands it in the worktree; `in` lands it in the
-    copy. The base is the copy's tree after either one, kept at `refs/worktree/warcamp-base`, so git's cleanup spares it and it goes with the worktree. The user's index and branch are
+    copy. The base is the copy's tree after `out` and the worktree's tree after `in` (with the merged tree, work a refused `out` left behind would look deleted by the commander). It is
+    kept at `refs/worktree/warcamp-base`, with a twin under `refs/warcamp/<worktree id>/`, because a cleanup run from the main checkout does not see the first. The wrapper deletes twins whose
+    worktree is gone. The user's index and branch are
     never touched.
   - Refused with the file names: a conflict; an untracked or ignored file in the way of a landing (git would overwrite it). For `out` also: the branch changed since `in`.
     A refused `out` loses nothing: the next one carries the work.
