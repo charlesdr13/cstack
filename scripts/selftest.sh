@@ -7409,7 +7409,7 @@ while IFS= read -r l; do
   [ "$mode" != two ] || [ "$users" -ge 2 ] || { echo '{"type":"assistant","session_id":"S1"}'; continue; }
   echo '{"type":"assistant","session_id":"S1"}'
   case "$mode" in
-    hang) echo "$$" > "$o/pid.hang"; trap 'exit 143' TERM; sleep 20 & wait ;;
+    hang) echo "$$" > "$o/pid.hang"; trap 'exit 143' TERM; sleep 20 9>&- & wait ;;
     big) cat "$here/ctl/big" ;;
   esac
   echo '{"type":"result","subtype":"success","is_error":false,"session_id":"S1","result":"done"}'
@@ -7655,7 +7655,7 @@ wt_git -C "$WT_/proj" worktree add -q -b seat5 "$WT_/seat5"; wt_h5="$WT_/home/.c
 wt_bad=""; (S="$WT_/seat5"; wt_no history 'is a real folder' "${wt_args[@]}"; [ -z "$wt_bad" ]) || wt_bad=history
 [ -z "$wt_bad" ] && [ ! -L "$wt_h5" ] && [ "$(cat "$wt_h5/keep")" = mine ]; wt_t "a real history folder for the worktree is refused and left alone" $?
 
-# R13: each session's temp folder is held by a lock that claude does not inherit; a start removes the free old ones
+# R13: each session's temp folder is held by a lock that claude does not inherit, unlike the worktree's; a start removes the free old ones
 mkdir -p "$WT_/home/.cache/wc.lane" "$WT_/home/.cache/wt.young"; touch -d '1 hour ago' "$WT_/home/.cache/wc.lane"
 wt_args=(--output-format=stream-json --input-format=stream-json)
 for wt_d in "$S" "$WT_/proj"; do
@@ -7670,9 +7670,8 @@ for wt_d in "$S" "$WT_/proj"; do
   wt_t "a live session's temp folder stays when another starts (${wt_d##*/})" "$wt_ok" "$wt_dead"
   touch -d '1 hour ago' "$wt_dead"
   : | wt_talk "$wt_d"
-  [ -n "$wt_dead" ] && [ ! -e "$wt_dead" ] && kill -0 "$wt_orphan" 2>/dev/null
-  wt_t "a killed session's temp folder goes at the next start, though its claude still runs (${wt_d##*/})" $? "$wt_dead $wt_orphan"
-  kill "$wt_orphan" 2>/dev/null
+  [ -n "$wt_dead" ] && [ ! -e "$wt_dead" ] && [ -n "$wt_orphan" ] && ! kill -0 "$wt_orphan" 2>/dev/null
+  wt_t "a killed session takes its claude with it, and its temp folder goes at the next start (${wt_d##*/})" $? "$wt_dead $wt_orphan"
 done
 [ -d "$WT_/home/.cache/wc.lane" ] && [ -d "$WT_/home/.cache/wt.young" ]; wt_t "the sweep leaves wc. folders and folders younger than a minute" $?
 

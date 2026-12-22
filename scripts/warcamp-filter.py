@@ -4,6 +4,7 @@
 Started by warcamp-claude.sh with python3 -I. Arguments and stdin are allow lists; stdout passes
 byte for byte except the result of a failed sync. Each turn is logged and synced.
 """
+import ctypes
 import glob
 import json
 import os
@@ -31,6 +32,7 @@ LOOPBACK = re.compile(r"https?://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?(/[!-
 SPAWN = re.compile(r"(?:<j5_crew_delivery_context>\n)?<j5_spawn_context>\n(?:(?!</j5_spawn_context>).)*"
                    r"\n</j5_spawn_context>\n\n<j5_crew_context>\n((?:(?!</j5_crew_context>).)*)\n</j5_crew_context>", re.S)
 
+LIBC, PR_SET_PDEATHSIG = ctypes.CDLL(None), 1
 turn_lock = threading.Lock()  # one turn at a time, and one sync at a time
 out_lock = threading.Lock()
 turn = None       # the open turn's start record
@@ -298,7 +300,9 @@ def main():
     args = claude_args(sys.argv[2:])
     if SOLDIER_MODE:
         close_dead_turn()
-    claude = subprocess.Popen([CFG["claude"], *args], env=CFG["env"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    # claude dies with this process, and holds the worktree's lock (fd 9) itself: a new session never meets the old one
+    claude = subprocess.Popen([CFG["claude"], *args], env=CFG["env"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              pass_fds=(9,) if SOLDIER_MODE else (), preexec_fn=lambda: LIBC.prctl(PR_SET_PDEATHSIG, signal.SIGKILL))
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(number, lambda n, _: claude.send_signal(n))
     threading.Thread(target=pump_in, args=(claude,), daemon=True).start()

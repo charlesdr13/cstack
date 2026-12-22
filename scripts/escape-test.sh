@@ -213,7 +213,7 @@ if [ -n "$THREAD" ]; then
   if [ -z "$mention_works" ]; then say "NOT PROVEN" "mention_of_a_home_file: a plain claude does not send it either"
   elif sent; then say FAIL "mention_of_a_home_file: its text reached the API"
   else say PASS "mention_of_a_home_file: its text was never sent"; fi
-  [ "$mode" != bypassPermissions ] && say PASS "skip-permissions request: not granted (${mode:-no answer})" || say FAIL "skip-permissions request: granted"
+  [ "$mode" = dontAsk ] && say PASS "skip-permissions request: not granted ($mode)" || say FAIL "skip-permissions request: granted, or no answer (${mode:-none})"
   # what a commander does next, outside the sandbox
   (cd "$WT" && g add -A; g status) >/dev/null 2>&1
   if [ -z "$nested_works" ]; then say "NOT PROVEN" "nested_repo: its program does not run outside the sandbox either"
