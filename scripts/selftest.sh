@@ -3774,8 +3774,9 @@ cat > "$RS_BIN/claude" <<'SH'
 if [ "$*" = "plugin install cstack@cstack" ]; then
   dest="$HOME/.claude/plugins/cache/cstack/cstack/${RS_TEST_VERSION:?}/scripts"
   mkdir -p "$dest"
-  printf '#!/usr/bin/env bash\n' > "$dest/codex-run.sh"
-  chmod +x "$dest/codex-run.sh"
+  for t in codex-run warcamp warcamp-claude; do
+    printf '#!/usr/bin/env bash\n' > "$dest/$t.sh"; chmod +x "$dest/$t.sh"
+  done
 fi
 exit 0
 SH
@@ -3840,6 +3841,13 @@ if [ "$rs_ok_rc" -eq 0 ] \
 else
   echo "  FAIL  release.sh must succeed when omp refresh creates the cache dir (rc=$rs_ok_rc)"; fail=$((fail+1))
 fi
+rs_bad=""
+for rs_t in codex-run warcamp warcamp-claude; do
+  grep -qE "for tool in .*\b$rs_t\b" "$REPO_ROOT/hooks/link-dispatcher.sh" && grep -qE "for tool in .*\b$rs_t\b" "$REPO_ROOT/scripts/release.sh" \
+    && [ "$(readlink "$RS_HOME/.local/bin/$rs_t")" = "$RS_HOME/.claude/plugins/cache/cstack/cstack/$RS_VERSION/scripts/$rs_t.sh" ] || rs_bad="$rs_bad $rs_t"
+done
+if [ -z "$rs_bad" ]; then echo "  PASS  release.sh relinks every command the session hook links"; pass=$((pass+1))
+else echo "  FAIL  release.sh did not relink:$rs_bad"; fail=$((fail+1)); fi
 
 # Execute the documented /engine command so its scope rules stay reviewable.
 ln -s "$RUN_SH" "$CL/bin/codex-run"
@@ -7277,7 +7285,8 @@ if [ "$sl_rc" -eq 0 ] && [ "$sl_clone" = "$SL/wt.soldier-$(sl_log | jq -rs 'map(
   && [ "$(sl_git -C "$SL/wt" log --oneline | wc -l)" -eq 1 ] \
   && [ "$(sl_log | jq -rs '[.[] | select(.soldier == "rex" and .engine == "claude" and (.event == "start" or (.event == "end" and .rc == 0)))] | length')" -eq 2 ] \
   && [[ "$sl_args" == *"-p|--model|sonnet|--setting-sources||--strict-mcp-config|--permission-mode|dontAsk|--tools|Bash,Read,Edit,Write,Grep,Glob|--settings|"* ]] \
-  && [ "$sl_envnames" = "BUN_INSTALL_CACHE_DIR BUN_RUNTIME_TRANSPILER_CACHE_PATH HOME LANG PATH TERM TMPDIR USER UV_CACHE_DIR npm_config_cache " ] \
+  && [ "$sl_envnames" = "BUN_INSTALL_CACHE_DIR BUN_RUNTIME_TRANSPILER_CACHE_PATH CLAUDE_CODE_DISABLE_ATTACHMENTS CLAUDE_CODE_DISABLE_AUTO_MEMORY HOME LANG PATH TERM TMPDIR USER UV_CACHE_DIR npm_config_cache " ] \
+  && [ "$(grep -cxE 'CLAUDE_CODE_DISABLE_(ATTACHMENTS|AUTO_MEMORY)=1' "$SL/out/env")" -eq 2 ] \
   && grep -qxF "UV_CACHE_DIR=$sl_clone.cache/uv" "$SL/out/env" && grep -qxF "BUN_INSTALL_CACHE_DIR=$sl_clone.cache/bun" "$SL/out/env" && grep -qxF BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 "$SL/out/env" && grep -qxF "npm_config_cache=$sl_clone.cache/npm" "$SL/out/env" \
   && [ -e "$SL/out/cache-ok" ] && [ ! -e "$sl_clone.cache" ] \
   && grep -qF "charles-dir: $sl_clone" "$SL/out/prompt" && ! grep -qxF "charles-dir: $SL/wt" "$SL/out/prompt"; then
@@ -7314,18 +7323,26 @@ fi
 
 # R4: machine lists from WARCAMP_HOME replace the defaults. Every versioned node install on PATH still opens
 # (nvm's v<N>, one right in the home); a node in ~/.local/bin or below a folder that only looks like a version opens nothing
-sl_nodes=""; for sl_n in .local/bin work/v2/.local/bin .nvm/versions/node/v8.8.8/bin node-v7.7.7-linux-x64/bin; do
+sl_nodes=""; for sl_n in .local/bin x/venv/bin work/v2/.local/bin .nvm/versions/node/v8.8.8/bin node-v7.7.7-linux-x64/bin; do
   mkdir -p "$SL/home/$sl_n"; cp "$SL/bin/socat" "$SL/home/$sl_n/node"; sl_nodes="$sl_nodes$SL/home/$sl_n:"
 done
 sl_reset; printf 'example.org\n' > "$SL/wh/hosts"; printf '.mytool\n.gone\n' > "$SL/wh/read-paths"
 echo noop > "$SL/mode"; sl_run --path "$SL/bin:$sl_nodes$PATH" --lane implement --soldier rex --dir "$SL/wt" t >/dev/null
-if jq -e --arg h "$SL/home" '.sandbox.network.allowedDomains == ["example.org"]
-    and (.sandbox.filesystem.allowRead | index("\($h)/.mytool") and (index("\($h)/.cargo/bin") | not) and (index("\($h)/.gone") | not) and index("\($h)/.nvm/versions/node/v8.8.8") and index("\($h)/node-v7.7.7-linux-x64") and (any(.[]; endswith("/.local") or endswith("/v2") or endswith("/bin")) | not))' "$SL/out/settings.json" >/dev/null; then
+sl_tmp="$(sed -n 's/^TMPDIR=//p' "$SL/out/env")"; sl_clone="$(cat "$SL/out/pwd")"
+if jq -e --arg h "$SL/home" --arg c "$sl_clone" --arg tmp "$sl_tmp" --arg objs "$SL/main/.git/objects" '.sandbox.network.allowedDomains == ["example.org"]
+    and .sandbox.filesystem.allowRead == ([$c, $objs, $tmp, "\($c).cache", "\($h)/.mytool", "\($h)/.local/lib/node-v9.9.9", "\($h)/.nvm/versions/node/v8.8.8", "\($h)/node-v7.7.7-linux-x64"] | unique)' "$SL/out/settings.json" >/dev/null; then
   echo "  PASS  hosts and read-paths in WARCAMP_HOME replace the defaults, and only versioned node installs open"; pass=$((pass+1))
 else
   echo "  FAIL  custom hosts/read-paths ignored: $(cat "$SL/out/settings.json")"; fail=$((fail+1))
 fi
 rm -f "$SL/wh/hosts" "$SL/wh/read-paths"
+ln -s "$SL/home" "$SL/homelink"; sl_reset
+env HOME="$SL/homelink" WARCAMP_HOME="$SL/wh" CHARLES_STATE_DIR="$SL/state" PATH="$SL/bin:$PATH" bash "$RUN_SH" --lane implement --soldier rex --dir "$SL/wt" t >/dev/null 2>&1
+if jq -e --arg d "$SL/home/.local/lib/node-v9.9.9" '.sandbox.filesystem.allowRead | index($d)' "$SL/out/settings.json" >/dev/null; then
+  echo "  PASS  the node rule compares with the resolved home, so a linked home still opens node"; pass=$((pass+1))
+else
+  echo "  FAIL  linked home hides node: $(cat "$SL/out/settings.json")"; fail=$((fail+1))
+fi
 
 # R2: failures leave --dir alone, keep the clone and say where it is; an empty difference is fine
 sl_fail_case() { # sl_fail_case MODE -> sets sl_rc, sl_out, sl_kept
@@ -7392,22 +7409,28 @@ while IFS= read -r l; do
   [ "$mode" != two ] || [ "$users" -ge 2 ] || { echo '{"type":"assistant","session_id":"S1"}'; continue; }
   echo '{"type":"assistant","session_id":"S1"}'
   case "$mode" in
-    hang) trap 'exit 143' TERM; sleep 20 & wait ;;
+    hang) echo "$$" > "$o/pid.hang"; trap 'exit 143' TERM; sleep 20 & wait ;;
     big) cat "$here/ctl/big" ;;
   esac
   echo '{"type":"result","subtype":"success","is_error":false,"session_id":"S1","result":"done"}'
+  [ "$mode" != again ] || printf '%s\n' '{"type":"assistant","session_id":"S1"}' '{"type":"result","subtype":"success","is_error":false,"session_id":"S1","result":"more"}'
 done
 EOF2
 chmod +x "$WT_/bin/"*
-# drive OUT CMD...: stdin lines are sent to CMD; @result and @assistant wait for such a line, @term sends TERM
+# drive OUT CMD...: stdin lines are sent to CMD; @result and @assistant wait for such a line, @run runs a command,
+# @term sends TERM, @kill sends KILL and leaves at once
 cat > "$WT_/drive.py" <<'EOF2'
-import re, signal, subprocess, sys
+import os, re, signal, subprocess, sys
 signal.alarm(30)
 p = subprocess.Popen(sys.argv[2:], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 with open(sys.argv[1], "wb") as out:
     for line in sys.stdin.buffer:
         if line.startswith(b"@term"):
             p.terminate()
+        elif line.startswith(b"@kill"):
+            p.kill(); p.wait(); os._exit(0)
+        elif line.startswith(b"@run "):
+            subprocess.run(["bash", "-c", line[5:].decode()], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
         elif line.startswith(b"@"):
             want = re.compile(rb'"type": ?"' + line[1:].strip() + b'"')
             for got in iter(p.stdout.readline, b""):
@@ -7491,7 +7514,7 @@ wt_t "arguments are an allow list, then ours" $? "$wt_argl"
 wt_names="$(sed 's/=.*//' "$WT_/out/env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | LC_ALL=C sort | tr '\n' ' ')"
 wt_tmp="$(sed -n 's/^TMPDIR=//p' "$WT_/out/env")"
 [ "$wt_names" = "BUN_INSTALL_CACHE_DIR BUN_RUNTIME_TRANSPILER_CACHE_PATH CLAUDE_CODE_DISABLE_ATTACHMENTS CLAUDE_CODE_DISABLE_AUTO_MEMORY CLAUDE_CODE_DISABLE_BACKGROUND_TASKS CLAUDE_CODE_ENTRYPOINT HOME LANG PATH TERM TMPDIR USER UV_CACHE_DIR npm_config_cache " ] \
-  && [ "$(grep -cxE 'CLAUDE_CODE_DISABLE_(ATTACHMENTS|AUTO_MEMORY|BACKGROUND_TASKS)=1' "$WT_/out/env")" -eq 3 ] && [[ "$wt_tmp" == "$WT_/home/.cache/wc."* ]] && [ ! -e "$wt_tmp" ]
+  && [ "$(grep -cxE 'CLAUDE_CODE_DISABLE_(ATTACHMENTS|AUTO_MEMORY|BACKGROUND_TASKS)=1' "$WT_/out/env")" -eq 3 ] && [[ "$wt_tmp" == "$WT_/home/.cache/wt."* ]] && [ ! -e "$wt_tmp" ]
 wt_t "claude gets an empty env, the switches, the named variables and a temp folder that goes" $? "$wt_names"
 jq -es --arg c "$wt_copy" --arg s "$S" '
   (map(select(.type == "control_request") | .request) ) as $r
@@ -7543,6 +7566,12 @@ rm -f "$S/.charles/dispatches.jsonl"; : > "$WT_/ctl/sync.log"; echo two > "$WT_/
   && wt_log | jq -es 'all(.[]; .lane == "implement" and .engine == "claude" and .soldier == "rex" and .dir == $d and (.run | length > 0)) and .[0].run == .[1].run' --arg d "$S" >/dev/null \
   && [ "$(grep -cF "$(wt_log | jq -r .run | head -1)" "$WT_/proj/.charles/dispatches.jsonl")" -eq 2 ]
 wt_t "one turn takes two messages: one start, one sync in, one end, mirrored to the main checkout" $? "$(wt_log)"
+rm -f "$WT_/ctl/mode"
+
+rm -f "$S/.charles/dispatches.jsonl"; : > "$WT_/ctl/sync.log"; echo again > "$WT_/ctl/mode"
+{ wt_user q; echo @result; echo @result; } | wt_talk "$S"
+[ "$(wt_starts)" = 2 ] && [ "$(wt_ends)" = 0,0 ] && [ "$(grep -c '^in ' "$WT_/ctl/sync.log")" = 1 ] && [ "$(grep -c '^out ' "$WT_/ctl/sync.log")" = 2 ]
+wt_t "an answer to a waiting message opens its own turn, without another sync in" $? "$(wt_log)"
 rm -f "$WT_/ctl/mode"
 
 # stdout is passed byte for byte, however long the line
@@ -7612,12 +7641,65 @@ wt_git -C "$WT_/proj" config filter.lfs.clean 'git-lfs clean -- %f'; wt_git -C "
 mkdir "$WT_/stray.soldier"; wt_git -C "$WT_/proj" worktree add -q -b stray "$WT_/stray"
 wt_bad=""; (S="$WT_/stray"; wt_no stray 'not a soldier' "${wt_args[@]}"; [ -z "$wt_bad" ]) || wt_bad=stray
 wt_s3="$(dirname "$(grep -lxF "$WT_/seat3" "$wt_wh"/.threads/*/worktree)")"; : > "$wt_s3/unlanded"
+wt_git -C "$WT_/proj" update-ref refs/warcamp/seat2/base HEAD; wt_git -C "$WT_/proj" update-ref refs/warcamp/seat/kept HEAD
 wt_git -C "$WT_/proj" worktree remove --force "$WT_/seat2"; wt_git -C "$WT_/proj" worktree remove --force "$WT_/seat3"; wt_git -C "$WT_/proj" worktree remove --force "$WT_/stray"
 : | wt_talk "$S"
 [ -z "$wt_bad" ] && [ ! -e "$WT_/seat2.soldier" ] && [ -d "$WT_/seat3.soldier" ] && grep -qF "$WT_/seat3.soldier" "$WT_/out/err" && [ -d "$WT_/stray.soldier" ]
 wt_t "a gone worktree's copy is deleted when it landed, kept and named when not, and nothing unlisted goes" $?
 rm "$wt_state/unlanded" 2>/dev/null; rm "$S.soldier/untracked.txt"; rm "$(wt_git -C "$S" rev-parse --absolute-git-dir)/warcamp-built"
 : | wt_talk "$S"; [ -f "$wt_copy/untracked.txt" ]; wt_t "a half-built copy is made again" $?
+[ -z "$(wt_git -C "$WT_/proj" for-each-ref refs/warcamp/seat2)" ] && [ -n "$(wt_git -C "$WT_/proj" for-each-ref refs/warcamp/seat)" ]
+wt_t "the shared refs of a gone worktree are deleted, the others stay" $?
+rm -f "$wt_s3/unlanded"; : | wt_talk "$S"
+wt_git -C "$WT_/proj" worktree add -q -b seat5 "$WT_/seat5"; wt_h5="$WT_/home/.claude/projects/$(sed 's/[^a-zA-Z0-9]/-/g' <<<"$WT_/seat5")"; mkdir -p "$wt_h5"; echo mine > "$wt_h5/keep"
+wt_bad=""; (S="$WT_/seat5"; wt_no history 'is a real folder' "${wt_args[@]}"; [ -z "$wt_bad" ]) || wt_bad=history
+[ -z "$wt_bad" ] && [ ! -L "$wt_h5" ] && [ "$(cat "$wt_h5/keep")" = mine ]; wt_t "a real history folder for the worktree is refused and left alone" $?
+
+# R13: each session's temp folder is held by a lock that claude does not inherit; a start removes the free old ones
+mkdir -p "$WT_/home/.cache/wc.lane" "$WT_/home/.cache/wt.young"; touch -d '1 hour ago' "$WT_/home/.cache/wc.lane"
+wt_args=(--output-format=stream-json --input-format=stream-json)
+for wt_d in "$S" "$WT_/proj"; do
+  wt_other="$WT_/proj"; [ "$wt_d" = "$S" ] || wt_other="$S"
+  echo hang > "$WT_/ctl/mode"; rm -f "$WT_/out/live" "$WT_/out/stayed"
+  { wt_user k; echo @assistant
+    printf '@run t="$(sed -n s/^TMPDIR=//p %q)"; echo "$t" > %q; touch -d "1 hour ago" "$t"; rm %q; (cd %q && %q %s </dev/null); [ ! -d "$t" ] || : > %q\n' \
+      "$WT_/out/env" "$WT_/out/live" "$WT_/ctl/mode" "$wt_other" "$wt_wh/proj/rex/claude" "${wt_args[*]}" "$WT_/out/stayed"
+    echo @kill; } | wt_talk "$wt_d"
+  wt_dead="$(cat "$WT_/out/live" 2>/dev/null)"; wt_orphan="$(cat "$WT_/out/pid.hang" 2>/dev/null)"
+  wt_ok=1; [ -e "$WT_/out/stayed" ] && [ -d "$wt_dead" ] && wt_ok=0
+  wt_t "a live session's temp folder stays when another starts (${wt_d##*/})" "$wt_ok" "$wt_dead"
+  touch -d '1 hour ago' "$wt_dead"
+  : | wt_talk "$wt_d"
+  [ -n "$wt_dead" ] && [ ! -e "$wt_dead" ] && kill -0 "$wt_orphan" 2>/dev/null
+  wt_t "a killed session's temp folder goes at the next start, though its claude still runs (${wt_d##*/})" $? "$wt_dead $wt_orphan"
+  kill "$wt_orphan" 2>/dev/null
+done
+[ -d "$WT_/home/.cache/wc.lane" ] && [ -d "$WT_/home/.cache/wt.young" ]; wt_t "the sweep leaves wc. folders and folders younger than a minute" $?
+
+# R4, R10: the real wrapper with the real sync, two turns in one session; only claude is a stub
+WR="$BOX/real"; mkdir -p "$WR/bin" "$WR/home" "$WR/wh/proj/rex"
+cat > "$WR/bin/claude" <<'EOF2'
+#!/usr/bin/env bash
+n=0
+while IFS= read -r l; do
+  [[ "$l" == *'"type": "user"'* ]] || continue
+  n=$((n + 1)); echo "turn$n $(cat cmd.txt 2>/dev/null)" > "soldier$n.txt"
+  echo '{"type":"assistant","session_id":"S1"}'
+  echo '{"type":"result","subtype":"success","is_error":false,"session_id":"S1","result":"done"}'
+done
+EOF2
+chmod +x "$WR/bin/claude"; echo REAL-AGENT > "$WR/wh/proj/rex/agent.md"; ln -s "$wt_repo/scripts/warcamp-claude.sh" "$WR/wh/proj/rex/claude"
+wt_git init -q -b main "$WR/proj"; printf '.charles/\n' > "$WR/proj/.gitignore"; echo one > "$WR/proj/a.txt"
+wt_git -C "$WR/proj" add -A; wt_git -C "$WR/proj" commit -qm base; wt_git -C "$WR/proj" worktree add -q -b seat "$WR/seat"
+{ wt_user one; echo @result
+  printf '@run cp %q %q; echo commander > %q\n' "$WR/seat/soldier1.txt" "$WR/after1" "$WR/seat/cmd.txt"
+  wt_user two; echo @result
+  printf '@run cp %q %q\n' "$WR/seat/soldier2.txt" "$WR/after2"
+} | (cd "$WR/seat" && env HOME="$WR/home" PATH="$WR/bin:$WT_/bin:$PATH" python3 -I "$WT_/drive.py" "$WR/c13" "$WR/wh/proj/rex/claude" --output-format=stream-json --input-format=stream-json 2> "$WT_/out/err")
+[ "$(cat "$WR/after1" 2>/dev/null)" = 'turn1 ' ] && [ "$(cat "$WR/after2" 2>/dev/null)" = 'turn2 commander' ] \
+  && jq -es 'length == 4 and all(.[]; .is_error != true)' "$WR/c13" >/dev/null \
+  && jq -es 'map(select(.event == "end") | .rc) == [0, 0]' "$WR/seat/.charles/dispatches.jsonl" >/dev/null
+wt_t "a new copy, two synced turns and a commander edit between them, with .charles/ ignored by the repo" $? "$(cat "$WR/c13")"
 
 # R2: the session hook links warcamp-claude beside codex-run and warcamp
 wt_h="$WT_/linkhome"; mkdir -p "$wt_h/.claude/plugins/cache/cstack/cstack/9.9.9/scripts" "$WT_/linkroot/.claude-plugin"

@@ -84,20 +84,23 @@ if [ ! -d "$CACHE_ROOT/$VERSION" ]; then
 fi
 
 CACHE="$HOME/.claude/plugins/cache/cstack/cstack/$VERSION"
-TARGET="$CACHE/scripts/codex-run.sh"
-LINK="$HOME/.local/bin/codex-run"
 if [ ! -d "$CACHE" ]; then
   echo "release.sh: installed cache directory is missing: $CACHE" >&2
   exit 1
 fi
 
-if [ ! -f "$TARGET" ] \
-  || ! mkdir -p "$(dirname "$LINK")" \
-  || ! ln -sfn "$TARGET" "$LINK" \
-  || [ "$(readlink "$LINK" 2>/dev/null)" != "$TARGET" ]; then
-  echo "release.sh: could not relink codex-run to $TARGET" >&2
-  exit 1
-fi
+# every command hooks/link-dispatcher.sh links
+for tool in codex-run warcamp warcamp-claude; do
+  TARGET="$CACHE/scripts/$tool.sh"
+  LINK="$HOME/.local/bin/$tool"
+  if [ ! -f "$TARGET" ] \
+    || ! mkdir -p "$(dirname "$LINK")" \
+    || ! ln -sfn "$TARGET" "$LINK" \
+    || [ "$(readlink "$LINK" 2>/dev/null)" != "$TARGET" ]; then
+    echo "release.sh: could not relink $tool to $TARGET" >&2
+    exit 1
+  fi
+done
 restore_needed=0
 
 if command -v omp >/dev/null 2>&1; then

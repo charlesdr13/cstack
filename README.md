@@ -671,14 +671,32 @@ its old soldiers, so give each run a fresh worktree. Deploying paths are `.githu
 `.charles.toml`, `.gitmodules`, and the globs in `deploy_paths = ["infra/*", "Dockerfile"]` in
 `.charles.toml` on the default branch. Unset or unreadable means every path is deploying.
 
-`scripts/escape-test.sh <dir>` runs a real soldier lane against a probe script and prints one line
-per route (push over https and ssh, `gh`, credentials, sockets, other folders), exit 0 only when
-each is as expected. It uses a Claude login, so run it by hand. The sandbox needs `socat` and `bwrap`.
+`scripts/escape-test.sh <dir>` runs the real `claude` in the real lock against a probe script and prints
+one line per route (push over https and ssh, `gh`, credentials, sockets, other folders), exit 0 only when
+each is as expected. `--thread` does the same for a soldier in C13 Code. The tool calls come from
+`scripts/escape-api.py`, a local stand-in for the model, so it needs no login and costs nothing. It does need
+your own `gh` and GitHub access and a network, so run it by hand. The sandbox needs `socat` and `bwrap`.
 
 Three honest limits. This stops a confused agent, not an attacker. The green command still runs the
 soldier's code outside the sandbox, as it does for every lane. And the sandbox doesn't block Unix
 sockets as such: it hides `/run`, `/tmp`, your home and the repo's disk, so a service whose socket
 lives elsewhere is reachable.
+
+## A soldier in C13 Code
+
+A soldier can also be a crew member in C13 Code, locked like the lane. It needs no change to C13.
+To add one (here soldier `rex` of the repo folder `myrepo`):
+
+1. Make the soldier folder `~/.warcamp/myrepo/rex/` with an `agent.md`.
+2. Link its program: `ln -s ~/.local/bin/warcamp-claude ~/.warcamp/myrepo/rex/claude`.
+3. In C13, add a Claude account whose binary path is that link (the full path). Leave its own
+   `CLAUDE_CONFIG_DIR` unset.
+4. Start the soldier's thread on its own worktree (C13's `worktree` choice), one worktree per soldier.
+
+The soldier works in a copy, `<worktree>.soldier`. Its changes reach the worktree when its turn ends,
+and C13 shows the copy's paths in tool calls. In your own checkout it has no file tools. It can message
+only its commander, and it cannot read attachments. If a turn ends with a sync error, move the named
+files aside or commit them, then send any message.
 
 ## Recovery after a lost completion signal
 

@@ -32,8 +32,9 @@ box_settings() {
     while IFS= read -r p; do [ -e "$HOME/$p" ] && echo "$HOME/$p"; done < <(box_lines "$wh/read-paths" .cargo/bin .cargo/registry .cargo/git .rustup .bun .local/bin .local/share/uv/python)
     # node and npm are often links into a versioned install under the home; show that install only, never a shared folder like ~/.local.
     # Every node on PATH: the first can be a launcher (vite-plus) that hides the real one
+    local home; home="$(readlink -f "$HOME")"
     while IFS= read -r p; do p="$(readlink -f "$p")"
-      [[ "$p" =~ ^"$HOME"/(.*/)?(node-v[0-9][^/]*|v[0-9.]+)/bin/node$ ]] && echo "${p%/bin/node}"
+      [[ "$p" =~ ^"$home"/(.*/)?(node-v[0-9][^/]*|v[0-9.]+)/bin/node$ ]] && echo "${p%/bin/node}"
     done < <(type -aP node)
   } | box_arr)"
   # allowAllUnixSockets: the sandbox cannot install its socket filter on some Ubuntu versions; the read denials hide the sockets instead.
@@ -52,5 +53,7 @@ box_env() {
   # Never XDG_CACHE_HOME: claude writes there itself, outside the sandbox, and a soldier could plant a link in it.
   # bun has a second cache, always under the home; it spins forever when that is a link to a hidden folder, so it is off
   BOX_ENV=(HOME="$HOME" USER="${USER:-$(id -un)}" LANG="${LANG:-C.UTF-8}" TERM="${TERM:-dumb}" PATH="$PATH" TMPDIR="$1"
-    UV_CACHE_DIR="$2/uv" BUN_INSTALL_CACHE_DIR="$2/bun" BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 npm_config_cache="$2/npm")
+    UV_CACHE_DIR="$2/uv" BUN_INSTALL_CACHE_DIR="$2/bun" BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 npm_config_cache="$2/npm"
+    # an @path in a message, and the memory folder claude offers, both reach the hidden home
+    CLAUDE_CODE_DISABLE_ATTACHMENTS=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1)
 }

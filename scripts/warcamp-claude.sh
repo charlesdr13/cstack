@@ -119,12 +119,16 @@ if [ "$MODE" = soldier ]; then
 fi
 
 # claude keeps its proxy sockets in TMPDIR: /tmp is hidden, and a socket path must stay under 108 bytes
-# a killed session leaves its own behind; in soldier mode the lock above says it is over
-old="$(cat "$STATE/tmp" 2>/dev/null)"
-if [ "$MODE" = soldier ] && [[ "$old" == "$HOME"/.cache/wc.* ]]; then chmod -R u+rwX "$old" 2>/dev/null; rm -rf -- "$old"; fi
-mkdir -p "$HOME/.cache" && CTMP="$(mktemp -d "$HOME/.cache/wc.XXXXXX")" || die "cannot make a temp folder"
+# A session holds a lock on its own folder: fd 8 survives the exec into the filter, which hands it to no
+# child, so it is free as soon as the filter is gone, however it died. The lock is on the folder itself,
+# as the sandbox can write files inside it. A folder younger than a minute may not be locked yet.
+for d in "$HOME"/.cache/wt.*; do
+  [ -d "$d" ] && [ ! -L "$d" ] && [ -n "$(find "$d" -maxdepth 0 -mmin +1 2>/dev/null)" ] || continue
+  { flock -n 8 && { chmod -R u+rwX "$d"; rm -rf -- "$d"; }; } 2>/dev/null 8<"$d"
+done
+mkdir -p "$HOME/.cache" && CTMP="$(mktemp -d "$HOME/.cache/wt.XXXXXX")" || die "cannot make a temp folder"
 trap 'rm -rf "$CTMP"' EXIT
-printf '%s\n' "$CTMP" > "$STATE/tmp"
+exec 8<"$CTMP" && flock -n 8 || die "cannot lock $CTMP"
 CACHE="$CTMP/c"; mkdir "$CACHE" || die "cannot make $CACHE"
 
 hook="$(printf '%q %q %q' "$BASH" "$SCRIPT_DIR/warcamp-to-commander.sh" "$STATE/commander")"
@@ -153,7 +157,7 @@ fi > "$STATE/settings.$$" && mv -f "$STATE/settings.$$" "$STATE/settings.json" |
 } > "$STATE/system.$$" && mv -f "$STATE/system.$$" "$STATE/system.md" || die "cannot write the soldier's text"
 
 box_env "$CTMP" "$CACHE"
-BOX_ENV+=(CLAUDE_CODE_DISABLE_ATTACHMENTS=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1)
+BOX_ENV+=(CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1)
 for v in CLAUDE_CODE_ENTRYPOINT CLAUDE_AGENT_SDK_VERSION MCP_CONNECTION_NONBLOCKING CLAUDE_CODE_RESUME_INTERRUPTED_TURN CLAUDE_CODE_RESUME_REASON; do
   [ -z "${!v:-}" ] || BOX_ENV+=("$v=${!v}")
 done
