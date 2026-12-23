@@ -682,16 +682,49 @@ soldier's code outside the sandbox, as it does for every lane. And the sandbox d
 sockets as such: it hides your home and every top folder that isn't the system's (`/run`, `/tmp`, other disks), so
 a service whose socket lives elsewhere is reachable.
 
+## Recruiting, records, points and ranks
+
+```bash
+warcamp recruit <repo dir> <name> --agent-file F [--rank R]
+warcamp show [<project>] [--json]
+warcamp rank <project>/<soldier> <rookie|private|sergeant|lieutenant> --reason "<text>"
+```
+
+`recruit` makes the soldier folder (`agent.md`, `rank`, the `claude` link), writes the project's `path`
+file (the main checkout) and, if C13's settings file exists (`~/.j5code/userdata/settings.json`, or
+`WARCAMP_C13_SETTINGS`), adds the account `soldier-<name>`. The agent file needs a `Field:` line and at
+least one backticked path under `## Yours`. It refuses a name already in use, a sixth soldier in a
+project, and a soldier whose files are 70% or more already another's.
+
+`show` lists every soldier with its rank, points and last 10 missions. It reads only local records and
+the local `origin/<default>`, so fetch first to see recent merges. A project with no `path` file shows no
+missions. A mission is a run whose review graded a folder the soldier worked in. Points are worked out
+on each `show`, and only closed runs earn them:
+
+| points | for |
+|---|---|
+| +3 | the first review had 0 proven findings and nothing open |
+| +1 | otherwise, the last review ended with nothing open |
+| +2 | the last `green` run in that folder during the mission passed |
+| +3 | the pull request has been on the default branch 7 full days, not reverted |
+| -6 | it was reverted (instead of the +3) |
+| -3 | each time the run was reopened |
+
+Every soldier on a mission gets the same points. Points never change a rank by themselves: `ready_for`
+names the next rank at 10 (private), 30 (sergeant) and 60 (lieutenant), and you move it with `rank`,
+which logs the change to `ranks.jsonl`.
+
 ## A soldier in C13 Code
 
 A soldier can also be a crew member in C13 Code, locked like the lane. It needs no change to C13.
-To add one (here soldier `rex` of the repo folder `myrepo`):
+To add one (here soldier `rex` of the repo `~/code/myrepo`):
 
-1. Make the soldier folder `~/.warcamp/myrepo/rex/` with an `agent.md`.
-2. Link its program: `ln -s ~/.local/bin/warcamp-claude ~/.warcamp/myrepo/rex/claude`.
-3. In C13, add a Claude account whose binary path is that link (the full path). Leave its own
-   `CLAUDE_CONFIG_DIR` unset.
-4. Start the soldier's thread on its own worktree (C13's `worktree` choice), one worktree per soldier.
+```bash
+warcamp recruit ~/code/myrepo rex --agent-file rex.agent.md   # --rank defaults to rookie
+```
+
+Then start the soldier's thread in C13 on the `soldier-rex` account and its own worktree (C13's `worktree`
+choice), one worktree per soldier. Leave the account's `CLAUDE_CONFIG_DIR` unset.
 
 The soldier works in a copy, `<worktree>.soldier`. Its changes reach the worktree when its turn ends,
 and C13 shows the copy's paths in tool calls. In your own checkout it has no file tools. It can message
