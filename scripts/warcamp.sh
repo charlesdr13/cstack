@@ -14,7 +14,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && p
 . "$SCRIPT_DIR/run-common.sh"
 . "$SCRIPT_DIR/automerge-cfg.sh"
 
-usage() { echo "usage: warcamp push <dir> --title T --body-file F" >&2; exit 2; }
+usage() { echo "usage: warcamp push <dir> --title T --body-file F | show | rank | recruit" >&2; exit 2; }
 case "${1:-}" in show|rank|recruit) exec python3 -I "$SCRIPT_DIR/warcamp-roster.py" "$@" ;; esac
 [ "${1:-}" = push ] || usage; shift
 DIR=""; TITLE=""; BODYF=""
