@@ -68,12 +68,17 @@ LJ="$(jq -nR --arg run "$ID" --arg started "$started" --arg closed "$closed" '
   def ep: try fromdateiso8601 catch null;
   def dist: reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end);
   [inputs | fromjson? | select(type == "object")] as $L
-  | [$L[] | select(.flow_run_id == $run and (.event == "start" or .event == "end"))] as $E
+  | ($started | ep) as $t0 | ($closed | ep) as $t1
+  # a soldier lane belongs to the run whose review graded its folder, whatever run its line names
+  | [$L[] | select(.event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $run) | .dir // empty] as $G
+  | [$L[] | select(.event == "start" and .lane == "implement" and .soldier and (.dir as $d | $G | index([$d]))
+      and ($t1 == null or (.ts | ep) <= $t1)) | .run] as $S
+  | [$L[] | select((.event == "start" or .event == "end")
+      and (.run as $r | if .lane == "implement" and .soldier then $S | index([$r]) else .flow_run_id == $run end))] as $E
   | (reduce $E[] as $e ({o: [], s: {}, e: {}};
       .o |= (if index([$e.run]) then . else . + [$e.run] end)
       | if $e.event == "start" then .s[$e.run] //= $e else .e[$e.run] = $e end)) as $R
   | [$R.o[] as $r | $R.s[$r] | select(.lane == "implement")] as $I
-  | ($started | ep) as $t0 | ($closed | ep) as $t1
   | [$E[] | .dir] as $dirs
   | {
     req: ([$I[] | .req[]?] | dist),

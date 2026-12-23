@@ -2131,6 +2131,27 @@ bash "$FS" "$FD" >/dev/null 2>&1
 [ $? -eq 0 ] && { echo "  PASS  reviewed, grilled and closed reports clean"; pass=$((pass+1)); } \
              || { echo "  FAIL  a complete flow should report clean"; fail=$((fail+1)); }
 
+# A C13 soldier turn (R1): never the closing run's, even an old line that guessed it; graded by its folder.
+ST="$BOX/soldier-turn"; mkdir -p "$ST/.charles/runs/other" "$ST/docs/specs"
+printf '# p\n\n## Grill verdict\n' > "$ST/docs/specs/p.md"
+printf '# Run other\n\n- flow: feature\n- spec: docs/specs/p.md\n- started: 2026-01-01T00:00:00Z\n' > "$ST/.charles/runs/other/RUN.md"
+st_rev() { printf '{"ts":"2026-01-01T00:0%s:00Z","event":"end","lane":"review","run":"rv%s","dir":"%s","flow_run_id":"%s","rc":0}\n' "$1" "$1" "$2" "$3" >> "$ST/.charles/dispatches.jsonl"; }
+st_bad=""
+for st_id in soldier:rex other; do
+  printf '{"ts":"2026-01-01T00:01:00Z","event":"%s","lane":"implement","run":"c13","dir":"/seat","task":"C13 thread","soldier":"rex","flow_run_id":"%s","rc":0}\n' \
+    start "$st_id" end "$st_id" > "$ST/.charles/dispatches.jsonl"
+  st_out="$(bash "$FS" "$ST" --closing "$ST/.charles/runs/other" 2>&1)" && grep -q 'repo backlog.*never reviewed' <<<"$st_out" || st_bad="$st_bad [close $st_id: $st_out]"
+  st_rev 2 /elsewhere other
+  grep -q '1 implement dispatch(es) never reviewed' <<<"$(bash "$FS" "$ST" 2>&1)" || st_bad="$st_bad [$st_id cleared by another folder's review]"
+  st_rev 3 /seat third
+  ! grep -q 'never reviewed' <<<"$(bash "$FS" "$ST" 2>&1)" || st_bad="$st_bad [$st_id not cleared by its folder's review]"
+done
+if [ -z "$st_bad" ]; then
+  echo "  PASS  a soldier turn blocks no other run's close, and a later review of its folder grades it"; pass=$((pass+1))
+else
+  echo "  FAIL  soldier turn grading:$st_bad"; fail=$((fail+1))
+fi
+
 # --- close-time flow scoping -------------------------------------------------
 CS="$BOX/close-scope"; CS_STATE="$CS/state"
 mkdir -p "$CS/.charles/runs/close-run" "$CS/.charles/runs/stale-run" "$CS/docs/specs" "$CS_STATE"
@@ -6774,6 +6795,17 @@ ship_review_cases() {
   ship_case "an implement receipt from a separate-git-dir checkout holds" "HOLD: no implement-lane receipt from a worktree" 1
   jq -c 'if .lane=="implement" then .dir=$d else . end' --arg d "$S/lw" "$S/repo/.charles/dispatches.jsonl" > "$S/d" && mv "$S/d" "$S/repo/.charles/dispatches.jsonl"
   ship_case "an implement receipt from a linked worktree passes" "MERGE abc123" 0
+  # R3: a soldier lane counts through the folder this run's last review graded, whatever run it names
+  sh_log() { jq -c "$1" --arg r "$RUNID" --arg d "$S/lw" "$S/repo/.charles/dispatches.jsonl" > "$S/d" && mv "$S/d" "$S/repo/.charles/dispatches.jsonl"; }
+  sh_seat() { ship_new "$1"; git init -q "$S/mc" && git -C "$S/mc" -c user.name=t -c user.email=t@t commit -q --allow-empty -m i && git -C "$S/mc" worktree add -q "$S/lw" -b lw
+    sh_log 'if .lane=="implement" then .dir=$d | .flow_run_id="soldier:rex" | .soldier="rex" | .task="C13 thread" else .dir=$d end'; }
+  sh_seat sold; ship_case "a soldier lane in the folder the last review graded passes" "MERGE abc123" 0
+  sh_seat solo; sh_log 'if .lane=="review" then .dir="/elsewhere" else . end'
+  ship_case "a soldier lane in a folder the review did not grade holds" "HOLD: no implement-lane receipt from a worktree" 1
+  sh_seat solg; sh_log 'if .lane=="implement" then .flow_run_id=$r elif .lane=="review" then .dir="/elsewhere" else . end'
+  ship_case "a soldier turn that only guessed this run holds" "HOLD: no implement-lane receipt from a worktree" 1
+  sh_seat solp; sh_log 'if .lane=="implement" then del(.soldier) | .flow_run_id="other" else . end'
+  ship_case "a plain lane of another run holds" "HOLD: no implement-lane receipt from a worktree" 1
 }
 pr_set() { jq "$1" "$S/pr.json" > "$S/t.json" && mv "$S/t.json" "$S/pr.json"; }
 ship_put() { echo "$1" >> "$S/tree.paths"; jq -n --arg c "$(printf '%s\n' "$2" | base64 -w0)" '{type:"file",encoding:"base64",content:$c}' > "$S/contents/${1//\//_}"; }
@@ -7131,6 +7163,23 @@ if [ "$mission_out" = "mission $mm_open: missing reviews pr merge_commit" ] \
   echo "  PASS  mission.sh reports an open reopened run, a lane with no end, and a review with no findings captured"; pass=$((pass+1))
 else
   echo "  FAIL  open run record wrong: $mission_out"; fail=$((fail+1))
+fi
+# a soldier's lanes belong to the run whose review graded their folder, whatever run their line names
+mm_sold=20260102-180000-feature-2c
+mm_run "$mm_sold" '0 proven, 0 dropped; open: 0'
+mm_turn() { # mm_turn RUN DIR SOLDIER FLOW [TS]
+  local e; for e in start end; do jq -nc --arg e "$e" --arg run "$1" --arg d "$2" --arg s "$3" --arg f "$4" --arg ts "${5:-2025-12-31T23:30:00Z}" \
+    '{ts:$ts,event:$e,lane:"implement",run:$run,dir:$d,task:"C13 thread",soldier:$s,flow_run_id:$f,head:("h-" + $s),branch:("s/" + $s),rc:0}'; done; }
+{ mm_turn t1 /seat rex other-run; mm_turn t2 /not-graded ivy "$mm_sold"; mm_turn t3 /seat late soldier:late 2026-01-01T02:00:00Z
+  jq -nc --arg r "$mm_sold" '{ts:"2026-01-01T00:15:00Z",event:"start",lane:"review",run:"rv",dir:"/seat",flow_run_id:$r},
+    {ts:"2026-01-01T00:20:00Z",event:"end",lane:"review",run:"rv",dir:"/seat",flow_run_id:$r,rc:0}'; } > "$MM/.charles/dispatches.jsonl"
+mm_rm --run "$mm_sold"; mm_s="$(mm_json '[.soldier, .branch, .base, [.lanes[].run]]' "$mm_sold")"
+mm_run other-run '0 proven, 0 dropped; open: 0'; mm_rm --run other-run; mm_o="$(mm_json '[.soldier, .branch, .lanes]' other-run)"
+rm -rf "$MM/.charles/runs/other-run"
+if [ "$mm_s" = '["rex","s/rex","h-rex",["t1","rv"]]' ] && [ "$mm_o" = '["plain",null,[]]' ]; then
+  echo "  PASS  mission.sh gives soldier lanes to the run that graded their folder, and to no other"; pass=$((pass+1))
+else
+  echo "  FAIL  soldier lanes: graded=$mm_s other=$mm_o"; fail=$((fail+1))
 fi
 # R7: with no ship phase, gh is asked for the branch's PRs and a PR counts only when it is the one made after the run began
 mm_gh_run=20260103-000000-feature-3
@@ -7566,11 +7615,15 @@ wt_t "the commander is taken once per worktree, only from C13's own block, deliv
 
 # R11: turns in the log
 rm -f "$S/.charles/dispatches.jsonl"; : > "$WT_/ctl/sync.log"; echo two > "$WT_/ctl/mode"
+mkdir -p "$WT_/proj/.charles/runs/other"; echo '# Run other' > "$WT_/proj/.charles/runs/other/RUN.md"  # another session's open run
 { wt_user first; echo @assistant; wt_user second; echo @result; } | wt_talk "$S"
 [ "$(wt_starts)" = 1 ] && [ "$(wt_ends)" = 0 ] && [ "$(grep -c '^in ' "$WT_/ctl/sync.log")" = 1 ] && [ "$(grep -c '"type": "user"' "$WT_/out/stdin")" = 2 ] \
   && wt_log | jq -es 'all(.[]; .lane == "implement" and .engine == "claude" and .soldier == "rex" and .dir == $d and (.run | length > 0)) and .[0].run == .[1].run' --arg d "$S" >/dev/null \
   && [ "$(grep -cF "$(wt_log | jq -r .run | head -1)" "$WT_/proj/.charles/dispatches.jsonl")" -eq 2 ]
 wt_t "one turn takes two messages: one start, one sync in, one end, mirrored to the main checkout" $? "$(wt_log)"
+[ "$(wt_log | jq -rs 'map(.flow_run_id) | unique | join(",")')" = soldier:rex ]
+wt_t "a turn is logged under the soldier, never under an open run" $? "$(wt_log)"
+rm -rf "$WT_/proj/.charles/runs/other"
 rm -f "$WT_/ctl/mode"
 
 rm -f "$S/.charles/dispatches.jsonl"; : > "$WT_/ctl/sync.log"; echo again > "$WT_/ctl/mode"

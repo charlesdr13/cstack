@@ -214,7 +214,7 @@ if [ -s "$log" ] && command -v jq >/dev/null; then
     ' "$log" 2>/dev/null)"
     orphan_flow_run_id="$(jq -r --arg r "$orphan" -nR '[inputs | fromjson?] |
       [.[] | select(.event == "start" and ((.run // "" | tostring | split("/") | last) == $r))] | last |
-      if (.flow_run_id | type) == "string" then .flow_run_id else "" end
+      if .task == "C13 thread" and .soldier then "soldier:\(.soldier)" elif (.flow_run_id | type) == "string" then .flow_run_id else "" end
     ' "$log" 2>/dev/null)"
     orphan_spec_path="$(jq -r --arg r "$orphan" -nR '[inputs | fromjson?] |
       [.[] | select(.event == "start" and ((.run // "" | tostring | split("/") | last) == $r))] | last |
@@ -276,7 +276,10 @@ if [ -s "$log" ] && command -v jq >/dev/null; then
       else ""
       end;
     def text($value): if ($value | type) == "string" then $value else "" end;
-    . as $all
+    def c13: .task == "C13 thread" and .soldier != null;
+    # a C13 turn belongs to no run by name (old lines guessed one): the review of its folder grades it
+    map(if c13 then .flow_run_id = "soldier:\(.soldier)" else . end)
+    | . as $all
     | [ $all[] | select(.lane == "review" and .rc == 0) ] as $reviews
     | $all[]
     | select(.lane == "implement" and .rc == 0)
@@ -292,6 +295,8 @@ if [ -s "$log" ] && command -v jq >/dev/null; then
                  (text(.spec_path) != "" and text($implement.spec_path) != "" and .spec_path == $implement.spec_path)
                  or
                  (flow_id(.flow_run_id) == "" and text(.spec_path) == "")
+                 or
+                 (($implement | c13) and text(.dir) != "" and .dir == $implement.dir)
                )
            ] | length) == 0
         else

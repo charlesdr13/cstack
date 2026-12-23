@@ -5,7 +5,6 @@ Started by warcamp-claude.sh with python3 -I. Arguments and stdin are allow list
 byte for byte except the result of a failed sync. Each turn is logged and synced.
 """
 import ctypes
-import glob
 import json
 import os
 import re
@@ -109,18 +108,6 @@ def now():
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
-def open_run():
-    """The flow run a lane dispatched now would belong to: the one open run, else the one fresh one."""
-    runs = []
-    for path in glob.glob(os.path.join(glob.escape(CFG["root"]), ".charles/runs/*/RUN.md")):
-        with open(path, errors="replace") as f:
-            if not any(line.startswith("## Outcome") for line in f):
-                runs.append(path)
-    if len(runs) > 1:
-        runs = [p for p in runs if time.time() - os.path.getmtime(p) < 86400]
-    return os.path.basename(os.path.dirname(runs[0])) if len(runs) == 1 else ""
-
-
 def git(*args):
     done = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", CFG["wt"], *args],
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd="/")
@@ -137,7 +124,7 @@ def start_turn():
               "run": f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}-{turns}-implement",
               "dir": CFG["wt"], "task": "C13 thread", "soldier": CFG["name"],
               "head": git("rev-parse", "--verify", "-q", "HEAD"), "branch": git("symbolic-ref", "-q", "--short", "HEAD"),
-              "flow_run_id": open_run()}
+              "flow_run_id": f"soldier:{CFG['name']}"}  # the review of its folder says which run
     record = {k: v for k, v in record.items() if v != ""}
     write_file("turn", json.dumps(record))
     if not receipt(record):

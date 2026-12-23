@@ -31,7 +31,8 @@ charles_in_repo() {
 }
 
 # True when run $2 under run root $1 has an implement-lane end receipt (rc 0) from a
-# linked worktree, or from a gone dir that is not the run root.
+# linked worktree, or from a gone dir that is not the run root. A soldier lane also counts
+# when its dir is the one the run's last review graded; a C13 turn counts only that way.
 charles_has_worktree_implement() {
   local DIR="$1" RUN="$2" d ok=""
   while IFS= read -r d; do
@@ -42,7 +43,11 @@ charles_has_worktree_implement() {
     else
       [ "$d" = "$DIR" ] || ok=1
     fi
-  done < <(jq -rR --arg r "$RUN" 'fromjson? | select(.event=="end" and .lane=="implement" and .rc==0 and .flow_run_id==$r) | .dir // empty' "$DIR/.charles/dispatches.jsonl" 2>/dev/null)
+  done < <(jq -rnR --arg r "$RUN" '[inputs | fromjson? | select(type == "object" and .event == "end")] as $E
+    | ([$E[] | select(.lane == "review" and .rc == 0 and .flow_run_id == $r)] | last | .dir) as $g
+    | $E[] | select(.lane == "implement" and .rc == 0)
+    | select((.soldier and $g != null and .dir == $g) or (.flow_run_id == $r and ((.task == "C13 thread" and .soldier != null) | not)))
+    | .dir // empty' "$DIR/.charles/dispatches.jsonl" 2>/dev/null)
   [ -n "$ok" ]
 }
 
