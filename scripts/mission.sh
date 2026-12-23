@@ -122,6 +122,8 @@ fi
 ship="$(phase_block ship)"
 pr="$(sed -n 's/^pr: //p' <<<"$ship" | head -1)"
 mc="$(sed -n 's/^merge commit: //p' <<<"$ship" | head -1)"
+# ship.sh merges only when GitHub's checks passed on this head; taken before the gh lookup can fill mc
+head=""; [ -z "$mc" ] || head="$(sed -n 's/^head: //p' <<<"$ship" | head -1)"
 if [ -z "$mc" ]; then
   pr=""
   if [ -n "$branch" ] && [ -n "$started" ] && command -v gh >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
@@ -138,14 +140,14 @@ fi
 tmp="$d/.mission.json.$$"
 jq --arg run "$ID" --arg flow "$flow" --arg goal "$goal" --arg state "$state" \
   --argjson reopened "${reopened:-0}" --arg spec "$spec" --arg sha "$spec_sha" \
-  --arg proven "$proven" --arg dropped "$dropped" --arg open "$open" --arg pr "$pr" --arg mc "$mc" '
+  --arg proven "$proven" --arg dropped "$dropped" --arg open "$open" --arg pr "$pr" --arg mc "$mc" --arg head "$head" '
   def s: if . == "" then null else . end;
   def n: if . == "" then null else tonumber end;
   . as $l
   | {run: $run, flow: ($flow | s), goal: ($goal | s), state: $state, reopened: $reopened,
    spec: ($spec | s), spec_sha256: ($sha | s), req: $l.req, base: $l.base, branch: $l.branch, soldier: $l.soldier,
    lanes: $l.lanes, reviews: $l.reviews, proven: ($proven | n), dropped: ($dropped | n), open: ($open | n),
-   green: $l.green, pr: ($pr | s), merge_commit: ($mc | s)}
+   green: (if $head != "" and ($l.green == null or $l.green.rc != 0) then {event: "green", source: "github", rc: 0, head: $head, pr: ($pr | s)} else $l.green end), pr: ($pr | s), merge_commit: ($mc | s)}
   | . as $o | . + {missing: [$o | to_entries[] | select(.value == null or .value == [] or (.key == "reviews" and $l.unread)) | .key]}' <<<"$LJ" > "$tmp" \
   && mv -f "$tmp" "$d/mission.json" || { rm -f "$tmp"; echo "mission.sh: cannot write $d/mission.json" >&2; exit 1; }
 

@@ -7259,6 +7259,24 @@ if [ "$mm_g" = '0,null,3,null' ]; then
 else
   echo "  FAIL  soldier green window: $mm_g"; fail=$((fail+1))
 fi
+# a ship phase with head and merge commit counts as green when no local green passed: ship.sh merged only on GitHub's checks
+mm_gh fail >/dev/null
+mm_sh_run() { # mm_sh_run SHIP JQ_ON_LOG -> [.green, green in .missing]
+  mm_run "$mm_req" '0 proven, 0 dropped; open: 0' "$1"; mm_log "$mm_req"
+  jq -cR "fromjson? | $2" "$MM/.charles/dispatches.jsonl" > "$BOX/mm.log" && mv "$BOX/mm.log" "$MM/.charles/dispatches.jsonl"
+  PATH="$BOX/mm-bin:$PATH" mm_rm --run "$mm_req"; mm_json '[(.green | if . and .source == null then [.rc, .head] else . end), (.missing | index(["green"]) != null)]' "$mm_req"
+}
+mm_ship=$'pr: https://example.invalid/pr/5\nhead: abc\nmerge commit: cafe123'
+mm_hub='[{"event":"green","source":"github","rc":0,"head":"abc","pr":"https://example.invalid/pr/5"},false]'
+mm_none="$(mm_sh_run "$mm_ship" 'select(.event != "green")')"
+mm_bad="$(mm_sh_run "$mm_ship" 'if .head == "bbbb222" then .rc = 1 else . end')"
+mm_ok="$(mm_sh_run "$mm_ship" .)"
+mm_no="$(mm_sh_run '' 'select(.event != "green")')"
+if [ "$mm_none" = "$mm_hub" ] && [ "$mm_bad" = "$mm_hub" ] && [ "$mm_ok" = '[[0,"bbbb222"],false]' ] && [ "$mm_no" = '[null,true]' ]; then
+  echo "  PASS  mission.sh takes GitHub's checks as green from the ship phase, and a passing local green stays"; pass=$((pass+1))
+else
+  echo "  FAIL  github green: none=$mm_none failed=$mm_bad passing=$mm_ok noship=$mm_no"; fail=$((fail+1))
+fi
 # flow-status reads the log a fixed number of times however many lanes never ended
 FSM="$BOX/fsm"; mkdir -p "$FSM/bin" "$FSM/state"
 printf '#!/usr/bin/env bash\necho >> "%s/jq.count"\nexec "%s" "$@"\n' "$FSM" "$(command -v jq)" > "$FSM/bin/jq"; chmod +x "$FSM/bin/jq"
@@ -8259,6 +8277,15 @@ mv "$WR_"/r0[6-9] "$WR_"/r1[0-2] "$wr_p/.charles/runs/"
 wr_out="$(wr_w rank proj/ann rookie --reason reset; wr_w show proj --json | jq -c '.projects[0].soldiers[0] | [.rank, .ready_for]')"
 [[ "$wr_out" == *'["rookie","private"]' ]]; wr_t "ready_for names the next rank once its points are reached" $?
 wr_out="$(wr_w show)"; [ $? -eq 0 ] && [[ "$wr_out" == *ann* && "$wr_out" == *"26 points"* && "$wr_out" == *"problem:"* ]]; wr_t "show without --json is a plain list" $?
+wr_ship() { sed -i "s|^## Open items\$|- [00:09Z] ship\n  \`\`\`\n$2\n  \`\`\`\n&|" "$wr_p/.charles/runs/$1/RUN.md"; }
+wr_green() { printf '{"ts":"2026-01-%sT00:07:00Z","event":"green","dir":"/wr/wt%s","rc":%s}\n' "$1" "$1" "$2" >> "$wr_p/.charles/dispatches.jsonl"; }
+wr_both='pr: https://x/o/r/pull/99\nhead: abc\nmerge commit: cafe123'
+wr_ship r06 "$wr_both"; wr_ship r07 "$wr_both"; wr_green 07 1; wr_ship r08 "$wr_both"; wr_green 08 0
+wr_ship r09 'pr: https://x/o/r/pull/99\nhead: abc\nmerge commit: '; wr_ship r10 'pr: https://x/o/r/pull/99\nmerge commit: cafe123'
+wr_out="$(wr_w show proj --json)"
+wr_q '.projects[0].soldiers[0].missions | map({(.run): [.points, ([.why[] | select(. == "+2 green")] | length)]}) | add
+  | [.r06, .r07, .r08, .r09, .r10] == [[5, 1], [5, 1], [5, 1], [3, 0], [3, 0]]'
+wr_t "a ship phase with head and merge commit earns the green points once; an incomplete one earns nothing" $?
 
 # --- soldier sync (R10): real git in a temp repo; no network, no claude ----------------------
 SY_SH="$(cd "$(dirname "$0")/.." && pwd)/scripts/soldier-sync.sh"
