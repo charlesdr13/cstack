@@ -2,6 +2,7 @@
 # warcamp.sh — push a soldier's work: check its rank against the real diff, push, open the PR.
 #
 #   warcamp push <dir> --title T --body-file F
+#   warcamp show | rank | recruit ...   (warcamp-roster.py)
 #
 # Prints `PUSHED <sha> <pr>` and exits 0, or `REFUSED: <reason>` / `FAILED: <step>` and exits 1.
 # Exit 2 is a usage error. Needs git, gh and jq. Every try, allowed or not, is logged to the
@@ -13,7 +14,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && p
 . "$SCRIPT_DIR/run-common.sh"
 . "$SCRIPT_DIR/automerge-cfg.sh"
 
-usage() { echo "usage: warcamp push <dir> --title T --body-file F" >&2; exit 2; }
+usage() { echo "usage: warcamp push <dir> --title T --body-file F | show | rank | recruit" >&2; exit 2; }
+case "${1:-}" in show|rank|recruit) exec python3 -I "$SCRIPT_DIR/warcamp-roster.py" "$@" ;; esac
 [ "${1:-}" = push ] || usage; shift
 DIR=""; TITLE=""; BODYF=""
 while [ $# -gt 0 ]; do
