@@ -1,0 +1,450 @@
+#!/usr/bin/env python3
+"""warcamp-roster.py show [<project>] [--json] | rank <project>/<soldier> <rank> --reason T
+   | recruit <repo dir> <name> --agent-file F [--rank R]      (run as `warcamp ...`)
+
+Points are worked out from each project's records on every `show` and never stored.
+"""
+import argparse
+import datetime
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+RANKS = ("rookie", "private", "sergeant", "lieutenant")
+NEEDS = (0, 10, 30, 60)  # points at which each rank is reached
+HOME = os.path.abspath(os.environ.get("WARCAMP_HOME") or os.path.expanduser("~/.warcamp"))
+SETTINGS = os.environ.get("WARCAMP_C13_SETTINGS") or os.path.expanduser("~/.j5code/userdata/settings.json")
+PROOF = re.compile(r"(?:^|\D)(\d+) proven, \d+ dropped; open: (\d+)\s*$")
+OPEN = re.compile(r"(?:^|; )open: (\d+)\s*$")
+
+
+def read(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def maybe(path):
+    try:
+        return read(path)
+    except FileNotFoundError:
+        return ""
+
+
+def text(record, key):
+    value = record.get(key)
+    return value if isinstance(value, str) else ""
+
+
+def git(repo, *args):
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}
+    done = subprocess.run(["git", "-c", "log.showSignature=false", "-C", repo, *args], env=env,
+                          capture_output=True, encoding="utf-8", errors="replace")
+    return done.stdout if done.returncode == 0 else None
+
+
+def folders(path):
+    return sorted(n for n in os.listdir(path) if not n.startswith(".") and os.path.isdir(os.path.join(path, n)))
+
+
+def soldiers_of(project):
+    path = os.path.join(HOME, project)
+    return [n for n in folders(path) if os.path.isfile(os.path.join(path, n, "agent.md"))]
+
+
+def rank_of(folder):
+    lines = maybe(os.path.join(folder, "rank")).splitlines()
+    rank = lines[0].rstrip() if lines else ""
+    return rank if rank in RANKS else "rookie"
+
+
+def field_of(agent):
+    found = re.search(r"^Field:[ \t]*(\S.*?)\s*$", agent, re.M)
+    return found.group(1) if found else None
+
+
+# ---- records ---------------------------------------------------------------------------------------
+
+def parse_run(md):
+    """The parts of RUN.md a mission needs (same reading as mission.sh)."""
+    run = {"goal": None, "started": "", "closed": "", "ship": "", "reviews": []}
+    phase, fence, block = None, False, []
+    head = md.split("\n## Open items", 1)[0]
+    for line in head.split("\n"):
+        if line.startswith("- ["):
+            found = re.match(r"- \[\d\d:\d\dZ\] (review|ship)\b", line)
+            phase, fence = found.group(1) if found else None, False
+            if phase == "review":
+                run["reviews"].append("")
+        elif phase and line.startswith("  ```"):
+            if fence:
+                if phase == "review":
+                    run["reviews"][-1] = block[-1] if block else ""
+                else:
+                    run["ship"] = "\n".join(block)
+            fence, block = not fence, []
+        elif fence:
+            block.append(line)
+    for key in ("goal", "started"):
+        found = re.search(r"^- %s: (.*)$" % key, md, re.M)
+        if found:
+            run[key] = found.group(1)
+    run["state"] = ("abandoned" if re.search(r"^## Abandoned$", md, re.M)
+                    else "closed" if re.search(r"^## Outcome", md, re.M) else "open")
+    closed = re.findall(r"^closed: (.*)$", md, re.M)
+    if run["state"] != "open" and closed:
+        run["closed"] = closed[-1]
+    run["reopened"] = len(re.findall(r"^## Previous outcome \(superseded by reopen", md, re.M))
+    return run
+
+
+def merges(repo):
+    """PR number -> [(sha, commit time)] and the reverted shas, on the local origin/<default>."""
+    ref = (git(repo, "symbolic-ref", "-q", "refs/remotes/origin/HEAD") or "").strip()
+    out = None
+    for name in [ref] if ref else ["refs/remotes/origin/main", "refs/remotes/origin/master"]:
+        out = git(repo, "log", "--format=%x01%H %ct%n%B", name)
+        if out is not None:
+            break
+    landed, reverted = {}, set()
+    for commit in (out or "").split("\x01")[1:]:
+        first, _, body = commit.partition("\n")
+        sha, _, when = first.partition(" ")
+        found = re.search(r"\(#(\d+)\)\s*$", body.split("\n", 1)[0])
+        if found and when.isdigit():
+            landed.setdefault(found.group(1), []).append((sha, int(when)))
+        reverted.update(re.findall(r"This reverts commit ([0-9a-f]{40,64})", body))
+    return landed, reverted
+
+
+def missions_of(repo):
+    """[(soldier names, mission)] for every run whose review graded a folder a soldier worked in."""
+    records = []
+    try:
+        with open(os.path.join(repo, ".charles", "dispatches.jsonl"), encoding="utf-8", errors="replace") as log:
+            for line in log:
+                try:
+                    record = json.loads(line)
+                except (ValueError, RecursionError):
+                    continue
+                if isinstance(record, dict):
+                    records.append(record)
+    except FileNotFoundError:
+        return []
+    turns, graded, greens, pushes = {}, {}, {}, []
+    for r in records:
+        event, lane, folder = text(r, "event"), text(r, "lane"), text(r, "dir")
+        if event in ("start", "end") and lane == "implement" and text(r, "soldier") and folder:
+            turns.setdefault(folder, []).append(r)
+        elif event == "end" and lane == "review" and r.get("rc") == 0 and folder:
+            run = text(r, "flow_run_id")
+            if run and run not in (".", "..") and "/" not in run and "\0" not in run:
+                graded.setdefault(run, {})[folder] = text(r, "branch")
+        elif event == "green" and folder:
+            greens.setdefault(folder, []).append(r)
+        elif event == "warcamp":
+            pushes.append(r)
+    landed = None
+    found = []
+    for run_id, dirs in graded.items():
+        if not any(d in turns for d in dirs):
+            continue
+        md = maybe(os.path.join(repo, ".charles", "runs", run_id, "RUN.md"))
+        if not md:
+            continue
+        run = parse_run(md)
+        end = run["closed"] or "9999"
+        lanes = [r for d in dirs for r in turns.get(d, []) if text(r, "ts") <= end]
+        if not lanes:
+            continue
+        first = min(text(r, "ts") for r in lanes)
+        branches = [text(r, "branch") for r in lanes if text(r, "branch")] or [b for b in dirs.values() if b]
+        mine = [p for p in pushes if text(p, "branch") in branches and first <= text(p, "ts") <= end]
+        shipped = re.search(r"^pr: (\S+)", run["ship"], re.M)
+        urls = [text(p, "pr") for p in mine if text(p, "action") == "pushed" and text(p, "pr")]
+        pr = shipped.group(1) if shipped else urls[-1] if urls else None
+        number = re.search(r"/pull/(\d+)", pr or "")
+        commits = []
+        if number:
+            landed = landed or merges(repo)
+            commits = landed[0].get(number.group(1), [])
+
+        proofs = [(PROOF.search(p), OPEN.search(p)) for p in run["reviews"]]
+        proven = [int(a.group(1)) if a else None for a, _ in proofs]
+        clean = [bool(a and a.group(2) == "0") or bool(b and b.group(1) == "0") for a, b in proofs]
+        points, why = 0, []
+        if run["state"] == "closed":
+            rules = []
+            if clean and clean[0] and proven[0] == 0:
+                rules.append((3, "clean first review"))
+            elif clean and clean[-1]:
+                rules.append((1, "review passed after fixes"))
+            green = [g for d in dirs for g in greens.get(d, []) if first <= text(g, "ts") <= end]
+            if green and sorted(green, key=lambda g: text(g, "ts"))[-1].get("rc") == 0:
+                rules.append((2, "green"))
+            if any(sha in landed[1] for sha, _ in commits):
+                rules.append((-6, "reverted"))
+            elif any(time.time() - when >= 7 * 86400 for _, when in commits):
+                rules.append((3, "merged 7 days, not reverted"))
+            rules += [(-3, "reopened")] * run["reopened"]
+            points = sum(n for n, _ in rules)
+            why = ["%+d %s" % rule for rule in rules]
+        found.append((sorted({text(r, "soldier") for r in lanes}), {
+            "run": run_id, "goal": run["goal"], "branch": branches[0] if branches else None,
+            "at": run["closed"] or run["started"] or None, "state": run["state"], "reviews": len(run["reviews"]),
+            "proven": proven[-1] if proven else None, "points": points, "why": why, "pr": pr,
+            "merged": bool(commits), "refused": sum(text(p, "action") == "refused" for p in mine)}))
+    found.sort(key=lambda m: (m[1]["at"] or "", m[1]["run"]), reverse=True)
+    return found
+
+
+# ---- show --------------------------------------------------------------------------------------------
+
+def collect(only):
+    problems, projects = [], []
+    try:
+        names = folders(HOME)
+    except FileNotFoundError:
+        names = []
+    except OSError as e:
+        names, problems = [], ["%s: %s" % (HOME, e.strerror)]
+    if only is not None:
+        if only not in names:
+            problems.append("%s: no such project" % only)
+        names = [n for n in names if n == only]
+    for project in names:
+        base = os.path.join(HOME, project)
+        try:
+            soldiers = soldiers_of(project)
+        except OSError as e:
+            problems.append("%s: %s" % (project, e.strerror))
+            continue
+        if not soldiers:
+            continue
+        path, missions = None, []
+        try:
+            path = maybe(os.path.join(base, "path")).strip() or None
+            if path:
+                if not os.path.isdir(path):
+                    raise OSError("no folder at %s" % path)
+                missions = missions_of(path)
+        except Exception as e:  # one bad project must not hide the others
+            problems.append("%s: cannot read its records (%s)" % (project, e))
+        entry = {"project": project, "path": path, "soldiers": []}
+        for name in soldiers:
+            folder = os.path.join(base, name)
+            try:
+                rank = rank_of(folder)
+                field = field_of(read(os.path.join(folder, "agent.md")))
+                lessons = [line.strip().removeprefix("- ") for line in maybe(os.path.join(folder, "lessons.md")).splitlines()
+                           if line.strip() and not line.startswith("#")]
+            except OSError as e:
+                problems.append("%s/%s: %s" % (project, name, e.strerror))
+                continue
+            mine = [m for who, m in missions if name in who]
+            points = sum(m["points"] for m in mine)
+            above = RANKS.index(rank) + 1
+            ready = RANKS[above] if above < len(RANKS) and points >= NEEDS[above] else None
+            entry["soldiers"].append({"name": name, "field": field, "rank": rank, "points": points,
+                                      "ready_for": ready, "lessons": lessons, "missions": mine[:10]})
+        projects.append(entry)
+    return {"projects": projects, "problems": problems}
+
+
+def show(args):
+    out = collect(args.project)
+    if args.json:
+        print(json.dumps(out))
+        return 0
+    lines = []
+    for p in out["projects"]:
+        lines.append("%s (%s)" % (p["project"], p["path"] or "no path"))
+        for s in p["soldiers"]:
+            lines.append("  %s  %s  %d points%s  %s" % (s["name"], s["rank"], s["points"],
+                         "  ready for " + s["ready_for"] if s["ready_for"] else "", s["field"] or ""))
+            lines += ["    %+d  %s  %s  %s" % (m["points"], m["run"], m["state"], m["goal"] or "") for m in s["missions"]]
+    lines += ["problem: " + p for p in out["problems"]]
+    for line in lines or ["no soldiers"]:
+        # records are untrusted: no terminal escapes
+        print("".join(c if c.isprintable() else " " for c in line))
+    return 0
+
+
+# ---- rank, recruit -----------------------------------------------------------------------------------
+
+def replace(path, data, mode):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    finally:
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+
+
+def rank(args):
+    project, _, name = args.soldier.partition("/")
+    folder = os.path.join(HOME, project, name)
+    bad = any(not n or n.startswith(".") or "/" in n for n in (project, name))
+    if bad or not os.path.isfile(os.path.join(folder, "agent.md")):
+        print("warcamp: unknown soldier %s" % args.soldier, file=sys.stderr)
+        return 2
+    if not args.reason.strip():
+        print("warcamp: --reason is empty", file=sys.stderr)
+        return 2
+    record = {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "from": rank_of(folder), "to": args.rank, "reason": args.reason.strip()}
+    with open(os.path.join(folder, "ranks.jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps(record) + "\n")
+    replace(os.path.join(folder, "rank"), (args.rank + "\n").encode(), 0o644)
+    print("%s: %s -> %s" % (args.soldier, record["from"], args.rank))
+    return 0
+
+
+class Refused(Exception):
+    pass
+
+
+def yours(agent):
+    """The backticked paths under `## Yours`, as regexes over repo paths."""
+    section = re.search(r"^## Yours[ \t]*$(.*?)(?=^## |\Z)", agent, re.M | re.S)
+    patterns = []
+    for line in (section.group(1) if section else "").split("\n"):
+        tokens = re.findall(r"`([^`\s]+)`", line.split(" except ")[0])
+        # "`scripts/`: `engine-*.sh`" narrows the folder to the names after it
+        if len(tokens) > 1 and re.match(r"\s*-\s*`[^`]*/`:", line):
+            tokens = [tokens[0] + t for t in tokens[1:]]
+        for token in tokens:
+            parts = re.split(r"(\*\*/|\*\*|\*|\?)", token.rstrip("/"))
+            wild = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+            patterns.append(re.compile("".join(wild.get(p, re.escape(p)) for p in parts) + r"(?:/.*)?\Z", re.S))
+    return patterns
+
+
+def matched(patterns, files):
+    return {f for f in files if any(p.match(f) for p in patterns)}
+
+
+def enlist(args):
+    name = args.name
+    if not re.fullmatch(r"[a-z][a-z0-9-]*", name):
+        raise Refused("bad soldier name: use [a-z][a-z0-9-]*")
+    trees = git(args.repo, "worktree", "list", "--porcelain")
+    if not trees:
+        raise Refused("%s is not a git repository" % args.repo)
+    main = trees.split("\n", 1)[0].removeprefix("worktree ")
+    project = os.path.basename(main)
+    base = os.path.join(HOME, project)
+    folder = os.path.join(base, name)
+    known = maybe(os.path.join(base, "path")).strip()
+    if known and os.path.realpath(known) != os.path.realpath(main):
+        raise Refused("project %s already belongs to %s" % (project, known))
+    for other in folders(HOME) if os.path.isdir(HOME) else []:
+        if os.path.lexists(os.path.join(HOME, other, name)):
+            raise Refused("the name %s is already used in project %s" % (name, other))
+    try:
+        with open(args.agent_file, "rb") as f:
+            agent = f.read()
+    except OSError:
+        raise Refused("cannot read the agent file %s" % args.agent_file)
+    body = agent.decode("utf-8", "replace").replace("\r\n", "\n")
+    if not field_of(body):
+        raise Refused("the agent file has no Field: line")
+    patterns = yours(body)
+    if not patterns:
+        raise Refused("the agent file has no backticked path under ## Yours")
+    soldiers = soldiers_of(project) if os.path.isdir(base) else []
+    if len(soldiers) >= 5:
+        raise Refused("%s already has five soldiers or more" % project)
+    listed = git(main, "ls-files", "-z")
+    if listed is None:
+        raise Refused("cannot list the files of %s" % main)
+    files = listed.split("\0")[:-1]
+    new = matched(patterns, files)
+    for other in soldiers:
+        shared = new & matched(yours(maybe(os.path.join(base, other, "agent.md"))), files)
+        if new and len(shared) * 10 >= len(new) * 7:
+            raise Refused("%d%% of its files are already %s's" % (100 * len(shared) // len(new), other))
+
+    link = os.path.join(folder, "claude")
+    settings, target, mode = None, os.path.realpath(SETTINGS), 0
+    if os.path.exists(SETTINGS):
+        # never put the file's text or a parser message in an error: it can hold keys
+        try:
+            old = read(target)
+            data = json.loads(old)
+            accounts = data.setdefault("providerInstances", {})
+            if not isinstance(accounts, dict):
+                raise ValueError
+            mode = os.stat(target).st_mode & 0o7777
+        except (OSError, ValueError, AttributeError, RecursionError):
+            raise Refused("cannot read C13's settings file %s" % SETTINGS)
+        if "soldier-" + name in accounts:
+            raise Refused("the C13 account soldier-%s already exists" % name)
+        accounts["soldier-" + name] = {"driver": "claudeAgent", "displayName": name, "enabled": True,
+                                       "config": {"binaryPath": link}, "environment": []}
+        pretty = "\n" in old.strip()
+        new_text = json.dumps(data, ensure_ascii=False, indent=2 if pretty else None,
+                              separators=None if pretty else (",", ":"))
+        settings = (new_text + ("\n" if old.endswith("\n") else "")).encode("utf-8", "surrogatepass")
+
+    os.makedirs(base, exist_ok=True)
+    os.mkdir(folder)
+    try:
+        replace(os.path.join(folder, "agent.md"), agent, 0o644)
+        replace(os.path.join(folder, "rank"), (args.rank + "\n").encode(), 0o644)
+        os.symlink(os.path.expanduser("~/.local/bin/warcamp-claude"), link)
+        replace(os.path.join(base, "path"), (main + "\n").encode(), 0o644)
+        if settings is not None:
+            replace(target, settings, mode)  # last: nothing to undo after it
+    except BaseException:
+        shutil.rmtree(folder)
+        if not known and os.path.exists(os.path.join(base, "path")):
+            os.unlink(os.path.join(base, "path"))
+        raise
+    print("RECRUITED %s/%s (%s)%s" % (project, name, args.rank, "" if settings else ", no C13 settings file"))
+    return 0
+
+
+def recruit(args):
+    try:
+        return enlist(args)
+    except Refused as e:
+        print("REFUSED: %s" % e)
+    except OSError as e:
+        print("FAILED: %s: %s" % (e.strerror, e.filename))
+    return 1
+
+
+def main():
+    sys.stdout.reconfigure(errors="replace")
+    top = argparse.ArgumentParser(prog="warcamp")
+    sub = top.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("show")
+    p.add_argument("project", nargs="?")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(run=show)
+    p = sub.add_parser("rank")
+    p.add_argument("soldier", metavar="project/soldier")
+    p.add_argument("rank", choices=RANKS)
+    p.add_argument("--reason", required=True)
+    p.set_defaults(run=rank)
+    p = sub.add_parser("recruit")
+    p.add_argument("repo")
+    p.add_argument("name")
+    p.add_argument("--agent-file", required=True)
+    p.add_argument("--rank", choices=RANKS, default="rookie")
+    p.set_defaults(run=recruit)
+    args = top.parse_args()
+    return args.run(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

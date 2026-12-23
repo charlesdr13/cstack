@@ -7966,6 +7966,123 @@ wc_new mission sergeant; bash "$MS" "$W/proj" --run r1 >/dev/null 2>&1
 { [ "$(jq -r .soldier "$W/proj/.charles/runs/r1/mission.json")" = rex ]; }; wc_t "mission.json names the soldier" $?
 { [ "$(mm_json .soldier "$mm_id")" = '"plain"' ]; }; wc_t "mission.json says plain for a run without soldiers" $?
 
+# --- warcamp show, rank, recruit (wr_): temp WARCAMP_HOME and C13 settings, no network -------------
+WR_="$BOX/wr_"; wr_wh="$WR_/wh"; wr_set="$WR_/settings.json"; wr_p="$WR_/proj"; mkdir -p "$WR_" "$wr_p"
+wr_w() { env HOME="$WR_/home" WARCAMP_HOME="$wr_wh" WARCAMP_C13_SETTINGS="$wr_set" bash "$WCS" "$@" 2>&1; }
+wr_t() { if [ "$2" -eq 0 ]; then echo "  PASS  $1"; pass=$((pass+1)); else echo "  FAIL  $1: ${wr_out:-}"; fail=$((fail+1)); fi; }
+wr_q() { jq -e "$1" <<<"$wr_out" >/dev/null 2>&1; }
+wr_snap() { { find "$wr_wh" -printf '%p %y %l\n' 2>/dev/null | sort; find "$wr_wh" -type f -exec cat {} + 2>/dev/null; cat "$wr_set"; } | sha256sum; }
+wr_agent() { printf '# %s\n\nField: the %s.\n\n## Yours\n%b\n## Not yours\n- `docs/**`\n' "$1" "$1" "$2" > "$WR_/$1.md"; }
+
+wr_out="$(wr_w show --json)"; wr_q '. == {projects: [], problems: []}'; wr_t "show with no soldiers is empty" $?
+
+sl_git init -q -b main "$wr_p"; mkdir -p "$wr_p/app" "$wr_p/api" "$wr_p/scripts" "$wr_p/docs"
+for f in app/1 app/2 app/3 api/1 scripts/engine-a.sh scripts/pack.sh docs/d; do echo x > "$wr_p/$f"; done
+sl_git -C "$wr_p" add -A; sl_git -C "$wr_p" commit -qm base
+printf '{"keep": {"n": 1.5, "s": "é"}, "providerInstances": {"other": {"driver": "x"}, "soldier-taken": {}}}\n' > "$wr_set"; chmod 640 "$wr_set"
+wr_agent ann '- `app/**`: `src/`'; wr_agent bob '- `api/**`\n- `scripts/`: `engine-*.sh`'
+wr_out="$(wr_w recruit "$wr_p" ann --agent-file "$WR_/ann.md")" && wr_out="$(wr_w recruit "$wr_p" bob --agent-file "$WR_/bob.md" --rank private)"
+{ [ $? -eq 0 ] && cmp -s "$WR_/ann.md" "$wr_wh/proj/ann/agent.md" && [ "$(cat "$wr_wh/proj/ann/rank")" = rookie ] && [ "$(cat "$wr_wh/proj/bob/rank")" = private ] \
+  && [ "$(readlink "$wr_wh/proj/ann/claude")" = "$WR_/home/.local/bin/warcamp-claude" ] && [ "$(cat "$wr_wh/proj/path")" = "$wr_p" ] && [ "$(stat -c %a "$wr_set")" = 640 ] \
+  && jq -e --arg b "$wr_wh/proj/ann/claude" '.keep == {n: 1.5, s: "é"} and .providerInstances.other == {driver: "x"}
+      and .providerInstances["soldier-ann"] == {driver: "claudeAgent", displayName: "ann", enabled: true, config: {binaryPath: $b}, environment: []}' "$wr_set" >/dev/null; }
+wr_t "recruit writes the soldier, the path file and the C13 account, and keeps the rest and the mode" $?
+
+wr_no() { # wr_no LABEL TEXT args...: refused with TEXT, exit 1, nothing written
+  local l="$1" x="$2" rc before; shift 2; before="$(wr_snap)"; wr_out="$(wr_w recruit "$wr_p" "$@")"; rc=$?
+  { [ "$rc" -eq 1 ] && [[ "$wr_out" == *"$x"* ]] && [ "$(wr_snap)" = "$before" ]; }; wr_t "$l" $?
+}
+wr_agent cat '- `docs/**`'
+wr_no "recruit refuses a bad name" "name" 'Bad_1' --agent-file "$WR_/cat.md"
+wr_no "recruit refuses a name in use" "already" ann --agent-file "$WR_/cat.md"
+wr_no "recruit refuses an existing account" "account" taken --agent-file "$WR_/cat.md"
+printf '## Yours\n- `docs/**`\n' > "$WR_/nofield.md"; wr_no "recruit refuses an agent file with no Field line" "Field" cat --agent-file "$WR_/nofield.md"
+printf 'Field: x\n## Yours\nnone\n## Not yours\n- `docs/**`\n' > "$WR_/nopath.md"; wr_no "recruit refuses an agent file with no path" "Yours" cat --agent-file "$WR_/nopath.md"
+wr_no "recruit refuses a missing agent file" "agent file" cat --agent-file "$WR_/none.md"
+wr_agent over '- `app/1`, `app/2`, `app/3`, `docs/d`'; wr_no "recruit refuses 70% overlap and names the soldier" "ann" cat --agent-file "$WR_/over.md"
+cp "$wr_set" "$WR_/set.ok"; echo '{ZZMARK' > "$wr_set"; wr_no "recruit refuses unreadable settings" "settings" cat --agent-file "$WR_/cat.md"
+[[ "$wr_out" != *ZZMARK* ]]; wr_t "the settings text is never printed" $?; cp "$WR_/set.ok" "$wr_set"
+for n in c d e; do wr_agent "$n" "- \`nothing-$n/**\`"; wr_w recruit "$wr_p" "$n" --agent-file "$WR_/$n.md" >/dev/null; done
+wr_no "recruit refuses a sixth soldier" "five" cat --agent-file "$WR_/cat.md"
+rm -rf "$wr_wh/proj/c" "$wr_wh/proj/d" "$wr_wh/proj/e"
+
+wr_out="$(wr_w rank proj/ann private --reason "did well")"
+{ [ $? -eq 0 ] && [ "$(cat "$wr_wh/proj/ann/rank")" = private ] && jq -e '.from == "rookie" and .to == "private" and .reason == "did well" and .ts' "$wr_wh/proj/ann/ranks.jsonl" >/dev/null; }
+wr_t "rank writes the rank and logs the change" $?
+wr_bad=0; wr_before="$(wr_snap)"
+for a in "proj/nobody private --reason r" "proj/ann general --reason r" "proj/ann sergeant --reason " "../proj/ann sergeant --reason r" "proj/ann sergeant"; do
+  read -r w r f why <<<"$a"; wr_out="$(wr_w rank "$w" "$r" ${f:+"$f" "$why"})"; [ $? -eq 2 ] || wr_bad=1
+done
+{ [ "$wr_bad" -eq 0 ] && [ "$(wr_snap)" = "$wr_before" ]; }; wr_t "rank with an unknown soldier, rank or empty reason exits 2 and writes nothing" $?
+
+# records by hand: each run has its own folder, and the soldier lines name a wrong run, as old logs do
+mkdir -p "$wr_p/.charles"
+python3 -I - "$wr_p/.charles" <<'EOF2'
+import json, os, sys
+c = sys.argv[1]; log = open(c + "/dispatches.jsonl", "w")
+def ev(**k): log.write(json.dumps(k) + "\n")
+def run(i, proofs=(0,), state="closed", who=("ann",), reopened=0, green=0, pr=None, late=False, refused=0):
+    r = "r%02d" % i; d = "/wr/wt%02d" % i; t = "2026-01-%02dT00:%%02d:00Z" % i; b = "feat%02d" % i
+    for s in who:
+        for e, m in (("start", 1), ("end", 2)):
+            ev(ts=t % m, event=e, lane="implement", run=r + s, dir=d, branch=b, soldier=s, flow_run_id="wrong-run", rc=0)
+    for e, m in (("start", 3), ("end", 4)):
+        ev(ts=t % m, event=e, lane="review", run=r + "v", dir=d, branch=b, flow_run_id=r, rc=0)
+    if green is not None:
+        ev(ts=t % 5, event="green", dir=d, rc=0); ev(ts=t % 6, event="green", dir=d, rc=green)
+    for _ in range(refused): ev(ts=t % 7, event="warcamp", action="refused", branch=b, soldiers=list(who), reason="x")
+    if pr: ev(ts=t % 8, event="warcamp", action="pushed", branch=b, soldiers=list(who), pr="https://x/o/r/pull/%d" % pr)
+    if late: ev(ts=t % 30, event="start", lane="implement", run=r + "late", dir=d, soldier="bob", flow_run_id=r)
+    md = "# Run %s\n\n- goal: goal %d\n- started: %s\n\n## Phases\n\n" % (r, i, t % 0)
+    md += "".join("- [00:0%dZ] review\n  ```\n%d proven, 0 dropped; open: 0\n  ```\n" % (n, x) for n, x in enumerate(proofs))
+    md += "\n## Open items\n" + "\n## Previous outcome (superseded by reopen x)\n" * reopened
+    if state != "open": md += "\n## Outcome\n\ndone\n" + ("\n## Abandoned\n" if state == "abandoned" else "") + "\nclosed: %s\n" % (t % 20)
+    os.makedirs("%s/runs/%s" % (c, r)); open("%s/runs/%s/RUN.md" % (c, r), "w").write(md)
+run(1, pr=1, late=True)                                       # +3 +2 +3 = 8
+run(2, proofs=(1, 0), reopened=1, pr=2)                       # +1 +2 -6 -3 = -6
+run(3, state="open", pr=3)                                    # 0
+run(4, state="abandoned")                                     # 0
+run(5, who=("ann", "bob"), green=1, pr=4, refused=2)          # +3, merged today
+for i in range(6, 13): run(i, green=None)                     # 7 x +3 = 21
+log.write('not json\n[1]\n{"event":"start","soldier":["x"],"dir":5}\n{"event":"end","lane":"review","flow_run_id":["a"],"rc":0}\n')
+log.write('{"event":"start","lane":"implement","soldier":"ann","dir":"/g","ts":7}\n{"event":"end","lane":"review","flow_run_id":"../..","dir":"/g","rc":0}\n')
+log.write('{"event":"end","lane":"review","flow_run_id":"junk","dir":"/g","rc":0}\n{"event":"warcamp","branch":["b"],"soldiers":3,"pr":4}\n')
+os.makedirs(c + "/runs/junk"); open(c + "/runs/junk/RUN.md", "wb").write(b"\xff\x00garbage\n- [x] review\n```\n")
+EOF2
+wr_c() { GIT_COMMITTER_DATE="$1" sl_git -C "$wr_p" commit -q --allow-empty -m "$2"; }
+wr_c 2026-01-01T00:00:00Z "one (#1)"; wr_c 2026-01-01T00:00:00Z "two (#2)"
+wr_c 2026-01-02T00:00:00Z "Revert two"$'\n\n'"This reverts commit $(sl_git -C "$wr_p" rev-parse HEAD)."
+wr_c "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "four (#4)"
+sl_git -C "$wr_p" update-ref refs/remotes/origin/main HEAD
+mkdir -p "$wr_wh/gone/zed" "$wr_wh/proj/.hid"; echo 'Field: z' > "$wr_wh/gone/zed/agent.md"; echo "$WR_/nowhere" > "$wr_wh/gone/path"; echo x > "$wr_wh/proj/.hid/agent.md"
+printf -- '- check the lock\n\n' > "$wr_wh/proj/ann/lessons.md"; printf '\377boss\n' > "$wr_wh/proj/bob/rank"
+wr_all() { wr_snap; find "$wr_p" -type f -exec sha256sum {} + | sort; }
+wr_before="$(wr_all)"; wr_out="$(wr_w show --json)"; wr_rc=$?
+[ "$wr_rc" -eq 0 ] && [ "$(wr_all)" = "$wr_before" ]; wr_t "show exits 0 and writes nothing" $?
+wr_q '[.projects[].project] == ["gone", "proj"] and (.problems | length == 1 and (.[0] | contains("gone"))) and .projects[0].path == "'"$WR_"'/nowhere"
+  and [.projects[0].soldiers[].name] == ["zed"] and [.projects[1].soldiers[].name] == ["ann", "bob"]'
+wr_t "an unreadable project is named in problems and the others still show" $?
+wr_q '.projects[1].soldiers[0] | .field == "the ann." and .rank == "private" and .lessons == ["check the lock"] and .points == 26 and .ready_for == null
+  and (.missions | length == 10 and .[0].run == "r12" and .[-1].run == "r03")'
+wr_t "points count every mission, the newest ten are listed, and soldiers are linked by graded folder" $?
+wr_q '.projects[1].soldiers[1] | .rank == "rookie" and .points == 3 and .ready_for == null and [.missions[].run] == ["r05"]'
+wr_t "a shared mission pays each soldier the same, and a lane started after the close does not count" $?
+wr_q '.projects[1].soldiers[0].missions | (map({(.run): .}) | add) as $m
+  | $m.r05 == {run: "r05", goal: "goal 5", branch: "feat05", at: "2026-01-05T00:20:00Z", state: "closed", reviews: 1, proven: 0, points: 3,
+      why: ["+3 clean first review"], pr: "https://x/o/r/pull/4", merged: true, refused: 2}
+  and $m.r03.points == 0 and $m.r03.state == "open" and $m.r03.why == [] and $m.r04.state == "abandoned" and $m.r04.points == 0'
+wr_t "a mission carries its record; open and abandoned runs earn nothing" $?
+for i in 06 07 08 09 10 11 12; do mv "$wr_p/.charles/runs/r$i" "$WR_/"; done
+wr_out="$(wr_w show proj --json)"
+wr_q '[.projects[].project] == ["proj"] and (.projects[0].soldiers[0] | (.missions | map({(.run): .}) | add) as $m
+  | .points == 5 and $m.r01.points == 8 and $m.r01.why == ["+3 clean first review", "+2 green", "+3 merged 7 days, not reverted"]
+  and $m.r02.points == -6 and $m.r02.why == ["+1 review passed after fixes", "+2 green", "-6 reverted", "-3 reopened"] and $m.r02.proven == 0 and $m.r02.reviews == 2)'
+wr_t "points: clean, fixed, green, merged, reverted and reopened" $?
+mv "$WR_"/r0[6-9] "$WR_"/r1[0-2] "$wr_p/.charles/runs/"
+wr_out="$(wr_w rank proj/ann rookie --reason reset; wr_w show proj --json | jq -c '.projects[0].soldiers[0] | [.rank, .ready_for]')"
+[[ "$wr_out" == *'["rookie","private"]' ]]; wr_t "ready_for names the next rank once its points are reached" $?
+wr_out="$(wr_w show)"; [ $? -eq 0 ] && [[ "$wr_out" == *ann* && "$wr_out" == *"26 points"* && "$wr_out" == *"problem:"* ]]; wr_t "show without --json is a plain list" $?
+
 # --- soldier sync (R10): real git in a temp repo; no network, no claude ----------------------
 SY_SH="$(cd "$(dirname "$0")/.." && pwd)/scripts/soldier-sync.sh"
 sy_git() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -c user.name=t -c user.email=t@example.invalid "$@"; }
