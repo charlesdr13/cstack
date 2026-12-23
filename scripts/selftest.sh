@@ -7468,6 +7468,26 @@ if [ -n "$sl_n1" ] && [ -n "$sl_n2" ] && [ -n "$sl_n3" ] && [ "$sl_n1" -lt "$sl_
 else
   echo "  FAIL  system prompt order wrong ($sl_n1 $sl_n2 $sl_n3)"; fail=$((fail+1))
 fi
+# the run above had no ponytail installed: the implementer body goes in untouched
+sl_body="$(awk 'f >= 2 { print } /^---$/ { f++ }' "$REPO_ROOT/agents/claude-implementer.md")"
+if [ "$(head -n "$(wc -l <<<"$sl_body")" "$SL/out/system.md")" = "$sl_body" ] && grep -q 'If a skill named' "$SL/out/system.md"; then
+  echo "  PASS  without ponytail the system prompt keeps the implementer body as it is"; pass=$((pass+1))
+else
+  echo "  FAIL  implementer body changed with no ponytail installed"; fail=$((fail+1))
+fi
+for sl_v in 9.0.0 10.0.0; do
+  sl_p="$SL/home/.claude/plugins/cache/ponytail/ponytail/$sl_v/skills/ponytail"; mkdir -p "$sl_p"
+  printf -- '---\nname: PONY-FRONT-%s\n---\n\nPONY-BODY-%s\n' "$sl_v" "$sl_v" > "$sl_p/SKILL.md"
+done
+sl_reset; echo noop > "$SL/mode"; sl_run --lane implement --soldier rex --dir "$SL/wt" t >/dev/null
+rm -rf "$SL/home/.claude/plugins"
+sl_n1="$(grep -n 'You are a write lane' "$SL/out/system.md" | head -1 | cut -d: -f1)"; sl_n2="$(grep -n REX-AGENT-LINE "$SL/out/system.md" | cut -d: -f1)"
+sl_n3="$(grep -nx PONY-BODY-10.0.0 "$SL/out/system.md" | cut -d: -f1)"
+if [ -n "$sl_n3" ] && [ "$sl_n1" -lt "$sl_n3" ] && [ "$sl_n3" -lt "$sl_n2" ] && ! grep -qE 'PONY-FRONT|PONY-BODY-9|If a skill named|canonical source' "$SL/out/system.md" && grep -qx '## Loop' "$SL/out/system.md"; then
+  echo "  PASS  the newest ponytail body replaces the implementer's ponytail paragraph, before agent.md"; pass=$((pass+1))
+else
+  echo "  FAIL  ponytail not in the system prompt ($sl_n1 $sl_n3 $sl_n2)"; fail=$((fail+1))
+fi
 
 # R4: machine lists from WARCAMP_HOME replace the defaults. Every versioned node install on PATH still opens
 # (nvm's v<N>, one right in the home); a node in ~/.local/bin or below a folder that only looks like a version opens nothing

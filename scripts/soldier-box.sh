@@ -18,8 +18,19 @@ box_check_hosts() { # box_check_hosts WH HOSTS
   done <<<"$2"
 }
 
-# claude-implementer's body, without its front matter
-box_implementer() { awk 'f >= 2 { print } /^---$/ { f++ }' "$1/../agents/claude-implementer.md"; }
+# claude-implementer's body, without its front matter. Plugins do not load in the lock, so the newest installed
+# ponytail skill goes in as text where the body asks for it by name (at the end, should that line be reworded)
+box_implementer() {
+  local impl="$1/../agents/claude-implementer.md" body='f >= 2 { print } /^---$/ { f++ }' skill pony=""
+  skill="$(printf '%s\n' "$HOME"/.claude/plugins/cache/ponytail/ponytail/*/skills/ponytail/SKILL.md | sort -V | tail -n 1)"
+  [ ! -r "$skill" ] || pony="$(awk "$body" "$skill")"
+  if [ -z "$pony" ]; then awk "$body" "$impl"; return; fi
+  awk "$body" "$impl" | PONY="$pony" awk '
+    /^If a skill named `ponytail` is available/ { print ENVIRON["PONY"]; done = skip = 1 }
+    skip && $0 != "" { next }
+    { skip = 0; print }
+    END { if (!done) print "\n" ENVIRON["PONY"] }'
+}
 
 # box_settings WH HOSTS COPY CACHE DIR ROOT TMP GITDATA -> the settings file on stdout.
 # COPY is what the soldier may write; TMP and GITDATA are readable; every top folder that is not the system's is hidden.
