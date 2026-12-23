@@ -193,7 +193,9 @@ def missions_of(repo):
             elif clean and clean[-1]:
                 rules.append((1, "review passed after fixes"))
             green = [g for d in dirs for g in greens.get(d, []) if first <= text(g, "ts") <= end]
-            if green and sorted(green, key=lambda g: text(g, "ts"))[-1].get("rc") == 0:
+            # ship.sh merges only when GitHub's checks passed, so its receipt counts as green
+            github = all(re.search(r"^%s: \S" % key, run["ship"], re.M) for key in ("head", "merge commit"))
+            if github or green and sorted(green, key=lambda g: text(g, "ts"))[-1].get("rc") == 0:
                 rules.append((2, "green"))
             if any(sha in landed[1] for sha, _ in commits):
                 rules.append((-6, "reverted"))
