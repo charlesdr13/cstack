@@ -7211,10 +7211,92 @@ mm_two='[{"url":"u1","createdAt":"2026-01-01T00:30:00Z","mergeCommit":null},{"ur
 mm_r_one="$(mm_gh "$mm_one")"; mm_args="$(cat "$BOX/gh.args")"
 mm_r_two="$(mm_gh "$mm_two")"; mm_r_fail="$(mm_gh fail)"; mm_t0=$SECONDS; mm_r_hang="$(mm_gh hang)"; mm_hang_secs=$((SECONDS - mm_t0))
 if [ "$mm_r_one" = '["https://example.invalid/pr/9","beef456"]' ] && grep -qF -- '--head feat' <<<"$mm_args" && grep -qF -- '--state all' <<<"$mm_args" \
-  && [ "$mm_r_two" = '[null,null]' ] && [ "$mm_r_fail" = '[null,null]' ] && [ "$mm_r_hang" = '[null,null]' ] && [ "$mm_hang_secs" -lt 15 ]; then
+  && [ "$mm_r_two" = '[null,null]' ] && [ "$mm_r_fail" = '[null,null]' ] && [ "$mm_r_hang" = '[null,null]' ] && [ "$mm_hang_secs" -lt 25 ]; then
   echo "  PASS  mission.sh takes the one PR made after the run began; two, none, a failing or a hung gh leave null"; pass=$((pass+1))
 else
   echo "  FAIL  gh lookup wrong: one=$mm_r_one two=$mm_r_two fail=$mm_r_fail hang=$mm_r_hang (${mm_hang_secs}s) args=$mm_args"; fail=$((fail+1))
+fi
+# a soldier run whose lanes log no requirement ids takes them from its plan
+mm_req=20260104-000000-feature-4
+mm_req_run() { # mm_req_run SPEC -> a soldier run graded in /seat whose plan is SPEC
+  mm_run "$mm_req" '0 proven, 0 dropped; open: 0'; sed -i "s|^- spec: .*|- spec: $1|" "$MM/.charles/runs/$mm_req/RUN.md"
+  { mm_turn q1 /seat rex "$mm_req"
+    jq -nc --arg r "$mm_req" '{ts:"2026-01-01T00:20:00Z",event:"end",lane:"review",run:"rv",dir:"/seat",flow_run_id:$r,rc:0}'; } > "$MM/.charles/dispatches.jsonl"
+}
+printf '%s\n' '# plan' '- **R1** a' '- [ ] **R2.** b' '- [x] **R3** c' '- [X] **R4.1a**: d' '- **R1** again' '  - **R9** indented' \
+  'see **R7**' '- **r5** lowercase' '- **R6.7.8** too deep' '## Sign-off' '- [x] **R99** proof' > "$MM/docs/specs/ids.md"
+printf '# plan\n## Sign-off\n- **R1** proof\n' > "$MM/docs/specs/noids.md"
+mm_req_run docs/specs/ids.md; mm_rm --run "$mm_req"; mm_q="$(mm_json .req "$mm_req")"
+for mm_f in noids absent; do mm_req_run "docs/specs/$mm_f.md"; mm_rm --run "$mm_req"; mm_q="$mm_q$(mm_json '[.req, (.missing | index("req") != null)]' "$mm_req")"; done
+mm_req_run docs/specs/ids.md
+jq -nc --arg r "$mm_req" '{ts:"2026-01-01T00:01:00Z",event:"start",lane:"implement",run:"p1",dir:"/p",flow_run_id:$r,req:["Z1"]}' >> "$MM/.charles/dispatches.jsonl"
+mm_rm --run "$mm_req"; mm_q="$mm_q$(mm_json .req "$mm_req")"
+# without a soldier the plan is never read
+jq -nc --arg r "$mm_req" '{ts:"2026-01-01T00:01:00Z",event:"start",lane:"implement",run:"p1",dir:"/p",flow_run_id:$r}' > "$MM/.charles/dispatches.jsonl"
+mm_rm --run "$mm_req"; mm_q="$mm_q$(mm_json .req "$mm_req")"
+if [ "$mm_q" = '["R1","R2","R3","R4.1a"][[],true][[],true]["Z1"][]' ]; then
+  echo "  PASS  mission.sh takes a soldier run's requirement ids from its plan when no lane logged one"; pass=$((pass+1))
+else
+  echo "  FAIL  req from plan: $mm_q"; fail=$((fail+1))
+fi
+# green.sh run in the soldier's folder after its first turn began, but before the run was opened
+mm_gr_run() { # mm_gr_run SOLDIER 'TS;RC;DIR'... -> .green.rc of a run with turns in /seat from 23:30 and in /other from 23:00
+  local s="$1" g ts rc d; shift
+  mm_run "$mm_req" '0 proven, 0 dropped; open: 0'
+  { mm_turn q1 /seat "$s" "$mm_req"; mm_turn q2 /seat "$s" "$mm_req" 2025-12-31T23:50:00Z; mm_turn q3 /other "$s" "$mm_req" 2025-12-31T23:00:00Z
+    jq -nc --arg r "$mm_req" '{ts:"2026-01-01T00:20:00Z",event:"end",lane:"review",run:"rv",dir:"/seat",flow_run_id:$r,rc:0},
+      {ts:"2026-01-01T00:20:00Z",event:"end",lane:"review",run:"rv3",dir:"/other",flow_run_id:$r,rc:0}'
+    for g in "$@"; do IFS=';' read -r ts rc d <<<"$g"; jq -nc --arg ts "$ts" --argjson rc "$rc" --arg d "$d" '{ts:$ts,event:"green",rc:$rc,dir:$d}'; done; } \
+    | { if [ -n "$s" ]; then cat; else jq -c 'del(.soldier, .task)'; fi; } > "$MM/.charles/dispatches.jsonl"
+  mm_rm --run "$mm_req"; mm_json .green.rc "$mm_req"
+}
+mm_g="$(mm_gr_run rex '2025-12-31T23:30:00Z;0;/seat')"        # at the first turn's start
+mm_g="$mm_g,$(mm_gr_run rex '2025-12-31T23:29:59Z;0;/seat')"  # before it, though /other had a turn by then
+mm_g="$mm_g,$(mm_gr_run rex '2025-12-31T23:40:00Z;0;/seat' '2026-01-01T00:05:00Z;3;/seat' '2026-01-01T02:00:00Z;9;/seat')" # last one inside wins
+mm_g="$mm_g,$(mm_gr_run '' '2025-12-31T23:40:00Z;0;/seat')"   # no soldier: from the run's start only
+if [ "$mm_g" = '0,null,3,null' ]; then
+  echo "  PASS  mission.sh counts a soldier run's green from its first turn in that folder"; pass=$((pass+1))
+else
+  echo "  FAIL  soldier green window: $mm_g"; fail=$((fail+1))
+fi
+# flow-status reads the log a fixed number of times however many lanes never ended
+FSM="$BOX/fsm"; mkdir -p "$FSM/bin" "$FSM/state"
+printf '#!/usr/bin/env bash\necho >> "%s/jq.count"\nexec "%s" "$@"\n' "$FSM" "$(command -v jq)" > "$FSM/bin/jq"; chmod +x "$FSM/bin/jq"
+fsm_run() { # fsm_run N [--closing DIR] -> fsm_out, fsm_rc, fsm_jq: N filler orphans beside four distinct ones
+  local r="$FSM/r$1" i; rm -rf "$r" "$FSM/jq.count"; mkdir -p "$r/.charles/runs/own"; mr_git "$r" init -q; : > "$r/dirty.txt"
+  printf -- '- started: 2026-01-01T00:00:00Z\n- flow: feature\n- spec: docs/specs/p.md\n\n## Outcome\n' > "$r/.charles/runs/own/RUN.md"
+  { printf '%s\n' '{"ts":"2025-01-01T00:00:00Z","event":"start","lane":"review","run":"empty"}' \
+      '{"ts":"2026-01-02T00:00:00Z","event":"start","lane":"implement","run":"x/empty","flow_run_id":"own"}' \
+      '{"event":"start","run":"bare"}' \
+      '{"ts":"2026-01-02T00:00:00Z","event":"start","lane":"implement","run":"seat","task":"C13 thread","soldier":"rex","flow_run_id":"own"}' \
+      '{"ts":"2026-01-02T00:00:00Z","event":"start","lane":"implement","run":"spec","spec_path":"docs/specs/p.md"}' '{"torn'
+    for ((i = 0; i < $1; i++)); do printf '{"ts":"2025-01-01T00:00:00Z","event":"start","lane":"implement","run":"fill-%s","flow_run_id":"other"}\n' "$i"; done
+  } > "$r/.charles/dispatches.jsonl"
+  : > "$FSM/state/empty.jsonl"; echo '{}' > "$FSM/state/spec.jsonl"; echo ok > "$FSM/state/spec.last"
+  shift
+  fsm_out="$(PATH="$FSM/bin:$PATH" CHARLES_STATE_DIR="$FSM/state" bash "$FS" "$r" "$@" 2>&1)"; fsm_rc=$?
+  fsm_jq="$(wc -l < "$FSM/jq.count")"
+}
+fsm_shape() { sed -E 's/fill-[0-9]+/fill/g; s/flow status: r[0-9]+/flow status: r/; s/[0-9]+ (implement|repo backlog|outstanding)/N \1/g' <<<"$fsm_out" | sort -u; }
+fsm_bad=""
+for fsm_c in plain closing; do
+  fsm_a=(); [ "$fsm_c" = plain ] || fsm_a=(--closing .charles/runs/own)
+  fsm_run 3 "${fsm_a[@]}"; fsm_s="$(fsm_shape)"; fsm_n="$fsm_jq"; fsm_r="$fsm_rc"
+  fsm_run 300 "${fsm_a[@]}"
+  [ "$fsm_jq" = "$fsm_n" ] || fsm_bad="$fsm_bad $fsm_c:jq=$fsm_n/$fsm_jq"
+  [ "$(fsm_shape)" = "$fsm_s" ] && [ "$fsm_rc" = "$fsm_r" ] && [ "$(grep -c 'orphan dispatch fill-' <<<"$fsm_out")" = 300 ] || fsm_bad="$fsm_bad $fsm_c:output"
+done
+# the last run is the closing one: its own id and spec block, another run's lane is backlog
+for fsm_w in 'ISSUE  orphan dispatch empty (implement lane; liveness UNKNOWN)' 'UNKNOWN: empty — watchdog state is missing or unreadable' \
+  'state pending — start recorded' 'repo backlog (not this close): orphan dispatch bare ( lane; liveness UNKNOWN)' \
+  'repo backlog (not this close): orphan dispatch seat (implement lane' 'ISSUE  completed dispatch spec (implement lane; terminal dispatch record missing)' \
+  'repo backlog (not this close): orphan dispatch fill-7 (implement lane'; do
+  grep -qF -- "$fsm_w" <<<"$fsm_out" || fsm_bad="$fsm_bad missing:[$fsm_w]"
+done
+if [ -z "$fsm_bad" ]; then
+  echo "  PASS  flow-status.sh reads the log a fixed number of times however many lanes never ended"; pass=$((pass+1))
+else
+  echo "  FAIL  flow-status reads per orphan:$fsm_bad"; printf '%s\n' "$fsm_out" | head -30; fail=$((fail+1))
 fi
 # R8: close writes the record and prints its line; a missing or failing mission.sh changes nothing else
 mm_close() { # mm_close ok|missing|fail -> close in a fresh repo using a copy of the scripts

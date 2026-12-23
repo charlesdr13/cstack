@@ -15,6 +15,7 @@ STATE="${CHARLES_STATE_DIR:-$HOME/.cache/cstack}"
 run=""
 SCOPE_DIR=""
 state_pending=0
+recorded=0  # internal: the caller already read a start line for <run-id> in the --dir log
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir)
@@ -23,6 +24,7 @@ while [ $# -gt 0 ]; do
         exit 2
       fi
       SCOPE_DIR="$2"; shift 2 ;;
+    --recorded) recorded=1; shift ;;
     -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     -*) echo "lane-status.sh: unknown flag $1" >&2; exit 2 ;;
     *) [ -n "$run" ] || run="$1"; shift ;;
@@ -44,7 +46,10 @@ elif [ -z "$run" ]; then
   done
 fi
 
-if [ -n "$SCOPE_DIR" ]; then
+if [ "$recorded" -eq 1 ] && [ -n "$run" ]; then
+  run="${run##*/}"
+  [ -s "$STATE/$run.jsonl" ] || state_pending=1
+elif [ -n "$SCOPE_DIR" ]; then
   log="$SCOPE_DIR/.charles/dispatches.jsonl"
   if [ ! -s "$log" ]; then
     echo "NONE: $SCOPE_DIR has no dispatch runs recorded"

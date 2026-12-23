@@ -197,30 +197,11 @@ last_ends() {
 # A start without any end is not a failed receipt; the lane may still be
 # running or may have been killed between work and its end write.
 if [ -s "$log" ] && command -v jq >/dev/null; then
-  orphan_runs="$(jq -r -nR '[inputs | fromjson?] |
-    ([.[] | select(.event == "start") |
-      ((.run // "") | tostring | split("/") | last)] | map(select(length > 0)) | unique) as $starts |
-    ([.[] | select((has("event") | not) or .event == "end") |
-      ((.run // "") | tostring | split("/") | last)] | map(select(length > 0)) | unique) as $ends |
-    ($starts - $ends)[]
-  ' "$log" 2>/dev/null)"
-  while IFS= read -r orphan; do
+  # One read for every orphan, taking each field from that run's last start line.
+  # \x1f and \x1e separate: bash read would collapse empty tab-separated fields.
+  while IFS=$'\x1f' read -r -d $'\x1e' orphan orphan_lane orphan_ts orphan_flow_run_id orphan_spec_path; do
     [ -n "$orphan" ] || continue
-    orphan_lane="$(jq -r --arg r "$orphan" -nR '[inputs | fromjson?] |
-      [.[] | select(.event == "start" and ((.run // "" | tostring | split("/") | last) == $r)) | .lane] | last // ""
-    ' "$log" 2>/dev/null)"
-    orphan_ts="$(jq -r --arg r "$orphan" -nR '[inputs | fromjson?] |
-      [.[] | select(.event == "start" and ((.run // "" | tostring | split("/") | last) == $r)) | .ts] | last // ""
-    ' "$log" 2>/dev/null)"
-    orphan_flow_run_id="$(jq -r --arg r "$orphan" -nR '[inputs | fromjson?] |
-      [.[] | select(.event == "start" and ((.run // "" | tostring | split("/") | last) == $r))] | last |
-      if .task == "C13 thread" and .soldier then "soldier:\(.soldier)" elif (.flow_run_id | type) == "string" then .flow_run_id else "" end
-    ' "$log" 2>/dev/null)"
-    orphan_spec_path="$(jq -r --arg r "$orphan" -nR '[inputs | fromjson?] |
-      [.[] | select(.event == "start" and ((.run // "" | tostring | split("/") | last) == $r))] | last |
-      if (.spec_path | type) == "string" then .spec_path else "" end
-    ' "$log" 2>/dev/null)"
-    status_out="$(bash "$(dirname "$0")/lane-status.sh" --dir "$DIR" "$orphan" 2>&1)"; status_rc=$?
+    status_out="$(bash "$(dirname "$0")/lane-status.sh" --dir "$DIR" --recorded "$orphan" 2>&1)"; status_rc=$?
     # Keep RUNNING visible as an ISSUE because doctor.sh only forwards ISSUE
     # lines. UNKNOWN remains an unresolved orphan candidate, never a dead lane.
     case "$status_rc" in
@@ -248,7 +229,18 @@ if [ -s "$log" ] && command -v jq >/dev/null; then
     fi
     echo "         $detail"
     echo "$status_out" | sed 's/^/         /'
-  done <<<"$orphan_runs"
+  done < <(jq -j -nR '
+    def id: (.run // "") | tostring | split("/") | last;
+    [inputs | fromjson?] |
+    (reduce (.[] | select(.event == "start")) as $e ({}; ($e | id) as $r |
+      if ($r | length) > 0 then .[$r] = $e else . end)) as $start |
+    ([.[] | select((has("event") | not) or .event == "end") | id] | map(select(length > 0)) | unique) as $ends |
+    (($start | keys) - $ends)[] as $r | $start[$r] |
+    [ $r, .lane // "", .ts // "",
+      (if .task == "C13 thread" and .soldier then "soldier:\(.soldier)" elif (.flow_run_id | type) == "string" then .flow_run_id else "" end),
+      (if (.spec_path | type) == "string" then .spec_path else "" end) ]
+    | map(tostring) | join("\u001f") + "\u001e"
+  ' "$log" 2>/dev/null)
 fi
 
 # --- 1. implements that were never graded -------------------------------------
