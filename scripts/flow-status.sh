@@ -269,7 +269,7 @@ if [ -s "$log" ] && command -v jq >/dev/null; then
     else
       ungraded_repo=$((ungraded_repo+1))
     fi
-  done < <(last_ends | jq -r -s --arg t "$last_review" '
+  done < <(last_ends | jq -r -s --arg t "$last_review" --arg closing "$closing_flow_run_id" '
     def flow_id($value):
       if ($value | type) != "string" then ""
       elif ($value | test("^[^[:space:]]+$")) then $value
@@ -303,6 +303,8 @@ if [ -s "$log" ] && command -v jq >/dev/null; then
           ($t == "" or .ts > $t)
         end
       )
+    # an ungraded turn is late work of the run that graded its folder last
+    | if c13 and $closing != "" and (.dir as $d | [$reviews[] | select(.dir == $d)] | max_by(.ts // "") | .flow_run_id == $closing) then .flow_run_id = $closing else . end
     | [(.ts // ""), (flow_id(.flow_run_id) | if . == "" then "__NO_FLOW_RUN_ID__" else . end), text(.spec_path)] | @tsv
   ')
   ungraded=$((ungraded_close + ungraded_repo))

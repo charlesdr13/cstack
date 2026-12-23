@@ -69,10 +69,13 @@ LJ="$(jq -nR --arg run "$ID" --arg started "$started" --arg closed "$closed" '
   def dist: reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end);
   [inputs | fromjson? | select(type == "object")] as $L
   | ($started | ep) as $t0 | ($closed | ep) as $t1
-  # a soldier lane belongs to the run whose review graded its folder, whatever run its line names
-  | [$L[] | select(.event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $run) | .dir // empty] as $G
-  | [$L[] | select(.event == "start" and .lane == "implement" and .soldier and (.dir as $d | $G | index([$d]))
-      and ($t1 == null or (.ts | ep) <= $t1)) | .run] as $S
+  # a soldier lane belongs to the run whose review was the first to grade its folder after it ended, whatever run its line names
+  | [$L[] | select(.event == "end" and .lane == "review" and .rc == 0 and .dir and (.flow_run_id // "") != "")] as $V
+  | (reduce ($L[] | select(.event == "end" and .lane == "implement" and .soldier)) as $e ({}; .[$e.run | tostring] = $e.ts)) as $T
+  | [$L[] | select(.event == "start" and .lane == "implement" and .soldier and ($t1 == null or (.ts | ep) <= $t1))
+      | . as $s | (($T[.run | tostring] // .ts) | ep) as $done
+      | select([$V[] | select(.dir == $s.dir and (.ts | ep) >= $done)] | min_by(.ts | ep) | .flow_run_id == $run)
+      | .run] as $S
   | [$L[] | select((.event == "start" or .event == "end")
       and (.run as $r | if .lane == "implement" and .soldier then $S | index([$r]) else .flow_run_id == $run end))] as $E
   | (reduce $E[] as $e ({o: [], s: {}, e: {}};

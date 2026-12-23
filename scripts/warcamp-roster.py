@@ -123,7 +123,7 @@ def merges(repo):
 
 
 def missions_of(repo):
-    """[(soldier names, mission)] for every run whose review graded a folder a soldier worked in."""
+    """[(soldier names, mission)] for every run whose review was the first to grade a soldier's turn."""
     records = []
     try:
         with open(os.path.join(repo, ".charles", "dispatches.jsonl"), encoding="utf-8", errors="replace") as log:
@@ -136,19 +136,27 @@ def missions_of(repo):
                     records.append(record)
     except FileNotFoundError:
         return []
-    turns, graded, greens, pushes = {}, {}, {}, []
+    turns, graded, greens, pushes, reviews, ended = {}, {}, {}, [], {}, {}
     for r in records:
         event, lane, folder = text(r, "event"), text(r, "lane"), text(r, "dir")
-        if event in ("start", "end") and lane == "implement" and text(r, "soldier") and folder:
+        if event == "start" and lane == "implement" and text(r, "soldier") and folder:
             turns.setdefault(folder, []).append(r)
+        elif event == "end" and lane == "implement":
+            ended[text(r, "run")] = text(r, "ts")
         elif event == "end" and lane == "review" and r.get("rc") == 0 and folder:
             run = text(r, "flow_run_id")
             if run and run not in (".", "..") and "/" not in run and "\0" not in run:
                 graded.setdefault(run, {})[folder] = text(r, "branch")
+                reviews.setdefault(folder, []).append((text(r, "ts"), run))
         elif event == "green" and folder:
             greens.setdefault(folder, []).append(r)
         elif event == "warcamp":
             pushes.append(r)
+    def owner(turn):  # a reused folder holds turns of several runs: the first review after a turn decides
+        done = ended.get(text(turn, "run")) or text(turn, "ts")
+        after = [v for v in reviews.get(turn["dir"], []) if v[0] >= done]
+        return min(after)[1] if after else None
+
     landed = None
     found = []
     for run_id, dirs in graded.items():
@@ -159,7 +167,7 @@ def missions_of(repo):
             continue
         run = parse_run(md)
         end = run["closed"] or "9999"
-        lanes = [r for d in dirs for r in turns.get(d, []) if text(r, "ts") <= end]
+        lanes = [r for d in dirs for r in turns.get(d, []) if text(r, "ts") <= end and owner(r) == run_id]
         if not lanes:
             continue
         first = min(text(r, "ts") for r in lanes)
@@ -378,7 +386,8 @@ def enlist(args):
     if os.path.exists(SETTINGS):
         # never put the file's text or a parser message in an error: it can hold keys
         try:
-            old = read(target)
+            with open(target, encoding="utf-8") as f:  # strict: broken bytes are refused, never rewritten
+                old = f.read()
             data = json.loads(old)
             accounts = data.setdefault("providerInstances", {})
             if not isinstance(accounts, dict):
@@ -391,9 +400,9 @@ def enlist(args):
         accounts["soldier-" + name] = {"driver": "claudeAgent", "displayName": name, "enabled": True,
                                        "config": {"binaryPath": link}, "environment": []}
         pretty = "\n" in old.strip()
-        new_text = json.dumps(data, ensure_ascii=False, indent=2 if pretty else None,
+        new_text = json.dumps(data, indent=2 if pretty else None,
                               separators=None if pretty else (",", ":"))
-        settings = (new_text + ("\n" if old.endswith("\n") else "")).encode("utf-8", "surrogatepass")
+        settings = (new_text + ("\n" if old.endswith("\n") else "")).encode()
 
     os.makedirs(base, exist_ok=True)
     os.mkdir(folder)

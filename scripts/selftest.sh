@@ -2131,7 +2131,7 @@ bash "$FS" "$FD" >/dev/null 2>&1
 [ $? -eq 0 ] && { echo "  PASS  reviewed, grilled and closed reports clean"; pass=$((pass+1)); } \
              || { echo "  FAIL  a complete flow should report clean"; fail=$((fail+1)); }
 
-# A C13 soldier turn (R1): never the closing run's, even an old line that guessed it; graded by its folder.
+# A C13 soldier turn (R1): never tied to a run by the name on its line, which old lines guessed; graded by its folder.
 ST="$BOX/soldier-turn"; mkdir -p "$ST/.charles/runs/other" "$ST/docs/specs"
 printf '# p\n\n## Grill verdict\n' > "$ST/docs/specs/p.md"
 printf '# Run other\n\n- flow: feature\n- spec: docs/specs/p.md\n- started: 2026-01-01T00:00:00Z\n' > "$ST/.charles/runs/other/RUN.md"
@@ -2145,9 +2145,16 @@ for st_id in soldier:rex other; do
   grep -q '1 implement dispatch(es) never reviewed' <<<"$(bash "$FS" "$ST" 2>&1)" || st_bad="$st_bad [$st_id cleared by another folder's review]"
   st_rev 3 /seat third
   ! grep -q 'never reviewed' <<<"$(bash "$FS" "$ST" 2>&1)" || st_bad="$st_bad [$st_id not cleared by its folder's review]"
+  # a turn after that review is ungraded work of the run that graded the folder, and only of that run
+  sed -n 2p "$ST/.charles/dispatches.jsonl" | sed 's/00:01:00Z/00:04:00Z/' >> "$ST/.charles/dispatches.jsonl"
+  mkdir -p "$ST/.charles/runs/third"; sed 's/Run other/Run third/' "$ST/.charles/runs/other/RUN.md" > "$ST/.charles/runs/third/RUN.md"
+  st_rev 2 /seat other
+  st_out="$(bash "$FS" "$ST" --closing "$ST/.charles/runs/third" 2>&1)"; grep -q '1 implement dispatch(es) never reviewed' <<<"$st_out" || st_bad="$st_bad [$st_id: a turn after the review did not block its run: $st_out]"
+  rm -r "$ST/.charles/runs/third"
+  bash "$FS" "$ST" --closing "$ST/.charles/runs/other" >/dev/null 2>&1 || st_bad="$st_bad [$st_id: a turn after another run's review blocked this one]"
 done
 if [ -z "$st_bad" ]; then
-  echo "  PASS  a soldier turn blocks no other run's close, and a later review of its folder grades it"; pass=$((pass+1))
+  echo "  PASS  a soldier turn blocks only the close of the run that graded its folder, until a later review grades it"; pass=$((pass+1))
 else
   echo "  FAIL  soldier turn grading:$st_bad"; fail=$((fail+1))
 fi
@@ -6800,6 +6807,10 @@ ship_review_cases() {
   sh_seat() { ship_new "$1"; git init -q "$S/mc" && git -C "$S/mc" -c user.name=t -c user.email=t@t commit -q --allow-empty -m i && git -C "$S/mc" worktree add -q "$S/lw" -b lw
     sh_log 'if .lane=="implement" then .dir=$d | .flow_run_id="soldier:rex" | .soldier="rex" | .task="C13 thread" else .dir=$d end'; }
   sh_seat sold; ship_case "a soldier lane in the folder the last review graded passes" "MERGE abc123" 0
+  sh_seat solt; sh_late="$(jq -c 'select(.lane=="implement")' "$S/repo/.charles/dispatches.jsonl")"; echo "$sh_late" >> "$S/repo/.charles/dispatches.jsonl"
+  ship_case "a soldier turn after the last review holds" "HOLD: a soldier lane ended after the last review started" 1
+  sh_seat solm; sh_rv="$(jq -c 'select(.lane=="review") | .event="start"' "$S/repo/.charles/dispatches.jsonl")"; { echo "$sh_rv"; cat "$S/repo/.charles/dispatches.jsonl"; } > "$S/d" && mv "$S/d" "$S/repo/.charles/dispatches.jsonl"
+  ship_case "a soldier turn that ended while the review ran holds" "HOLD: a soldier lane ended after the last review started" 1
   sh_seat solo; sh_log 'if .lane=="review" then .dir="/elsewhere" else . end'
   ship_case "a soldier lane in a folder the review did not grade holds" "HOLD: no implement-lane receipt from a worktree" 1
   sh_seat solg; sh_log 'if .lane=="implement" then .flow_run_id=$r elif .lane=="review" then .dir="/elsewhere" else . end'
@@ -7175,8 +7186,12 @@ mm_turn() { # mm_turn RUN DIR SOLDIER FLOW [TS]
     {ts:"2026-01-01T00:20:00Z",event:"end",lane:"review",run:"rv",dir:"/seat",flow_run_id:$r,rc:0}'; } > "$MM/.charles/dispatches.jsonl"
 mm_rm --run "$mm_sold"; mm_s="$(mm_json '[.soldier, .branch, .base, [.lanes[].run]]' "$mm_sold")"
 mm_run other-run '0 proven, 0 dropped; open: 0'; mm_rm --run other-run; mm_o="$(mm_json '[.soldier, .branch, .lanes]' other-run)"
+# the same folder graded again by a later run: each turn belongs to the first review after it
+{ mm_turn t4 /seat bob soldier:bob 2026-01-01T00:10:00Z | sed '2s/00:10:00Z/00:30:00Z/' # it was still working when the first review ended
+  jq -nc '{ts:"2026-01-01T00:40:00Z",event:"end",lane:"review",run:"rv2",dir:"/seat",flow_run_id:"other-run",rc:0}'; } >> "$MM/.charles/dispatches.jsonl"
+mm_rm --run "$mm_sold"; mm_s="$mm_s$(mm_json .soldier "$mm_sold")"; mm_rm --run other-run; mm_o="$mm_o$(mm_json '[.soldier, .branch]' other-run)"
 rm -rf "$MM/.charles/runs/other-run"
-if [ "$mm_s" = '["rex","s/rex","h-rex",["t1","rv"]]' ] && [ "$mm_o" = '["plain",null,[]]' ]; then
+if [ "$mm_s" = '["rex","s/rex","h-rex",["t1","rv"]]"rex"' ] && [ "$mm_o" = '["plain",null,[]]["bob","s/bob"]' ]; then
   echo "  PASS  mission.sh gives soldier lanes to the run that graded their folder, and to no other"; pass=$((pass+1))
 else
   echo "  FAIL  soldier lanes: graded=$mm_s other=$mm_o"; fail=$((fail+1))
@@ -8032,13 +8047,14 @@ wr_out="$(wr_w show --json)"; wr_q '. == {projects: [], problems: []}'; wr_t "sh
 sl_git init -q -b main "$wr_p"; mkdir -p "$wr_p/app" "$wr_p/api" "$wr_p/scripts" "$wr_p/docs"
 for f in app/1 app/2 app/3 api/1 scripts/engine-a.sh scripts/pack.sh docs/d; do echo x > "$wr_p/$f"; done
 sl_git -C "$wr_p" add -A; sl_git -C "$wr_p" commit -qm base
-printf '{"keep": {"n": 1.5, "s": "é"}, "providerInstances": {"other": {"driver": "x"}, "soldier-taken": {}}}\n' > "$wr_set"; chmod 640 "$wr_set"
+printf '{"keep": {"n": 1.5, "s": "é"}, "cut": "\\ud83d", "providerInstances": {"other": {"driver": "x"}, "soldier-taken": {}}}\n' > "$wr_set"; chmod 640 "$wr_set"
 wr_agent ann '- `app/**`: `src/`'; wr_agent bob '- `api/**`\n- `scripts/`: `engine-*.sh`'
 wr_out="$(wr_w recruit "$wr_p" ann --agent-file "$WR_/ann.md")" && wr_out="$(wr_w recruit "$wr_p" bob --agent-file "$WR_/bob.md" --rank private)"
 { [ $? -eq 0 ] && cmp -s "$WR_/ann.md" "$wr_wh/proj/ann/agent.md" && [ "$(cat "$wr_wh/proj/ann/rank")" = rookie ] && [ "$(cat "$wr_wh/proj/bob/rank")" = private ] \
   && [ "$(readlink "$wr_wh/proj/ann/claude")" = "$WR_/home/.local/bin/warcamp-claude" ] && [ "$(cat "$wr_wh/proj/path")" = "$wr_p" ] && [ "$(stat -c %a "$wr_set")" = 640 ] \
+  && python3 -c 'import json,sys; assert json.loads(open(sys.argv[1], "rb").read().decode())["cut"] == "\ud83d"' "$wr_set" \
   && jq -e --arg b "$wr_wh/proj/ann/claude" '.keep == {n: 1.5, s: "é"} and .providerInstances.other == {driver: "x"}
-      and .providerInstances["soldier-ann"] == {driver: "claudeAgent", displayName: "ann", enabled: true, config: {binaryPath: $b}, environment: []}' "$wr_set" >/dev/null; }
+      and .providerInstances["soldier-ann"] == {driver: "claudeAgent", displayName: "ann", enabled: true, config: {binaryPath: $b}, environment: []}' <(sed 's/\\ud83d//' "$wr_set") >/dev/null; }
 wr_t "recruit writes the soldier, the path file and the C13 account, and keeps the rest and the mode" $?
 
 wr_no() { # wr_no LABEL TEXT args...: refused with TEXT, exit 1, nothing written
@@ -8046,6 +8062,8 @@ wr_no() { # wr_no LABEL TEXT args...: refused with TEXT, exit 1, nothing written
   { [ "$rc" -eq 1 ] && [[ "$wr_out" == *"$x"* ]] && [ "$(wr_snap)" = "$before" ]; }; wr_t "$l" $?
 }
 wr_agent cat '- `docs/**`'
+cp -p "$wr_set" "$WR_/set.ok"; printf '{"a": "\377"}\n' > "$wr_set"
+wr_no "recruit refuses a settings file with broken bytes and leaves it alone" "settings" cat --agent-file "$WR_/cat.md"; cp -p "$WR_/set.ok" "$wr_set"
 wr_no "recruit refuses a bad name" "name" 'Bad_1' --agent-file "$WR_/cat.md"
 wr_no "recruit refuses a name in use" "already" ann --agent-file "$WR_/cat.md"
 wr_no "recruit refuses an existing account" "account" taken --agent-file "$WR_/cat.md"
@@ -8068,14 +8086,14 @@ for a in "proj/nobody private --reason r" "proj/ann general --reason r" "proj/an
 done
 { [ "$wr_bad" -eq 0 ] && [ "$(wr_snap)" = "$wr_before" ]; }; wr_t "rank with an unknown soldier, rank or empty reason exits 2 and writes nothing" $?
 
-# records by hand: each run has its own folder, and the soldier lines name a wrong run, as old logs do
+# records by hand: each run has its own folder (r13 reuses r05's), and the soldier lines name a wrong run, as old logs do
 mkdir -p "$wr_p/.charles"
 python3 -I - "$wr_p/.charles" <<'EOF2'
 import json, os, sys
 c = sys.argv[1]; log = open(c + "/dispatches.jsonl", "w")
 def ev(**k): log.write(json.dumps(k) + "\n")
-def run(i, proofs=(0,), state="closed", who=("ann",), reopened=0, green=0, pr=None, late=False, refused=0):
-    r = "r%02d" % i; d = "/wr/wt%02d" % i; t = "2026-01-%02dT00:%%02d:00Z" % i; b = "feat%02d" % i
+def run(i, proofs=(0,), state="closed", who=("ann",), reopened=0, green=0, pr=None, late=False, refused=0, seat=None):
+    r = "r%02d" % i; d = "/wr/wt%02d" % (seat or i); t = "2026-01-%02dT00:%%02d:00Z" % i; b = "feat%02d" % i
     for s in who:
         for e, m in (("start", 1), ("end", 2)):
             ev(ts=t % m, event=e, lane="implement", run=r + s, dir=d, branch=b, soldier=s, flow_run_id="wrong-run", rc=0)
@@ -8097,6 +8115,7 @@ run(3, state="open", pr=3)                                    # 0
 run(4, state="abandoned")                                     # 0
 run(5, who=("ann", "bob"), green=1, pr=4, refused=2)          # +3, merged today
 for i in range(6, 13): run(i, green=None)                     # 7 x +3 = 21
+run(13, who=("cy",), green=None, seat=5)                      # +3 for cy alone, nothing of r05's
 log.write('not json\n[1]\n{"event":"start","soldier":["x"],"dir":5}\n{"event":"end","lane":"review","flow_run_id":["a"],"rc":0}\n')
 log.write('{"event":"start","lane":"implement","soldier":"ann","dir":"/g","ts":7}\n{"event":"end","lane":"review","flow_run_id":"../..","dir":"/g","rc":0}\n')
 log.write('{"event":"end","lane":"review","flow_run_id":"junk","dir":"/g","rc":0}\n{"event":"warcamp","branch":["b"],"soldiers":3,"pr":4}\n')
@@ -8108,18 +8127,21 @@ wr_c 2026-01-02T00:00:00Z "Revert two"$'\n\n'"This reverts commit $(sl_git -C "$
 wr_c "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "four (#4)"
 sl_git -C "$wr_p" update-ref refs/remotes/origin/main HEAD
 mkdir -p "$wr_wh/gone/zed" "$wr_wh/proj/.hid"; echo 'Field: z' > "$wr_wh/gone/zed/agent.md"; echo "$WR_/nowhere" > "$wr_wh/gone/path"; echo x > "$wr_wh/proj/.hid/agent.md"
+mkdir -p "$wr_wh/proj/cy"; echo 'Field: cy' > "$wr_wh/proj/cy/agent.md"
 printf -- '- check the lock\n\n' > "$wr_wh/proj/ann/lessons.md"; printf '\377boss\n' > "$wr_wh/proj/bob/rank"
 wr_all() { wr_snap; find "$wr_p" -type f -exec sha256sum {} + | sort; }
 wr_before="$(wr_all)"; wr_out="$(wr_w show --json)"; wr_rc=$?
 [ "$wr_rc" -eq 0 ] && [ "$(wr_all)" = "$wr_before" ]; wr_t "show exits 0 and writes nothing" $?
 wr_q '[.projects[].project] == ["gone", "proj"] and (.problems | length == 1 and (.[0] | contains("gone"))) and .projects[0].path == "'"$WR_"'/nowhere"
-  and [.projects[0].soldiers[].name] == ["zed"] and [.projects[1].soldiers[].name] == ["ann", "bob"]'
+  and [.projects[0].soldiers[].name] == ["zed"] and [.projects[1].soldiers[].name] == ["ann", "bob", "cy"]'
 wr_t "an unreadable project is named in problems and the others still show" $?
 wr_q '.projects[1].soldiers[0] | .field == "the ann." and .rank == "private" and .lessons == ["check the lock"] and .points == 26 and .ready_for == null
   and (.missions | length == 10 and .[0].run == "r12" and .[-1].run == "r03")'
 wr_t "points count every mission, the newest ten are listed, and soldiers are linked by graded folder" $?
 wr_q '.projects[1].soldiers[1] | .rank == "rookie" and .points == 3 and .ready_for == null and [.missions[].run] == ["r05"]'
 wr_t "a shared mission pays each soldier the same, and a lane started after the close does not count" $?
+wr_q '.projects[1].soldiers[2].missions | length == 1 and (.[0] | .run == "r13" and .branch == "feat13" and .pr == null and .why == ["+3 clean first review"])'
+wr_t "a reused folder pays only the soldier whose turn that run's review was the first to grade" $?
 wr_q '.projects[1].soldiers[0].missions | (map({(.run): .}) | add) as $m
   | $m.r05 == {run: "r05", goal: "goal 5", branch: "feat05", at: "2026-01-05T00:20:00Z", state: "closed", reviews: 1, proven: 0, points: 3,
       why: ["+3 clean first review"], pr: "https://x/o/r/pull/4", merged: true, refused: 2}
