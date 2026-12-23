@@ -271,7 +271,7 @@ opens the PR and runs `scripts/ship.sh`. It merges when a mechanical gate passes
 paths, no deploy on merge) and otherwise stops with one `HOLD: <condition>`
 line. Deploys stay your call. Where a workflow deploys and the base branch's
 `.charles.toml` sets `deploy_paths` (one line, once), only a PR that changes a
-matching file is held; without a readable list every PR is.
+matching file, or a script that deploys, is held; without a readable list every PR is.
 
 Merging is off until you opt in, per machine, in
 `~/.config/cstack/automerge.toml` (`$XDG_CONFIG_HOME/cstack/automerge.toml`):

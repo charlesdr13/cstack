@@ -6999,6 +6999,11 @@ ship_dp dp5 "$DP"$'\n'"$DP" '{"filename":"ui/app.tsx"}'; ship_case "deploy_paths
 ship_dp dp6 'deploy_paths = "server/*"' '{"filename":"ui/app.tsx"}'; ship_case "deploy_paths not an array holds" "HOLD: merging deploys (.github/workflows/deploy.yml)" 1
 ship_dp dp7 "$DP"$'\ndeploy_on_merge = true' '{"filename":"ui/app.tsx"}'; ship_case "deploy_on_merge = true beats deploy_paths" "HOLD: merging deploys (.charles.toml)" 1
 ship_dp dp8 "$DP" '{"filename":"src/auth/login.ts"}'; ship_case "a risky path outside deploy_paths still holds" "HOLD: risky path: src/auth/login.ts" 1
+ship_dp dp10 $'[staging]\n'"$DP" '{"filename":"ui/app.tsx"}'; ship_case "deploy_paths under a table holds" "HOLD: merging deploys (.github/workflows/deploy.yml)" 1
+ship_dp dp11 'deploy_paths = []' '{"filename":"ui/app.tsx"}'; ship_case "an empty deploy_paths holds" "HOLD: merging deploys (.github/workflows/deploy.yml)" 1
+ship_dp dp12 $'deploy_paths = [\n  "server/*",\n]' '{"filename":"server/api.ts"}'; ship_case "deploy_paths over several lines holds" "HOLD: merging deploys (.github/workflows/deploy.yml)" 1
+ship_dp dp13 "$DP" '{"filename":"scripts/rel.sh"}'; ship_put .github/workflows/deploy.yml $'jobs:\n  d:\n    steps:\n      - run: ./scripts/rel.sh'; ship_put scripts/rel.sh 'npm publish'
+ship_case "an unlisted script that deploys holds" "HOLD: merging deploys (scripts/rel.sh)" 1
 ship_dp dp9 'green = "true"' '{"filename":"ui/app.tsx"}'
 jq -n --arg c "$(printf '%s\n' "$DP" | base64 -w0)" '{type:"file",encoding:"base64",content:$c}' > "$S/contents/.charles.toml@head"
 ship_case "the PR's own deploy_paths is not read" "HOLD: merging deploys (.github/workflows/deploy.yml)" 1
