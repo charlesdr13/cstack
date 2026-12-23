@@ -63,7 +63,7 @@ if [ -n "$orphan_runs" ]; then
   in_flight=0
   while IFS= read -r run; do
     [ -n "$run" ] || continue
-    status_out="$(bash "$(dirname "$0")/lane-status.sh" --dir "$DIR" "$run" 2>&1)"; status_rc=$?
+    status_out="$(bash "$(dirname "$0")/lane-status.sh" --dir "$DIR" --recorded "$run" 2>&1)"; status_rc=$?
     if [ "$status_rc" -eq 0 ]; then
       in_flight=1
       echo "ORPHAN: $run — lane in flight; do not classify tree changes yet." >&2

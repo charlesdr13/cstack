@@ -56,15 +56,19 @@ started="$(field started)"
 closed=""; [ "$state" = open ] || closed="$(sed -n 's/^closed: //p' "$MD" | tail -1)"
 flow="$(field flow)"; goal="$(field goal)"; spec="$(field spec)"
 
-spec_sha=""
+spec_sha=""; plan_ids=""
 if [ -n "$spec" ]; then
   case "$spec" in /*) sp="$spec" ;; *) sp="$ROOT/$spec" ;; esac
   [ -f "$sp" ] && spec_sha="$( (sha256sum "$sp" 2>/dev/null || shasum -a 256 "$sp" 2>/dev/null) | cut -d' ' -f1)"
+  # the plan's requirement ids, same grammar as codex-run.sh; Sign-off is proof, not scope
+  re="${CHARLES_REQUIREMENT_REGEX#^}"
+  [ -f "$sp" ] && plan_ids="$(sed '/^## Sign-off[[:space:]]*$/q' "$sp" \
+    | sed -nE "s/^- (\[[ xX]\] )?\*\*(${re%\$})(\*\*|[[:space:]]|[.]([^0-9]|$)).*/\2/p")"
 fi
 
 # Lanes, reviews, base and green all come from the log. Times are compared as instants.
 # The mirror can log one event twice, so a lane is counted once, by its run id.
-LJ="$(jq -nR --arg run "$ID" --arg started "$started" --arg closed "$closed" '
+LJ="$(jq -nR --arg run "$ID" --arg started "$started" --arg closed "$closed" --arg plan "$plan_ids" '
   def ep: try fromdateiso8601 catch null;
   def dist: reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end);
   [inputs | fromjson? | select(type == "object")] as $L
@@ -84,7 +88,8 @@ LJ="$(jq -nR --arg run "$ID" --arg started "$started" --arg closed "$closed" '
   | [$R.o[] as $r | $R.s[$r] | select(.lane == "implement")] as $I
   | [$E[] | .dir] as $dirs
   | {
-    req: ([$I[] | .req[]?] | dist),
+    # a C13 turn logs no ids: a soldier run with none takes them from its plan
+    req: ([$I[] | .req[]?] | if . == [] and any($I[]; .soldier) then ($plan | split("\n")) else . end | dist),
     base: ($I[0].head // null),
     branch: ($I[0].branch // null),
     soldier: ([$I[] | .soldier // empty] | dist | if length == 0 then "plain" else join(",") end),
@@ -96,8 +101,10 @@ LJ="$(jq -nR --arg run "$ID" --arg started "$started" --arg closed "$closed" '
     reviews: [$R.o[] as $r | $R.e[$r] | select(.lane == "review" and has("review")) | .review],
     # a review that finished but left no findings: the record must not read as complete
     unread: any($R.o[] as $r | $R.e[$r] | select(.lane == "review" and .rc == 0); has("review") | not),
+    # a soldier can run green before the run is opened: its first turn in that folder also opens the window
     green: ([$L[] | select(.event == "green" and ((.dir // "") as $d | $dirs | index([$d]))
-        and ((.ts | ep) as $t | $t != null and $t0 != null and $t >= $t0 and ($t1 == null or $t <= $t1)))] | last // null)
+        and (.dir as $d | (.ts | ep) as $t | $t != null and $t0 != null and ($t1 == null or $t <= $t1)
+          and ($t >= $t0 or any($I[]; .soldier and .dir == $d and ((.ts | ep) as $s | $s != null and $t >= $s)))))] | last // null)
   }' "$ROOT/.charles/dispatches.jsonl" 2>/dev/null)" || LJ=""
 [ -n "$LJ" ] || LJ='{"req":null,"base":null,"branch":null,"soldier":"plain","lanes":null,"reviews":null,"unread":false,"green":null}'
 branch="$(jq -r '.branch // ""' <<<"$LJ")"
@@ -119,7 +126,7 @@ if [ -z "$mc" ]; then
   pr=""
   if [ -n "$branch" ] && [ -n "$started" ] && command -v gh >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
     # a hung or failing gh is just "unknown"
-    out="$(cd "$ROOT" && timeout 10 gh pr list --head "$branch" --state all --json url,createdAt,mergeCommit 2>/dev/null)" || out=""
+    out="$(cd "$ROOT" && timeout 20 gh pr list --head "$branch" --state all --json url,createdAt,mergeCommit 2>/dev/null)" || out=""
     sel="$(jq -r --arg s "$started" '
       def ep: try fromdateiso8601 catch null;
       [.[] | select((.createdAt | ep) != null and (.createdAt | ep) > ($s | ep))]
