@@ -221,6 +221,13 @@ check_run() { # R8 second half
   flow="$(sed -n 's/^- flow: //p' "$RUNMD" | head -1)"
   case "$flow" in release|ops) hold "flow is $flow" ;; esac
   why="$(charles_review_passed "$RUNMD" "$DIR" "$RUN")" || hold "$why"
+  # by log position, as `warcamp push` does: the reviewer never saw work a soldier finished after it began
+  jq -enR --arg r "$RUN" '[inputs | fromjson? | select(type == "object")] as $E
+    | ([$E[] | .event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r] | rindex(true)) as $z
+    | $z != null and ($E[$z] as $v | ([$E[] | .event == "start" and .lane == "review" and .run == $v.run] | rindex(true) // $z) as $i
+      | any($E[$i:][]; .event == "end" and .lane == "implement" and .soldier and $v.dir != null and .dir == $v.dir
+          and ((.rc // 143) | . == 0 or . >= 125)))' "$DIR/.charles/dispatches.jsonl" >/dev/null 2>&1
+  [ $? -eq 1 ] || hold "a soldier lane ended after the last review started: review again" # 1 is jq's plain "no": an error holds too
   # implement work must come from a linked worktree, not the run root
   charles_has_worktree_implement "$DIR" "$RUN" || hold "no implement-lane receipt from a worktree"
   grep -qE '^- \[ \] \*\*(FAILED|BLOCKED-HUMAN)\*\*' "$RUNMD" && hold "open item: $(grep -E '^- \[ \] \*\*(FAILED|BLOCKED-HUMAN)\*\*' "$RUNMD" | head -1 | sed -E 's/^- \[ \] \*\*([A-Z-]+)\*\*.*/\1/')"
