@@ -657,6 +657,8 @@ machine lists `read-paths` and `hosts`, one entry per line (a list file replaces
 The clone has no installed packages, so the soldier installs them there first. It may reach npm,
 crates.io and PyPI, and gets a throwaway cache folder `<clone>.cache`, deleted when the lane ends.
 
+Plugins do not load inside the lock, so a soldier gets the rules of your installed ponytail skill as text in its prompt.
+
 | rank | may push |
 |---|---|
 | `rookie` (default; also a missing or unknown rank) | nothing |
