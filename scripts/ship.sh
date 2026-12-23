@@ -261,7 +261,7 @@ check_plan() { # R9
 
 INVOKED=""
 check_workflows_and_paths() { # R6 + R7
-  local nfiles f wf cand dir hit deploy_ok=0 risky_re extra deploy_hit="" tdeploy rc
+  local nfiles f wf cand dir hit deploy_ok=0 risky_re extra deploy_hit="" tdeploy rc globs
   nfiles="$(jq 'length' <<<"$FILES")"
   [ "$nfiles" -ge 3000 ] && hold "too many files to read"
   # R7 part 1: every base-branch workflow (any trigger), plus one hop down into the repo files it names
@@ -324,7 +324,15 @@ check_workflows_and_paths() { # R6 + R7
   [ "$tdeploy" = bad ] && hold "bad config: deploy_on_merge"
   if [ "$deploy_ok" -eq 0 ]; then
     [ "$tdeploy" = true ] && hold "merging deploys (.charles.toml)"
-    [ -z "$deploy_hit" ] || hold "merging deploys ($deploy_hit)"
+    [ -n "$deploy_hit" ] || return 0
+    # the base branch's deploy_paths (CT) narrows the hold to PRs that change what goes live
+    if ! { [ "$(grep -cE '^[[:space:]]*deploy_paths[[:space:]]*=' <<<"$CT")" -eq 1 ] && am_arr_ok deploy_paths <<<"$CT"; }; then
+      hold "merging deploys ($deploy_hit)"
+    fi
+    globs="$(am_arr deploy_paths <<<"$CT")"
+    while IFS= read -r f; do
+      ! glob_match "$f" <<<"$globs" || hold "merging deploys ($f)"
+    done < <(jq -r '.[] | .filename, (.previous_filename // empty)' <<<"$FILES")
   fi
 }
 

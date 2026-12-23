@@ -269,7 +269,9 @@ After green, sign-off and the one review, the flow commits on a feature branch,
 opens the PR and runs `scripts/ship.sh`. It merges when a mechanical gate passes
 (CI green on the exact head commit, branch clean, review `open: 0`, no risky
 paths, no deploy on merge) and otherwise stops with one `HOLD: <condition>`
-line. Deploys stay your call.
+line. Deploys stay your call. Where a workflow deploys and the base branch's
+`.charles.toml` sets `deploy_paths` (one line, once), only a PR that changes a
+matching file is held; without a readable list every PR is.
 
 Merging is off until you opt in, per machine, in
 `~/.config/cstack/automerge.toml` (`$XDG_CONFIG_HOME/cstack/automerge.toml`):
