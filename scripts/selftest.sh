@@ -7212,6 +7212,11 @@ CREATE POLICY p ON a FOR DELETE TO bob USING (b IN (SELECT c FROM d));
 DO $$ BEGIN PERFORM 1 FROM a FOR UPDATE; EXECUTE format('GRANT SELECT ON %I.%I TO %I, %I', s, t, r, q); END $$;
 SELECT cron.schedule('n', '*/5 * * * *', 'SELECT 1');
 INSERT INTO a VALUES (1) ON CONFLICT (b) DO NOTHING;
+INSERT INTO schedule (note) VALUES ('Don''t');
+WITH x (a) AS (SELECT 1), y (b) AS (SELECT 2) SELECT count(*), coalesce(max(a), 0) FROM x JOIN y ON (a = b), jsonb_to_recordset('[]') AS z (c numeric(10,2));
+DO $$ DECLARE n varchar(9); BEGIN IF NOT EXISTS (SELECT 1 FROM a) THEN CREATE POLICY p ON a USING (s.mine(b)); END IF; END $$;
+CREATE TABLE b (a int DEFAULT s.next_id(), v vector(3), CHECK (s.ok(a))); CREATE INDEX i ON b (s.norm(a)); CREATE VIEW w AS SELECT s.f(a) FROM b;
+CREATE FUNCTION f(n int) RETURNS int LANGUAGE sql AS 'SELECT CASE WHEN n > 0 THEN f(n - 1) ELSE 0 END'; SELECT f(3);
 CASES
 while IFS= read -r q; do
   dx_sql "$q"; dx_t "cannot tell: $q" "$([ "$dx_rc" -eq 2 ]; echo $?)"
@@ -7234,6 +7239,17 @@ DO $$ BEGIN CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'DELETE FROM a'; PE
 CREATE FUNCTION f() RETURNS void LANGUAGE plperl AS $$ spi_exec_query("DELETE FROM a"); $$; SELECT f();
 CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'DELETE '\n'FROM a'; SELECT f();
 SELECT lo_unlink(1);
+SELECT drop_chunks('metrics', INTERVAL '90 days');
+SELECT CASE WHEN a THEN b ELSE comment END, drop_chunks('m') FROM t;
+SELECT * FROM t, drop_it(1) AS (a int);
+COPY a FROM PROGRAM 'rm x';
+SELECT pgmq.purge_queue('q');
+SELECT app.replace('a');
+CREATE TABLE x AS SELECT app.fill(1);
+ALTER TABLE a ADD c int DEFAULT app.fill();
+DO $$ BEGIN IF true THEN PERFORM app.fill(); END IF; END $$;
+DO $$ DECLARE q text := 'DELETE FROM a'; BEGIN PERFORM dblink_exec('c', q); END $$;
+SELECT cron.schedule('n', '0 0 * * *', 'DELETE ' || 'FROM a');
 SELECT cron.schedule('n', '0 0 * * *', 'DELETE FROM a');
 DO U&'BEGIN DELETE FROM a; END';
 ALTER TABLE a ALTER COLUMN U&"c" TYPE text;
@@ -7273,6 +7289,21 @@ mkdir -p "$DXR/db/migrations"; echo x > "$DXR/db/migrations/1.ts"; dx_diff "a mi
 mkdir -p "$DXR/db/migrate" "$DXR/alembic/versions"; echo x > "$DXR/db/migrate/1.rb"; dx_diff "a Rails migration is 2" 2 "db/migrate/1.rb"
 mkdir -p "$DXR/alembic/versions"; echo x > "$DXR/alembic/versions/1.py"; dx_diff "an Alembic migration is 2" 2 "alembic/versions/1.py"
 echo "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'DELETE FROM a';" > "$DXR/1.sql"; echo 'SELECT f();' > "$DXR/0.sql"; dx_diff "a call to a deleting function of another file is 2" 2 "0.sql: calls F"
+mkdir -p "$DXR/api/versions"; echo x > "$DXR/api/versions/__init__.py"; echo x > "$DXR/api/versions/v1.py"; dx_diff "ordinary code in versions/ is clean" 0 ""
+dx_key() { dx_out="$(bash "$DX" "$@" 2>&1)"; dx_rc=$?; dx_k="${dx_out##*key: }"; }
+DXC="CREATE FUNCTION purge() RETURNS void LANGUAGE sql AS 'DELETE FROM a';"; DXS="$DXB/s"; dx_git init -q "$DXS"; mkdir -p "$DXS/staging" "$DXS/prod"
+for dx_f in old.sql old.ddl; do
+  rm -f "$DXS"/old.*; printf '%s\n' '\restrict abc' "$DXC" > "$DXS/$dx_f"; dx_git -C "$DXS" add -A; dx_git -C "$DXS" commit -qm old; dx_b="$(dx_git -C "$DXS" rev-parse HEAD)"
+  echo 'SELECT purge();' > "$DXS/new.sql"; dx_git -C "$DXS" add -A; dx_git -C "$DXS" commit -qm new; dx_key diff "$DXS" "$dx_b" "$(dx_git -C "$DXS" rev-parse HEAD)"
+  dx_t "diff: a deleting function of an older $dx_f it cannot read is 2" "$([ "$dx_rc" -eq 2 ]; echo $?)"; dx_git -C "$DXS" rm -q new.sql; dx_git -C "$DXS" commit -qm undo
+done
+echo "$DXC" > "$DXS/old.ddl"; dx_git -C "$DXS" add -A; dx_git -C "$DXS" commit -qm readable; echo 'SELECT purge();' > "$DXS/new.sql"
+dx_key sql "$DXS/new.sql"; dx_k1="$dx_k"; dx_t "sql: a deleting function of another file in the repo is 2" "$([ "$dx_rc" -eq 2 ] && [[ "$dx_out" == *"new.sql: calls PURGE, whose body"* ]]; echo $?)"
+sed -i 's/FROM a/FROM users/' "$DXS/old.ddl"; dx_git -C "$DXS" commit -qam users; dx_key sql "$DXS/new.sql"; dx_t "the key changes with the function that deletes" "$([ "$dx_k" != "$dx_k1" ]; echo $?)"
+for dx_f in staging prod; do echo 'TRUNCATE a;' > "$DXS/$dx_f/1.sql"; done; dx_key sql "$DXS/staging/1.sql"; dx_k1="$dx_k"; dx_key sql "$DXS/prod/1.sql"
+dx_t "the key changes with the path" "$([ "$dx_k" != "$dx_k1" ]; echo $?)"
+dx_k1="$dx_k"; dx_key sql "$(cd "$DXS" && pwd)/staging/../prod/1.sql"; dx_t "the key is the same however the path is written" "$([ "$dx_k" = "$dx_k1" ]; echo $?)"
+dx_git -C "$DXS" remote add origin https://example.invalid/o/r; dx_key sql "$DXS/prod/1.sql"; dx_t "the key changes with the repo" "$([ "$dx_k" != "$dx_k1" ]; echo $?)"
 echo 'TRUNCATE a;' > "$DXR/m.sql"; dx_diff "an approval key is printed" 1 "key: "; dxk1="${dx_out##*key: }"
 echo 'TRUNCATE a;' > "$DXR/m.sql"; echo 'SELECT 2;' > "$DXR/n.sql"; dx_diff "a harmless file more" 1 "key: "; dx_t "diff: the key stays when only harmless files change" "$([ "${dx_out##*key: }" = "$dxk1" ]; echo $?)"
 echo 'TRUNCATE b;' > "$DXR/m.sql"; dx_diff "another table" 1 "key: "; dx_t "diff: the key changes with the destructive file" "$([ "${dx_out##*key: }" != "$dxk1" ]; echo $?)"
@@ -7322,9 +7353,9 @@ ship_case "no soldier work holds" "HOLD: --commander is for soldiers' work" 1 "$
 cm_new c6; cm_file db/001.sql 'SELECT 1;'; pr_set '.headRefOid="1111111111111111111111111111111111111111"'
 ship_case "a head that cannot be fetched holds" "HOLD: cannot tell if it is destructive" 1 "${CM[@]}"; cm_nomerge unfetchable
 cm_new c7; cm_file db/001.sql 'SELECT 1;'; pr_set '.mergeStateStatus="BEHIND"'; CMH1="$CMH"
-cm_file db/002.sql 'TRUNCATE t;'; jq '.mergeStateStatus="CLEAN"' "$S/pr.json" > "$S/after-update.json"; pr_set ".headRefOid=\"$CMH1\""
+CM_LATE=1 cm_file db/002.sql 'TRUNCATE t;'; jq '.mergeStateStatus="CLEAN"' "$S/pr.json" > "$S/after-update.json"; pr_set ".headRefOid=\"$CMH1\""
 sed "s/ref=abc123/ref=$CMH1/g" "$BOX/ship-gh" > "$S/bin/gh"
-ship_case "a head that changes while waiting is checked again" "HOLD: destructive: db/002.sql:1: TRUNCATE" 1 "${CM[@]}"; cm_nomerge "moved head"
+ship_case "a head that changes while waiting is checked again" "HOLD: db/002.sql changed after the last review" 1 "${CM[@]}"; cm_nomerge "moved head"
 cm_new c8; cm_file .github/workflows/ci.yml 'run: npm publish'; cm_head .github/workflows/ci.yml 'run: npm publish'
 ship_case "a deploy line added to a workflow still holds" "HOLD: risky path: .github/workflows/ci.yml (CI runs it; deploy step)" 1 "${CM[@]}"; cm_nomerge "workflow deploy"
 cm_new c9; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml 'run: echo hi'
@@ -7340,6 +7371,13 @@ cm_new l2; cm_file src/app.txt v2; CM_LATE=1 cm_file docs/specs/p.md signed; shi
 cm_new l3; cm_file src/app.txt v2; echo m > "$S/repo/main.txt"; dx_git -C "$S/repo" add main.txt; dx_git -C "$S/repo" commit -qm m; dx_git -C "$S/repo" push -q origin main
 dx_git -C "$S/work" fetch -q; dx_git -C "$S/work" merge -q --no-edit origin/main >/dev/null; CM_LATE=1 cm_file docs/specs/p.md signed
 ship_case "a clean merge of the base after the review is fine" "MERGE $CMH" 0 "${CM[@]}"
+cm_base() { printf '%b' "$2" > "$S/repo/$1"; dx_git -C "$S/repo" add -A; dx_git -C "$S/repo" commit -qm m; dx_git -C "$S/repo" push -q origin main; dx_git -C "$S/work" fetch -q; }
+cm_new l5; cm_base two.txt '1\n2\n3\n4\n5\n6\n7\n'; dx_git -C "$S/work" merge -q --no-edit origin/main; cm_file two.txt "$(printf 'a\n2\n3\n4\n5\n6\n7')"; cm_base two.txt '1\n2\n3\n4\n5\n6\nb\n'
+dx_git -C "$S/work" merge -q --no-edit origin/main >/dev/null; CM_LATE=1 cm_file docs/specs/p.md signed; ship_case "a clean merge of a file both sides changed is fine" "MERGE $CMH" 0 "${CM[@]}"
+cm_new l6; cm_file src/app.txt v2; cm_base main.txt 'm\n'; dx_git -C "$S/work" merge -q -s ours --no-edit origin/main >/dev/null; CM_LATE=1 cm_file docs/specs/p.md signed
+ship_case "a merge that drops the base's work holds" "HOLD: main.txt changed after the last review" 1 "${CM[@]}"; cm_nomerge "dropped base"
+cm_new l7; cm_file src/app.txt bug; cml="$CMH"; echo fix > "$S/work/src/app.txt"; dx_git -C "$S/work" commit -qam fix; dx_git -C "$S/repo" fetch -q "$S/work" feat; CMH="$(dx_git -C "$S/work" rev-parse HEAD)"; cm_seen; CMH="$cml"
+ship_case "a PR without the reviewed fix holds" "HOLD: cannot tell what the last review saw" 1 "${CM[@]}"; cm_nomerge "older than the review"
 cm_new l4; cm_file src/app.txt v2; sed -i 's/,"head":"[0-9a-f]*"//' "$S/repo/.charles/dispatches.jsonl"
 ship_case "a review with no commit on record holds" "HOLD: cannot tell what the last review saw" 1 "${CM[@]}"
 cm_new a1; cm_file db/001.sql 'DELETE FROM t;'; ship_case "a destructive hold prints its key" " [key " 1 "${CM[@]}"; cmk="${SHIP_OUT#*\[key }"; cmk="${cmk%%]*}"
@@ -7351,6 +7389,16 @@ ship_case "the hold says how many more there are" "HOLD: destructive: db/001.sql
 cm_new a2; cm_file db/001.sql 'DELETE FROM u;'; ship_case "a yes does not carry over to a changed file" "HOLD: destructive" 1 "${CM[@]}" --approved "$cmk=yes delete them"; cm_nomerge "changed after the yes"
 ship_run_usage() { bash "$REPO_ROOT/scripts/ship.sh" "$S/repo" 7 "$@" >/dev/null 2>&1; [ $? -eq 2 ]; }
 ship_ok "--approved needs --commander and words" bash -c "$(declare -f ship_run_usage); REPO_ROOT='$REPO_ROOT' S='$S'; ship_run_usage --approved $cmk=yes && ship_run_usage --commander x --approved '$cmk= '"
+cm_both() { cm_file "$1" "$2"; cm_head "$1" "$2"; }
+cm_new d1; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml 'run: echo hi'; ship_put scripts/rel.sh 'npm publish'
+cm_both .github/workflows/ci.yml 'run: bash scripts/rel.sh'; cm_both scripts/rel.sh $'#x\nnpm publish'
+ship_case "an old publish script CI starts to run holds, also when the PR edits it" "HOLD: risky path: scripts/rel.sh (CI runs it; deploy step)" 1 "${CM[@]}"; cm_nomerge "newly run"
+cm_new d2; ship_put_dir .github/workflows rel.yml; ship_put .github/workflows/rel.yml $'on: workflow_dispatch\njobs:\n  a:\n    run: npm publish'
+cm_both .github/workflows/rel.yml $'on: push\njobs:\n  a:\n    run: npm publish'; ship_case "a deploy workflow that starts to run on push holds" "HOLD: risky path: .github/workflows/rel.yml" 1 "${CM[@]}"; cm_nomerge "new trigger"
+cm_new d3; ship_put_dir .github/workflows rel.yml; ship_put .github/workflows/rel.yml $'on: push\njobs:\n  a:\n    run: npm publish'
+cm_both .github/workflows/rel.yml $'on: push\njobs:\n  a:\n    run: npm publish\n  b:\n    run: echo hi'; ship_case "another job in a deploy workflow passes" "PASSED: risky path: .github/workflows/rel.yml" 0 "${CM[@]}"
+cm_new d4; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml 'run: bash a.sh'; ship_put a.sh 'bash b.sh'; ship_put b.sh 'bash c.sh'; ship_put c.sh 'echo hi'
+cm_both c.sh 'npm publish'; cm_file db/001.sql 'SELECT 1;'; ship_case "a publish line behind scripts the PR leaves alone holds" "HOLD: risky path: c.sh (CI runs it; deploy step)" 1 "${CM[@]}"; cm_nomerge "behind old scripts"
 cm_new c10; cm_file .github/workflows/ci.yml 'run: echo hi'; cm_head .github/workflows/ci.yml 'run: echo hi'
 ship_case "a harmless workflow change passes" "PASSED: risky path: .github/workflows/ci.yml" 0 "${CM[@]}"
 
@@ -7397,6 +7445,7 @@ gl_new df; GL_D='echo deploy >> ../steps; false' gl_run; gl_is "a failed deploy 
 gl_new cf; GL_C='echo check >> ../steps; false' gl_run; gl_is "a check that fails 3 times is undone" 1 "ROLLED BACK: check" "deploy check check check undo "
 gl_new cr; GL_C='echo check >> ../steps; [ $(grep -c check ../steps) -ge 3 ]' gl_run; gl_is "a check that passes on the third try is LIVE" 0 "LIVE " "deploy check check check "
 gl_new hang; CSTACK_GOLIVE_MAX=0.3 GL_C='echo check >> ../steps; sleep 60' gl_run; gl_is "a check that hangs is undone" 1 "ROLLED BACK: check" "deploy check check check undo "
+gl_new hangd; CSTACK_GOLIVE_MAX=0.3 GL_D='echo deploy >> ../steps; sleep 60' gl_run; gl_is "a deploy that hangs is undone" 1 "ROLLED BACK: deploy" "deploy undo "
 gl_new uf; GL_D=false GL_U='echo undo >> ../steps; false' gl_run; gl_is "a failed undo says so" 1 "UNDO FAILED: deploy" "undo "
 gl_t "the failed undo is the logged result" "$([ "$(gl_last | jq -r '.[0].result')" = "UNDO FAILED: deploy" ]; echo $?)"
 gl_run_usage() { bash "$GL" "$G/r" --deploy true >/dev/null 2>&1; [ $? -eq 2 ]; }

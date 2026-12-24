@@ -398,32 +398,49 @@ check_workflows_and_paths() { # R6 + R7
 
 # With a risky path passed, a deploy or publish line the PR adds to a workflow or a file CI runs still holds,
 # including what only the PR's own workflows run.
+scriptlike() { [[ "${1##*/}" != *.* || "$1" =~ (\.(sh|bash|ya?ml|mk)|(^|/)package\.json)$ ]]; }
+in_list() { grep -qxF -e "$1" <<<"$2"; }
+wf_when() { awk '/^["\047]?on["\047]?:/ { on = 1; print; next } /^[^[:space:]#]/ { on = 0 } on || /^[[:space:]-]*if:/' | sort; } # when a workflow's jobs run
 commander_deploy_lines() {
-  local head changed f new cand n=0 queue=()
+  local head changed f new cand n=0 ran="$INVOKED" when queue=()
   head="$(jf .headRefOid)"
   changed="$(jq -r '.[].filename' <<<"$FILES")"
   awk -F/ '{ p = $1; for (i = 2; i <= NF; i++) { print p; p = p "/" $i } }' <<<"$changed" >> "$TMPD/trees"
+  # what CI runs before this PR, through scripts it leaves alone: those files and their deploy lines are not new
+  while IFS= read -r f; do [ -z "$f" ] || queue+=("$f"); done <<<"$INVOKED"
+  while [ "$n" -lt "${#queue[@]}" ]; do
+    f="${queue[n]}"; n=$((n+1))
+    [ "$n" -le 150 ] || hold "CI runs too many files to read"
+    ! in_list "$f" "$changed" && scriptlike "$f" && base_read "$f" || continue
+    while IFS= read -r cand; do
+      [ -z "$cand" ] || in_list "$cand" "$ran" || { ran+=$'\n'"$cand"; queue+=("$cand"); }
+    done < <(named_paths <<<"$BF")
+  done
   # from each changed file CI runs, follow the scripts it names, however deep
+  queue=(); n=0
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    if [[ "$f" =~ ^\.github/(workflows|actions)/ ]] || grep -qxF -e "$f" <<<"$INVOKED"; then queue+=("$f"); fi
+    if [[ "$f" =~ ^\.github/(workflows|actions)/ ]] || in_list "$f" "$ran"; then queue+=("$f"); fi
   done <<<"$changed"
   while [ "$n" -lt "${#queue[@]}" ]; do
     f="${queue[n]}"; n=$((n+1))
     [ "$n" -le 150 ] || hold "CI runs too many files to read"
     base_read "$f" "$head" || continue # gone in the PR; base_read holds when it cannot read
-    new="$(grep -iE "$DEPLOY_RE" <<<"$BF" | sort)"
+    new="$(grep -iE "$DEPLOY_RE" <<<"$BF" | sort)"; when="$(wf_when <<<"$BF")"
     # any file can run another; past the changed ones, only a script's own names are followed
-    if grep -qxF -e "$f" <<<"$changed" || [[ "${f##*/}" != *.* || "$f" =~ (\.(sh|bash|ya?ml|mk)|/package\.json|^package\.json)$ ]]; then
+    if in_list "$f" "$changed" || scriptlike "$f"; then
       while IFS= read -r cand; do
         [ -n "$cand" ] || continue
-        # CI ran it already and the PR leaves it alone
-        if ! grep -qxF -e "$cand" <<<"$changed" && grep -qxF -e "$cand" <<<"$INVOKED"; then continue; fi
-        [[ $'\n'"$(printf '%s\n' "${queue[@]}")"$'\n' == *$'\n'"$cand"$'\n'* ]] || queue+=("$cand")
+        if ! in_list "$cand" "$changed" && in_list "$cand" "$ran"; then continue; fi
+        in_list "$cand" "$(printf '%s\n' "${queue[@]}")" || queue+=("$cand")
       done < <(named_paths <<<"$BF")
     fi
     [ -n "$new" ] || continue
-    if grep -qxF -e "$f" <<<"$changed" && base_read "$f"; then new="$(comm -23 <(printf '%s\n' "$new") <(grep -iE "$DEPLOY_RE" <<<"$BF" | sort))"; fi
+    # only what CI ran before has old deploy lines, and a workflow only while it runs at the same times
+    if in_list "$f" "$changed" && { [[ "$f" =~ ^\.github/(workflows|actions)/ ]] || in_list "$f" "$ran"; } && base_read "$f" \
+      && { [[ "$f" != .github/workflows/* ]] || [ "$when" = "$(wf_when <<<"$BF")" ]; }; then
+      new="$(comm -23 <(printf '%s\n' "$new") <(grep -iE "$DEPLOY_RE" <<<"$BF" | sort))"
+    fi
     [ -z "$new" ] || hold "risky path: $f (CI runs it; deploy step)"
   done
 }

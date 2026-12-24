@@ -119,10 +119,12 @@ charles_review_passed() { # charles_review_passed RUNMD ROOT RUN
 }
 
 # Files of commit $3 that the reviewer of commit $2 did not see, one per line, without the run's plan $5 and
-# what came in from the base $4. A merge counts only for what was resolved by hand. 1 when it cannot tell.
+# what came in from the base $4. A merge counts only where it differs from what git makes of it by itself.
+# 1 when it cannot tell, also when commit $3 does not contain what was reviewed.
 charles_unreviewed() { # charles_unreviewed DIR REVIEWED HEAD BASE PLAN
   local out
-  [ -n "$2" ] && out="$(git --no-replace-objects -c core.hooksPath=/dev/null -c core.quotepath=off -C "$1" log -c --no-ext-diff --no-renames --format= --name-only "$3" "^$2" "^$4" -- 2>/dev/null)" || return 1
+  [ -n "$2" ] && git --no-replace-objects -C "$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null || return 1
+  out="$(git --no-replace-objects -c core.hooksPath=/dev/null -c core.quotepath=off -C "$1" log --remerge-diff --no-ext-diff --no-renames --format= --name-only "$3" "^$2" "^$4" -- 2>/dev/null)" || return 1
   P="$5" awk 'NF && $0 != ENVIRON["P"] && !seen[$0]++' <<<"$out"
 }
 

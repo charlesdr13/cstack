@@ -29,7 +29,7 @@ done
 for t in git jq flock timeout; do command -v "$t" >/dev/null 2>&1 || { echo "golive: $t is required" >&2; exit 2; }; done
 DIR="$(cd "$DIR" && pwd -P)"; ROOT="$(charles_run_root "$DIR")" || exit 2
 WAIT=10; CHECK_MAX=60; DEPLOY_MAX=1800; OKD=""
-[ "${CSTACK_GOLIVE_TEST:-}" != 1 ] || { WAIT="${CSTACK_GOLIVE_WAIT:-$WAIT}"; CHECK_MAX="${CSTACK_GOLIVE_MAX:-$CHECK_MAX}"; }
+[ "${CSTACK_GOLIVE_TEST:-}" != 1 ] || { WAIT="${CSTACK_GOLIVE_WAIT:-$WAIT}"; CHECK_MAX="${CSTACK_GOLIVE_MAX:-$CHECK_MAX}"; DEPLOY_MAX="${CSTACK_GOLIVE_MAX:-$DEPLOY_MAX}"; }
 
 g() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE GIT_TERMINAL_PROMPT=0 git -c core.hooksPath=/dev/null -C "$DIR" "$@"; }
 SHA=""; BRANCH=""; LOG=""; STEP=""
