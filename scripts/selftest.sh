@@ -7174,6 +7174,11 @@ SELECT 1 AS "--"; DROP TABLE a;
 DO $$ BEGIN DELETE FROM a; END $$;
 DO LANGUAGE plpgsql $do$ BEGIN IF true THEN DROP TABLE a; END IF; END $do$;
 DO $$ BEGIN EXECUTE 'DROP TABLE a'; END $$;
+DO $$ BEGIN EXECUTE format('DROP TABLE %I', t); END $$;
+DO $$ BEGIN EXECUTE format('DELETE FROM a WHERE b = %L', f(1, 2)) USING t; END $$;
+DROP EXTENSION pgcrypto;
+DROP DOMAIN d CASCADE;
+DROP FUNCTION f() CASCADE;
 CASES
 while IFS= read -r q; do
   dx_sql "$q"; dx_t "clean: $q" "$([ "$dx_rc" -eq 0 ] && [ -z "$dx_out" ]; echo $?)"
@@ -7194,6 +7199,9 @@ CREATE OR REPLACE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN DELETE 
 CREATE PROCEDURE p() LANGUAGE sql AS 'TRUNCATE a';
 INSERT INTO a VALUES (1) ON CONFLICT DO NOTHING;
 DO $$ BEGIN CREATE TRIGGER t AFTER INSERT ON a EXECUTE PROCEDURE f(); GRANT EXECUTE ON FUNCTION f() TO bob; END $$;
+DO $$ BEGIN EXECUTE format('REVOKE ALL ON TABLE a FROM %I', r); EXECUTE format('SELECT %1$L, 5 %% 2', r) INTO x; END $$;
+CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1'; SELECT f();
+CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'DELETE FROM a'; GRANT EXECUTE ON FUNCTION f() TO bob; CREATE TRIGGER t AFTER INSERT ON a EXECUTE FUNCTION f();
 CASES
 while IFS= read -r q; do
   dx_sql "$q"; dx_t "cannot tell: $q" "$([ "$dx_rc" -eq 2 ]; echo $?)"
@@ -7202,7 +7210,12 @@ SELECT 'abc;
 SELECT "abc;
 SELECT $a$ abc $b$;
 /* /* */ SELECT 1;
-DO $$ BEGIN EXECUTE format('DROP TABLE %I', t); END $$;
+DO $$ BEGIN EXECUTE format('DROP %s', t); END $$;
+DO $$ BEGIN EXECUTE format('SELECT %I', t) || q; END $$;
+DO $$ BEGIN EXECUTE format('SELECT ' || q, t); END $$;
+DO $$ BEGIN EXECUTE format(q, t); END $$;
+CREATE FUNCTION s.f() RETURNS void LANGUAGE sql AS 'DELETE FROM a'; SELECT s.f();
+CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'DELETE FROM a'; DO $$ BEGIN PERFORM f(); END $$;
 DO $$ BEGIN EXECUTE 'DROP TABLE ' || t; END $$;
 DO $$ BEGIN EXECUTE q; END $$;
 DO LANGUAGE plpython3u $$ pass $$;
@@ -7230,6 +7243,7 @@ echo 'TRUNCATE a;' > "$DXR/m.sql"; dx_diff "a changed .sql is read" 1 "m.sql:1: 
 echo 'TRUNCATE a;' > "$DXR/new.SQL"; dx_diff "an added .SQL is read" 1 "new.SQL:1: TRUNCATE"
 mv "$DXR/old.sql" "$DXR/moved.sql"; dx_diff "a renamed .sql is read" 1 "moved.sql:1: DROP TABLE"
 mkdir "$DXR/d"; echo K=v > "$DXR/d/.env.production"; dx_diff "a real .env file is reported" 1 "d/.env.production"
+mkdir -p "$DXR/db/migrations"; echo x > "$DXR/db/migrations/1.ts"; dx_diff "a migration written in code is 2" 2 "db/migrations/1.ts"
 ln -s old.sql "$DXR/link.sql"; dx_diff "a .sql symlink is 2" 2 ""
 dx_out="$(bash "$DX" diff "$DXR" "$DXBASE" 0000000000000000000000000000000000000001 2>&1)"; dx_rc=$?; dx_t "diff: an unreadable commit is 2" "$([ "$dx_rc" -eq 2 ]; echo $?)"
 
@@ -7318,6 +7332,8 @@ gl_t "output is in the printed log file" "$(gll="$(sed -n 's/^log: //p' <<<"$gl_
 gl_t "one golive event, no command text in the dispatch log" "$([ "$(gl_last | jq length)" = 1 ] && [[ "$(gl_last | jq -r '.[0].result')" == "LIVE "* ]] && ! grep -q SECRET "$G/r/.charles/dispatches.jsonl"; echo $?)"
 gl_new dirty; echo x > "$G/r/new"; gl_run; gl_is "a dirty tree is refused" 1 "REFUSED: the tree is not clean" ""
 gl_new off; dx_git -C "$G/r" commit -q --allow-empty -m local; gl_run; gl_is "an unpushed HEAD is refused" 1 "REFUSED: HEAD is not on" ""
+gl_new old; dx_git -C "$G/r" commit -q --allow-empty -m newer; dx_git -C "$G/r" push -q origin main; dx_git -C "$G/r" checkout -q --detach HEAD~1
+gl_run; gl_is "an older commit of the default branch is refused" 1 "REFUSED: origin's main has newer commits" ""
 gl_new sql; gl_run --sql ok.sql --sql bad.sql; gl_is "a destructive --sql file is refused" 1 "REFUSED: destructive: bad.sql:1: DROP TABLE" ""
 gl_run --sql none.sql; gl_is "an unreadable --sql file is refused" 1 "REFUSED: cannot tell" ""
 gl_new uc; UC=false gl_run; gl_is "a failing --undo-check is refused" 1 "REFUSED: --undo-check failed" ""

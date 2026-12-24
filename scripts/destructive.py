@@ -81,6 +81,11 @@ def match(st, alter, i):
 
     w, prev, nxt = v(i), v(i - 1), v(i + 1)
     if w == "DROP":
+        # CASCADE takes along what depends on it, a column of a dropped type for one
+        if not alter and nxt not in ("INDEX", "POLICY", "TRIGGER", "RULE", "VIEW") and later("CASCADE"):
+            return "DROP %s CASCADE" % nxt
+        if nxt == "EXTENSION":
+            return "DROP EXTENSION"
         if nxt in ("TABLE", "SCHEMA", "DATABASE", "TYPE", "SEQUENCE", "OWNED", "COLUMN", "ATTRIBUTE"):
             return "DROP " + nxt
         if nxt in ("MATERIALIZED", "FOREIGN", "TEMPORARY", "TEMP") and v(i + 2) in ("VIEW", "TABLE"):
@@ -121,12 +126,44 @@ def match(st, alter, i):
     return None
 
 
-def scan(text, line=1, in_do=False):
-    """[(line, what)] for one SQL text, one entry per statement; the second value is why it is unsure."""
+def template(st, i):
+    """The SQL that EXECUTE format('...', ...) at st[i] runs, with its names and values filled in, or None."""
+    if i + 4 >= len(st) or st[i + 1][1] != "FORMAT" or st[i + 2][1] != "(" or st[i + 3][0] != "s" \
+            or st[i + 4][1] not in (",", ")"):
+        return None
+    depth = 1
+    for j in range(i + 4, len(st)):
+        if st[j][0] == "p":
+            depth += {"(": 1, ")": -1}.get(st[j][1], 0)
+        if not depth:
+            break
+    if depth or (st[j + 1][1] if j + 1 < len(st) else "") not in ("", "INTO", "USING"):
+        return None
+    # %I is always one quoted name and %L one quoted value; %s can be any SQL
+    text = re.sub(r"%(?:\d+\$)?([IL])|%%", lambda m: {"I": '"x"', "L": "'x'", None: "\0"}[m.group(1)], st[i + 3][1])
+    return None if "%" in text else ("s", text.replace("\0", "%"), st[i + 3][2])
+
+
+def scan(text, line=1, in_do=False, wipes=None):
+    """[(line, what)] for one SQL text, one entry per statement; the second value is why it is unsure.
+    wipes: names of the functions seen so far whose body destroys data, or may."""
     found, unsure, st = [], [], []
+    wipes = set() if wipes is None else wipes
+
+    def name(j):
+        return st[j][1].strip('"').upper()
 
     def statement():
         alter, hit = "", None
+        words = [w for _, w, _ in st[:5]]
+        if words[:1] == ["CREATE"] and ("FUNCTION" in words or "PROCEDURE" in words):
+            bodies = [scan(b, ln, True) for k, b, ln in st if k == "s"]
+            if any(f or u for f, u in bodies):
+                wipes.add(next((name(j) for j in range(len(st) - 1) if st[j + 1][1] == "("), ""))
+        elif words and words[0] not in ("CREATE", "DROP", "ALTER", "GRANT", "REVOKE", "COMMENT"):
+            for j in range(len(st) - 1):
+                if st[j + 1][1] == "(" and st[j][0] in "wq" and name(j) in wipes:
+                    unsure.append("calls %s, whose body may destroy data" % st[j][1])
         for i, (kind, w, ln) in enumerate(st):
             if kind != "w":
                 continue
@@ -153,9 +190,11 @@ def scan(text, line=1, in_do=False):
                 if nxt[0] == "s" and after in ("", "INTO", "USING"):
                     body = nxt
                 else:
+                    body = template(st, i)
+                if not body:
                     unsure.append("EXECUTE of built SQL")
             if body:
-                f, u = scan(body[1], body[2], True)
+                f, u = scan(body[1], body[2], True, wipes)
                 found.extend(f)
                 unsure.extend(u)
             hit = hit or (match(st, alter, i) and (ln, match(st, alter, i)))
@@ -216,6 +255,8 @@ def main(argv):
             if (base_name.endswith(".env") or base_name.startswith(".env.")) \
                     and base_name not in (".env.example", ".env.sample", ".env.template"):
                 out.append(shown + ":1: real .env file")
+            if re.search(r"(^|/)migrations?/.*\.(py|rb|php|go|rs|[cm]?[jt]s)$", path.lower()):
+                doubts.append(shown + ": a migration written in code")
             if base_name.endswith(".sql"):
                 if mode not in ("100644", "100755"):
                     doubts.append(shown + ": not a regular file")

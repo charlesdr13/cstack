@@ -82,6 +82,8 @@ DEF="$(g ls-remote --symref origin HEAD 2>/dev/null | awk -F'\t' '$1 ~ /^ref: re
 [ -n "$DEF" ] || refuse "cannot tell the default branch of origin"
 g fetch -q origin "refs/heads/$DEF" 2>/dev/null || refuse "cannot fetch origin"
 g merge-base --is-ancestor "$SHA" FETCH_HEAD 2>/dev/null || refuse "HEAD is not on origin's $DEF"
+# an older commit would take back what someone else put live
+[ "$SHA" = "$(g rev-parse --verify -q 'FETCH_HEAD^{commit}')" ] || refuse "origin's $DEF has newer commits: pull first"
 for f in ${SQL[@]+"${SQL[@]}"}; do
   out="$(cd "$DIR" && bash "$SCRIPT_DIR/destructive.sh" sql "$f" 2>/dev/null)"; rc=$?
   case "$rc" in 0) ;; 1) refuse "destructive: $(head -n 1 <<<"$out")" ;; *) refuse "cannot tell if $f is destructive" ;; esac
