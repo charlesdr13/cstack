@@ -8564,8 +8564,14 @@ wn_new pending; wn_pr OPEN "$(wc_head)" "[$(wn_check build IN_PROGRESS)]"
 wn_has "checks running: ship.sh right away, so a hold shows now" "pull request #7 open, checks running" "scripts/ship.sh $W/proj 7 --run r1 --commander \"" "\" --timeout 5400"
 [[ "$wc_out" != *"gh pr checks"* ]]; wc_t "next: running checks are left to ship.sh" $?
 wn_lock="$W/proj/.charles/ship-7.lock"; echo $$ > "$wn_lock"
-wn_has "a live ship.sh is waited for" "ship.sh is already waiting for the tests" "wait for it"
+wn_has "a live ship.sh is waited for" "ship.sh is already on it (pid $$" "wait for it"
 [[ "$wc_out" != *"scripts/ship.sh"* ]]; wc_t "next: and no second ship.sh" $?
+wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED SUCCESS)]"; wn_has "a live ship.sh is waited for once the checks passed" "checks passed" "ship.sh is already" "$wn_lock"
+[[ "$wc_out" != *"scripts/ship.sh"* ]]; wc_t "next: and no second ship.sh after they passed" $?
+wn_pr OPEN "$(wc_head)" "[$(wn_check build IN_PROGRESS)]"; mv "$wn_lock" "$W/proj/.charles/ship-8.lock"
+wn_has "another pull request's live ship.sh goes first" "ship.sh is merging #8 in this repo" "scripts/ship.sh $W/proj 7 --run r1" "--check" "then without --check"
+[[ "$wc_out" != *"--timeout 5400"* ]]; wc_t "next: and this one does not merge yet" $?
+rm "$W/proj/.charles/ship-8.lock"; echo 0 > "$wn_lock"; wn_has "pid 0 is no lock" "scripts/ship.sh $W/proj 7" "--timeout 5400"
 bash -c 'echo $$' > "$wn_lock"; wn_has "a dead lock pid is no lock" "scripts/ship.sh $W/proj 7" "--timeout 5400"
 echo junk > "$wn_lock"; wn_has "an unreadable lock pid is no lock" "scripts/ship.sh $W/proj 7" "--timeout 5400"
 rm "$wn_lock"; printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"
