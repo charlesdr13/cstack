@@ -7,11 +7,13 @@ one more round. In all 13 soldier merges so far the merged code was identical to
 So waiting for main's own run, or for another `ship.sh`, adds time and no safety. 3.9.1 had put that wait into the rules.
 
 In scope: `rules/commander.md`, `scripts/warcamp-next.sh`, `scripts/selftest.sh`, the version in `.claude-plugin/`.
-`ship.sh` does not change: what it holds, and its check that the head contains the base, stay as they are.
+Added after the review: `scripts/ship.sh`, because two `ship.sh` could pass the check together and merge a mix no test ran on.
+What `ship.sh` holds does not change.
 
 - [ ] **R1** `warcamp next` prints the PR's own `ship.sh` command even when another PR's `ship.sh` is running in the same repo. A live `ship.sh` for this PR is still waited for, whatever the checks say; a dead, zero or unreadable pid is no lock.
-- [ ] **R2** `rules/commander.md`, "Push, merge, go live": several `ship.sh` may wait at the same time in one repo, main's tests are not waited for between merges, with the reason in one sentence; `HOLD: branch behind base` means run the same command again; main is still watched after a merge; when main turns red, rerun the failed job once, and if it fails again and the commander's merge caused it, the soldier builds the revert first. Nothing goes live from a red main.
+- [ ] **R2** `rules/commander.md`, "Push, merge, go live": several `ship.sh` may wait at the same time in one repo, main's tests are not waited for between merges, with the reason in one sentence; `HOLD: branch behind base` means run the same command again; main is still watched after a merge; when main turns red, rerun the failed job once, and if it fails again and the commander's merge caused it, the soldier builds the revert first. Nothing goes live while main is red. The live-check exception starts again, live check included, when the branch fell behind.
 - [ ] **R3** Selftest cases: with another PR's live lock, `next` prints this PR's `ship.sh` command with `--timeout 5400` and no `--check`; it fails on the old code.
+- [ ] **R4** `ship.sh` takes one lock per repo for its last "does the head contain the base" check and the merge itself. A second `ship.sh` waits for it, and when the base moved meanwhile it updates and retests its branch, or holds, instead of merging. A selftest case shows it, and it fails on the old code.
 
 merge: allowed; part of the plan Charles approved on 2026-12-24.
 Grill waived: two instruction lines and a removed branch.

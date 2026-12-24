@@ -529,8 +529,11 @@ while :; do
     esac
   done
   [ "$CHECK" -eq 0 ] || { passed | sed 's/^/PASSED: /'; echo "WOULD MERGE $HEAD"; exit 0; }
+  # one merge at a time per repo, held to the exit: two PRs that both contain the base would land a mix no test ran on
+  { exec 9>"$DIR/.charles/merge.lock" && flock -w 300 9; } || hold "another merge in this repo did not finish"
+  [ "$(gh api "repos/$REPO/compare/$BASE...$HEAD" -q .behind_by 2>/dev/null)" = 0 ] || { exec 9>&-; sleep "$POLL"; continue; }
   fetch_pr
-  [ "$(jf .headRefOid)" = "$HEAD" ] || { timed_out && hold "CI pending"; sleep "$POLL"; continue; }
+  [ "$(jf .headRefOid)" = "$HEAD" ] || { timed_out && hold "CI pending"; exec 9>&-; sleep "$POLL"; continue; }
   cheap_checks
   break
 done
