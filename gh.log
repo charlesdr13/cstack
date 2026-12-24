@@ -1,0 +1,157 @@
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/rookie/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/norank/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/private/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/privlock/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/privgh/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/notoml/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/sergeant/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/prfail/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/prold/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/tworuns/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/low-run/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/low-folder/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/failed/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/stacked-ended/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/stacked-killed/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/stacked-died/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/stacked-died/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/stacked-died/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/amendhere/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/child/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/mergedin-r0/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/mergedin-r1/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/inherited/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/ownamend/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/reverted/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/pullmerge/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/pullcopy/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/resolvemerge/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/update/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/update/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/checklist/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/deadelsewhere/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.QACaaHrvhE/wc/timedout/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/rookie/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/norank/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/private/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/privlock/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/privgh/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/notoml/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/sergeant/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/prfail/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/prold/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/tworuns/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/low-run/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/low-folder/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/failed/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/stacked-ended/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/stacked-killed/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/stacked-died/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/stacked-died/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/stacked-died/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/amendhere/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/child/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/mergedin-r0/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/mergedin-r1/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/inherited/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/ownamend/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/reverted/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/pullmerge/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/pullcopy/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/resolvemerge/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/update/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/update/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/checklist/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/deadelsewhere/body.md
+pr list --head feat --state open --json url -q .[0].url // empty
+pr create --head feat --base main --title T --body-file /tmp/tmp.krjOlc747v/wc/timedout/body.md
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup
+pr list --head feat --state all --limit 10 --json number,state,headRefOid,commits,statusCheckRollup

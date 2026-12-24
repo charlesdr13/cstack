@@ -7179,6 +7179,10 @@ DO $$ BEGIN EXECUTE format('DELETE FROM a WHERE b = %L', f(1, 2)) USING t; END $
 DROP EXTENSION pgcrypto;
 DROP DOMAIN d CASCADE;
 DROP FUNCTION f() CASCADE;
+DROP VIEW v CASCADE;
+DO $$ DECLARE c refcursor; r record; BEGIN OPEN c FOR DELETE FROM a RETURNING *; FETCH c INTO r; END $$;
+DO $$ DECLARE c refcursor; BEGIN OPEN c FOR UPDATE a SET b = 1 RETURNING *; END $$;
+DO $$ BEGIN EXECUTE 'DROP '\n'TABLE a'; END $$;
 CASES
 while IFS= read -r q; do
   dx_sql "$q"; dx_t "clean: $q" "$([ "$dx_rc" -eq 0 ] && [ -z "$dx_out" ]; echo $?)"
@@ -7202,6 +7206,12 @@ DO $$ BEGIN CREATE TRIGGER t AFTER INSERT ON a EXECUTE PROCEDURE f(); GRANT EXEC
 DO $$ BEGIN EXECUTE format('REVOKE ALL ON TABLE a FROM %I', r); EXECUTE format('SELECT %1$L, 5 %% 2', r) INTO x; END $$;
 CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1'; SELECT f();
 CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'DELETE FROM a'; GRANT EXECUTE ON FUNCTION f() TO bob; CREATE TRIGGER t AFTER INSERT ON a EXECUTE FUNCTION f();
+CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'DELETE FROM a'; ALTER FUNCTION public.f() OWNER TO bob; DROP FUNCTION f();
+CREATE FUNCTION f() RETURNS void LANGUAGE plpython3u AS $$x = 'it\\'s'$$;
+CREATE POLICY p ON a FOR DELETE TO bob USING (b IN (SELECT c FROM d));
+DO $$ BEGIN PERFORM 1 FROM a FOR UPDATE; EXECUTE format('GRANT SELECT ON %I.%I TO %I, %I', s, t, r, q); END $$;
+SELECT cron.schedule('n', '*/5 * * * *', 'SELECT 1');
+INSERT INTO a VALUES (1) ON CONFLICT (b) DO NOTHING;
 CASES
 while IFS= read -r q; do
   dx_sql "$q"; dx_t "cannot tell: $q" "$([ "$dx_rc" -eq 2 ]; echo $?)"
@@ -7216,6 +7226,22 @@ DO $$ BEGIN EXECUTE format('SELECT ' || q, t); END $$;
 DO $$ BEGIN EXECUTE format(q, t); END $$;
 CREATE FUNCTION s.f() RETURNS void LANGUAGE sql AS 'DELETE FROM a'; SELECT s.f();
 CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'DELETE FROM a'; DO $$ BEGIN PERFORM f(); END $$;
+CREATE FUNCTION g() RETURNS void LANGUAGE sql AS 'DELETE FROM a'; CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'SELECT g()'; SELECT f();
+CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'SELECT g()'; CREATE FUNCTION g() RETURNS void LANGUAGE sql AS 'DELETE FROM a'; SELECT f();
+CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'DELETE FROM a RETURNING 1'; CREATE TABLE x AS SELECT f();
+CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'DELETE FROM a RETURNING 1'; ALTER TABLE a ADD c int DEFAULT f();
+DO $$ BEGIN CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'DELETE FROM a'; PERFORM f(); END $$;
+CREATE FUNCTION f() RETURNS void LANGUAGE plperl AS $$ spi_exec_query("DELETE FROM a"); $$; SELECT f();
+CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'DELETE '\n'FROM a'; SELECT f();
+SELECT lo_unlink(1);
+SELECT cron.schedule('n', '0 0 * * *', 'DELETE FROM a');
+DO U&'BEGIN DELETE FROM a; END';
+ALTER TABLE a ALTER COLUMN U&"c" TYPE text;
+DO $$ DECLARE procedure text := 'DROP TABLE a'; BEGIN EXECUTE procedure; END $$;
+DO $$ BEGIN EXECUTE format('%I TABLE a', 'drop'); END $$;
+DO $$ BEGIN EXECUTE format('ALTER TABLE a ADD b int, %I c', 'drop'); END $$;
+DO $$ BEGIN EXECUTE format('DO %L', 'BEGIN DELETE FROM a; END'); END $$;
+SET standard_conforming_strings = off; SELECT 'a\\''; DROP TABLE a; --';
 DO $$ BEGIN EXECUTE 'DROP TABLE ' || t; END $$;
 DO $$ BEGIN EXECUTE q; END $$;
 DO LANGUAGE plpython3u $$ pass $$;
@@ -7224,7 +7250,7 @@ SELECT 'x\\'; SELECT 1;
 \\i other.sql
 CASES
 dx_sql 'SELECT 1;\n\nDROP\nTABLE a;\nSELECT 2; TRUNCATE b;'
-dx_t "one line per statement, with its line" "$([ "$dx_out" = "$DXB/q.sql:3: DROP TABLE"$'\n'"$DXB/q.sql:5: TRUNCATE" ]; echo $?)"
+dx_t "one line per statement, with its line" "$([[ "$dx_out" == "$DXB/q.sql:3: DROP TABLE"$'\n'"$DXB/q.sql:5: TRUNCATE"$'\n'"key: "* ]]; echo $?)"
 dx_out="$(bash "$DX" sql "$DXB/none.sql" 2>&1)"; dx_rc=$?; dx_t "an unreadable file is 2" "$([ "$dx_rc" -eq 2 ]; echo $?)"
 printf 'D\0R\0O\0P\0' > "$DXB/u.sql"; dx_out="$(bash "$DX" sql "$DXB/u.sql" 2>&1)"; dx_rc=$?; dx_t "a UTF-16 file is 2" "$([ "$dx_rc" -eq 2 ]; echo $?)"
 
@@ -7244,6 +7270,12 @@ echo 'TRUNCATE a;' > "$DXR/new.SQL"; dx_diff "an added .SQL is read" 1 "new.SQL:
 mv "$DXR/old.sql" "$DXR/moved.sql"; dx_diff "a renamed .sql is read" 1 "moved.sql:1: DROP TABLE"
 mkdir "$DXR/d"; echo K=v > "$DXR/d/.env.production"; dx_diff "a real .env file is reported" 1 "d/.env.production"
 mkdir -p "$DXR/db/migrations"; echo x > "$DXR/db/migrations/1.ts"; dx_diff "a migration written in code is 2" 2 "db/migrations/1.ts"
+mkdir -p "$DXR/db/migrate" "$DXR/alembic/versions"; echo x > "$DXR/db/migrate/1.rb"; dx_diff "a Rails migration is 2" 2 "db/migrate/1.rb"
+mkdir -p "$DXR/alembic/versions"; echo x > "$DXR/alembic/versions/1.py"; dx_diff "an Alembic migration is 2" 2 "alembic/versions/1.py"
+echo "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'DELETE FROM a';" > "$DXR/1.sql"; echo 'SELECT f();' > "$DXR/0.sql"; dx_diff "a call to a deleting function of another file is 2" 2 "0.sql: calls F"
+echo 'TRUNCATE a;' > "$DXR/m.sql"; dx_diff "an approval key is printed" 1 "key: "; dxk1="${dx_out##*key: }"
+echo 'TRUNCATE a;' > "$DXR/m.sql"; echo 'SELECT 2;' > "$DXR/n.sql"; dx_diff "a harmless file more" 1 "key: "; dx_t "diff: the key stays when only harmless files change" "$([ "${dx_out##*key: }" = "$dxk1" ]; echo $?)"
+echo 'TRUNCATE b;' > "$DXR/m.sql"; dx_diff "another table" 1 "key: "; dx_t "diff: the key changes with the destructive file" "$([ "${dx_out##*key: }" != "$dxk1" ]; echo $?)"
 ln -s old.sql "$DXR/link.sql"; dx_diff "a .sql symlink is 2" 2 ""
 dx_out="$(bash "$DX" diff "$DXR" "$DXBASE" 0000000000000000000000000000000000000001 2>&1)"; dx_rc=$?; dx_t "diff: an unreadable commit is 2" "$([ "$dx_rc" -eq 2 ]; echo $?)"
 
@@ -7254,13 +7286,15 @@ cm_new() { # cm_new NAME: ship_new with a real repo, a bare origin and a soldier
   dx_git -C "$S/repo" add .gitignore src; dx_git -C "$S/repo" commit -qm base; dx_git -C "$S/repo" push -q origin main
   dx_git clone -q "$S/remote.git" "$S/work"; dx_git -C "$S/work" checkout -q -b feat
   { jq -nc --arg r "$RUNID" --arg d "$S/gone-wt" '{event:"end",lane:"implement",rc:0,flow_run_id:$r,run:"im-1",dir:$d,soldier:"rex"}'
+    jq -nc --arg r "$RUNID" --arg d "$S/gone-wt" --arg h "$(dx_git -C "$S/work" rev-parse HEAD)" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-1",dir:$d,head:$h}'
     jq -nc --arg r "$RUNID" --arg d "$S/gone-wt" '{event:"end",lane:"review",rc:0,flow_run_id:$r,run:"rv-1",dir:$d}'; } > "$S/repo/.charles/dispatches.jsonl"
   echo '[{"filename":"docs/specs/p.md"}]' > "$S/files.json"
 }
-cm_file() { # cm_file PATH TEXT: commit it on the PR branch, publish it as PR 7's head, list it in the PR
+cm_seen() { sed -i "s/\"head\":\"[0-9a-f]*\"/\"head\":\"$CMH\"/" "$S/repo/.charles/dispatches.jsonl"; } # the review graded CMH
+cm_file() { # cm_file PATH TEXT: commit it on the PR branch, publish it as PR 7's head, list it in the PR; reviewed
   mkdir -p "$S/work/$(dirname -- "$1")"; printf '%s\n' "$2" > "$S/work/$1"; dx_git -C "$S/work" add -f "$1"; dx_git -C "$S/work" commit -qm "$1"
   dx_git -C "$S/work" push -q -f origin HEAD:refs/pull/7/head
-  CMH="$(dx_git -C "$S/work" rev-parse HEAD)"; pr_set ".headRefOid=\"$CMH\""; sed "s/ref=abc123/ref=$CMH/g" "$BOX/ship-gh" > "$S/bin/gh"
+  CMH="$(dx_git -C "$S/work" rev-parse HEAD)"; [ -n "${CM_LATE:-}" ] || cm_seen; pr_set ".headRefOid=\"$CMH\""; sed "s/ref=abc123/ref=$CMH/g" "$BOX/ship-gh" > "$S/bin/gh"
   jq --arg f "$1" '. + [{filename:$f}]' "$S/files.json" > "$S/t.json" && mv "$S/t.json" "$S/files.json"
 }
 cm_head() { jq -n --arg c "$(printf '%s\n' "$2" | base64 -w0)" '{type:"file",encoding:"base64",content:$c}' > "$S/contents/${1//\//_}@head"; }
@@ -7297,6 +7331,26 @@ cm_new c9; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.
 cm_file .github/workflows/ci.yml 'run: bash scripts/rel.sh'; cm_head .github/workflows/ci.yml 'run: bash scripts/rel.sh'
 cm_file scripts/rel.sh 'npm publish'; cm_head scripts/rel.sh 'npm publish'
 ship_case "a new script that publishes, run by a changed workflow, still holds" "HOLD: risky path: scripts/rel.sh (CI runs it; deploy step)" 1 "${CM[@]}"
+cm_new c9b; cm_file .github/workflows/ci.yml 'run: bash a.sh'; cm_head .github/workflows/ci.yml 'run: bash a.sh'
+cm_file a.sh 'bash b.sh'; cm_head a.sh 'bash b.sh'; cm_file b.sh 'npm publish'; cm_head b.sh 'npm publish'
+ship_case "a publish line two scripts deep still holds" "HOLD: risky path: b.sh (CI runs it; deploy step)" 1 "${CM[@]}"; cm_nomerge "two deep"
+cm_new l1; cm_file src/app.txt v2; CM_LATE=1 cm_file src/app.txt v3
+ship_case "a commit the review never saw holds" "HOLD: src/app.txt changed after the last review: review again" 1 "${CM[@]}"; cm_nomerge "unreviewed commit"
+cm_new l2; cm_file src/app.txt v2; CM_LATE=1 cm_file docs/specs/p.md signed; ship_case "the plan's sign-off after the review is fine" "MERGE $CMH" 0 "${CM[@]}"
+cm_new l3; cm_file src/app.txt v2; echo m > "$S/repo/main.txt"; dx_git -C "$S/repo" add main.txt; dx_git -C "$S/repo" commit -qm m; dx_git -C "$S/repo" push -q origin main
+dx_git -C "$S/work" fetch -q; dx_git -C "$S/work" merge -q --no-edit origin/main >/dev/null; CM_LATE=1 cm_file docs/specs/p.md signed
+ship_case "a clean merge of the base after the review is fine" "MERGE $CMH" 0 "${CM[@]}"
+cm_new l4; cm_file src/app.txt v2; sed -i 's/,"head":"[0-9a-f]*"//' "$S/repo/.charles/dispatches.jsonl"
+ship_case "a review with no commit on record holds" "HOLD: cannot tell what the last review saw" 1 "${CM[@]}"
+cm_new a1; cm_file db/001.sql 'DELETE FROM t;'; ship_case "a destructive hold prints its key" " [key " 1 "${CM[@]}"; cmk="${SHIP_OUT#*\[key }"; cmk="${cmk%%]*}"
+ship_case "another key does not pass it" "HOLD: destructive: db/001.sql:1: DELETE" 1 "${CM[@]}" --approved "000000000000=yes"; cm_nomerge "wrong key"
+ship_case "his yes to that key passes it" "PASSED: destructive: db/001.sql:1: DELETE (approved: yes delete them)" 0 "${CM[@]}" --approved "$cmk=yes delete them"
+ship_ok "commander: his words are recorded" grep -qF 'passed: destructive: db/001.sql:1: DELETE (approved: yes delete them)' "$RUNMD"
+cm_new a3; cm_file db/001.sql $'DELETE FROM t;\nDROP TABLE u;\nSELECT lo_unlink(1);'
+ship_case "the hold says how many more there are" "HOLD: destructive: db/001.sql:1: DELETE (+2 more) [key " 1 "${CM[@]}"
+cm_new a2; cm_file db/001.sql 'DELETE FROM u;'; ship_case "a yes does not carry over to a changed file" "HOLD: destructive" 1 "${CM[@]}" --approved "$cmk=yes delete them"; cm_nomerge "changed after the yes"
+ship_run_usage() { bash "$REPO_ROOT/scripts/ship.sh" "$S/repo" 7 "$@" >/dev/null 2>&1; [ $? -eq 2 ]; }
+ship_ok "--approved needs --commander and words" bash -c "$(declare -f ship_run_usage); REPO_ROOT='$REPO_ROOT' S='$S'; ship_run_usage --approved $cmk=yes && ship_run_usage --commander x --approved '$cmk= '"
 cm_new c10; cm_file .github/workflows/ci.yml 'run: echo hi'; cm_head .github/workflows/ci.yml 'run: echo hi'
 ship_case "a harmless workflow change passes" "PASSED: risky path: .github/workflows/ci.yml" 0 "${CM[@]}"
 
@@ -7319,14 +7373,14 @@ gl_new() { # gl_new NAME: a repo whose HEAD is on origin's default branch
   printf '.charles/\n' > "$G/r/.gitignore"; echo 'SELECT 1;' > "$G/r/ok.sql"; echo 'DROP TABLE a;' > "$G/r/bad.sql"
   dx_git -C "$G/r" add -A; dx_git -C "$G/r" commit -qm base; dx_git -C "$G/r" push -q origin main
 }
-gl_args() { GLA=(--deploy "${D:-echo deploy >> ../steps}" --check "${C:-echo check >> ../steps}" --undo "${U:-echo undo >> ../steps}" --undo-check "${UC:-true}"); }
+gl_args() { GLA=(--deploy "${GL_D:-echo deploy >> ../steps}" --check "${GL_C:-echo check >> ../steps}" --undo "${GL_U:-echo undo >> ../steps}" --undo-check "${GL_UC:-true}"); }
 gl_run() { gl_args; gl_out="$(CSTACK_GOLIVE_TEST=1 CSTACK_GOLIVE_WAIT=0.05 bash "$GL" "$G/r" "${GLA[@]}" "$@" 2>&1)"; gl_rc=$?; }
 gl_steps() { tr '\n' ' ' 2>/dev/null < "$G/steps"; }
 gl_t() { if [ "$2" -eq 0 ]; then echo "  PASS  golive: $1"; pass=$((pass+1)); else echo "  FAIL  golive: $1 (rc=$gl_rc steps=$(gl_steps)): $gl_out"; fail=$((fail+1)); fi; }
 gl_is() { gl_t "$1" "$([ "$gl_rc" -eq "$2" ] && [[ "$gl_out" == *"$3"* ]] && [ "$(gl_steps)" = "$4" ]; echo $?)"; }
 gl_last() { jq -sc 'map(select(.event == "warcamp" and .action == "golive"))' "$G/r/.charles/dispatches.jsonl"; }
 
-gl_new ok; D='echo SECRET-token-d; echo deploy >> ../steps' gl_run --sql ok.sql
+gl_new ok; GL_D='echo SECRET-token-d; echo deploy >> ../steps' gl_run --sql ok.sql
 gl_is "deploy then check gives LIVE <sha>" 0 "LIVE $(dx_git -C "$G/r" rev-parse HEAD)" "deploy check "
 gl_t "output is in the printed log file" "$(gll="$(sed -n 's/^log: //p' <<<"$gl_out")"; [[ "$gll" == */.charles/golive/* ]] && grep -q SECRET-token-d "$gll"; echo $?)"
 gl_t "one golive event, no command text in the dispatch log" "$([ "$(gl_last | jq length)" = 1 ] && [[ "$(gl_last | jq -r '.[0].result')" == "LIVE "* ]] && ! grep -q SECRET "$G/r/.charles/dispatches.jsonl"; echo $?)"
@@ -7335,12 +7389,15 @@ gl_new off; dx_git -C "$G/r" commit -q --allow-empty -m local; gl_run; gl_is "an
 gl_new old; dx_git -C "$G/r" commit -q --allow-empty -m newer; dx_git -C "$G/r" push -q origin main; dx_git -C "$G/r" checkout -q --detach HEAD~1
 gl_run; gl_is "an older commit of the default branch is refused" 1 "REFUSED: origin's main has newer commits" ""
 gl_new sql; gl_run --sql ok.sql --sql bad.sql; gl_is "a destructive --sql file is refused" 1 "REFUSED: destructive: bad.sql:1: DROP TABLE" ""
+glk="${gl_out#*\[key }"; glk="${glk%%]*}"; gl_run --sql ok.sql --sql bad.sql --approved "$glk=yes drop it"; gl_is "his yes to that key goes live" 0 "LIVE " "deploy check "
+gl_t "his words are in the event" "$([ "$(gl_last | jq -r '.[-1].approved')" = "$glk=yes drop it" ]; echo $?)"; rm -f "$G/steps"
 gl_run --sql none.sql; gl_is "an unreadable --sql file is refused" 1 "REFUSED: cannot tell" ""
-gl_new uc; UC=false gl_run; gl_is "a failing --undo-check is refused" 1 "REFUSED: --undo-check failed" ""
-gl_new df; D='echo deploy >> ../steps; false' gl_run; gl_is "a failed deploy is undone" 1 "ROLLED BACK: deploy" "deploy undo "
-gl_new cf; C='echo check >> ../steps; false' gl_run; gl_is "a check that fails 3 times is undone" 1 "ROLLED BACK: check" "deploy check check check undo "
-gl_new cr; C='echo check >> ../steps; [ $(grep -c check ../steps) -ge 3 ]' gl_run; gl_is "a check that passes on the third try is LIVE" 0 "LIVE " "deploy check check check "
-gl_new uf; D=false U='echo undo >> ../steps; false' gl_run; gl_is "a failed undo says so" 1 "UNDO FAILED: deploy" "undo "
+gl_new uc; GL_UC=false gl_run; gl_is "a failing --undo-check is refused" 1 "REFUSED: --undo-check failed" ""
+gl_new df; GL_D='echo deploy >> ../steps; false' gl_run; gl_is "a failed deploy is undone" 1 "ROLLED BACK: deploy" "deploy undo "
+gl_new cf; GL_C='echo check >> ../steps; false' gl_run; gl_is "a check that fails 3 times is undone" 1 "ROLLED BACK: check" "deploy check check check undo "
+gl_new cr; GL_C='echo check >> ../steps; [ $(grep -c check ../steps) -ge 3 ]' gl_run; gl_is "a check that passes on the third try is LIVE" 0 "LIVE " "deploy check check check "
+gl_new hang; CSTACK_GOLIVE_MAX=0.3 GL_C='echo check >> ../steps; sleep 60' gl_run; gl_is "a check that hangs is undone" 1 "ROLLED BACK: check" "deploy check check check undo "
+gl_new uf; GL_D=false GL_U='echo undo >> ../steps; false' gl_run; gl_is "a failed undo says so" 1 "UNDO FAILED: deploy" "undo "
 gl_t "the failed undo is the logged result" "$([ "$(gl_last | jq -r '.[0].result')" = "UNDO FAILED: deploy" ]; echo $?)"
 gl_run_usage() { bash "$GL" "$G/r" --deploy true >/dev/null 2>&1; [ $? -eq 2 ]; }
 gl_t "a missing option is a usage error" "$(gl_run_usage; echo $?)"
@@ -7348,12 +7405,12 @@ gl_t "a missing option is a usage error" "$(gl_run_usage; echo $?)"
 gl_wait() { local _; for _ in $(seq 200); do [ -e "$1" ] && return 0; sleep 0.05; done; return 1; }
 gl_bg() { gl_args; CSTACK_GOLIVE_TEST=1 CSTACK_GOLIVE_WAIT=0.05 bash "$GL" "$G/r" "${GLA[@]}" > "$G/out" 2>&1 & GLP=$!; }
 gl_end() { wait "$GLP"; gl_rc=$?; gl_out="$(cat "$G/out")"; }
-gl_new sig; D='echo deploy >> ../steps; touch ../started; while [ ! -e ../release ]; do sleep 0.05; done; echo late >> ../steps' \
-  U='echo undo >> ../steps; touch ../undoing; sleep 0.5; echo undone >> ../steps' gl_bg
+gl_new sig; GL_D='echo deploy >> ../steps; touch ../started; while [ ! -e ../release ]; do sleep 0.05; done; echo late >> ../steps' \
+  GL_U='echo undo >> ../steps; touch ../undoing; sleep 0.5; echo undone >> ../steps' gl_bg
 gl_wait "$G/started"; gl_run; gl_t "a second run in the same repo is refused" "$([ "$gl_rc" -eq 1 ] && [[ "$gl_out" == *"REFUSED: another golive"* ]]; echo $?)"
 kill -TERM "$GLP"; gl_wait "$G/undoing"; kill -TERM "$GLP"; kill -INT "$GLP"; kill -HUP "$GLP"; gl_end; touch "$G/release"; sleep 0.2
 gl_is "a signal stops the deploy and undoes once; signals during undo do not cut it off" 1 "ROLLED BACK: deploy" "deploy undo undone "
-gl_new sigc; C='echo check >> ../steps; touch ../started; while :; do sleep 0.05; done' gl_bg
+gl_new sigc; GL_C='echo check >> ../steps; touch ../started; while :; do sleep 0.05; done' gl_bg
 gl_wait "$G/started"; kill -INT -- "$GLP" 2>/dev/null; kill -TERM "$GLP"; gl_end
 gl_is "a signal during check also undoes" 1 "ROLLED BACK: check" "deploy check undo "
 
@@ -8404,7 +8461,11 @@ wn_new() { # wn_new NAME: wc_new's repo, one commit, the plan bound in the run, 
   wc_new "wn-$1" sergeant; cp "$WC/gh-next" "$W/bin/gh"; chmod +x "$W/bin/gh"
   wc_commit src/api.txt; sed -i "s|^- flow: feature|- flow: feature\n- spec: $W/wt/docs/specs/p.md|" "$W/proj/.charles/runs/r1/RUN.md"
 }
-wn_next() { wc_out="$(env WARCAMP_HOME="$W/wh" WARCAMP_GH_TIMEOUT=2 PATH="$W/bin:$PATH" bash "$WCS" next "${1-$W/wt}" 2>&1)"; wc_rc=$?; }
+wn_seen() { # as codex-run logs it: the commit each review started from, where a test gave none
+  local f="$W/proj/.charles/dispatches.jsonl"
+  jq -c --arg h "$(wc_head)" 'if .event == "start" and .lane == "review" then .head //= $h else . end' "$f" > "$W/seen" 2>/dev/null && ! cmp -s "$W/seen" "$f" && cat "$W/seen" > "$f"
+}
+wn_next() { wn_seen; wc_out="$(env WARCAMP_HOME="$W/wh" WARCAMP_GH_TIMEOUT=2 PATH="$W/bin:$PATH" bash "$WCS" next "${1-$W/wt}" 2>&1)"; wc_rc=$?; }
 wn_has() { # wn_has LABEL TEXT...: next succeeds and prints every TEXT
   local label="$1" t rc=0; shift; wn_next
   [ "$wc_rc" -eq 0 ] || rc=1; for t in "$@"; do [[ "$wc_out" == *"$t"* ]] || rc=1; done; wc_t "next: $label" "$rc"
@@ -8437,6 +8498,7 @@ wn_new dirty; echo x > "$W/wt/new.txt"; wn_has "uncommitted work" "uncommitted w
 wn_new noreview; wn_drop '/"lane":"review"/d'
 wn_has "never reviewed: reviewer headers and the run" "never reviewed" "cstack:claude-reviewer" "charles-dir: $W/wt" "charles-plan: $W/wt/docs/specs/p.md" "charles-base: origin/main" "r1"
 rm -r "$W/proj/.charles/runs/r1"; wn_has "with no run, init comes first" "never reviewed  (review rounds: 0)" "run-state.sh init $W/wt fast-flow"
+wn_new late; wn_seen; echo z > "$W/wt/late.txt"; sl_git -C "$W/wt" add late.txt; sl_git -C "$W/wt" commit -qm late; wn_has "a commit after the last review" "late.txt changed after the last review" "charles-dir: $W/wt"
 wn_new after; wc_add end implement im2 r1 '{soldier:"rex",rc:0}'; wn_has "soldier work after the last review" "soldier work after the last review" "charles-dir: $W/wt"
 wn_new running; wc_add start review rv2 r1 "{ts:\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"; wn_has "a review with no end is running" "review running"
 wn_new unrec; wc_add start review rv2 r1; wc_add end review rv2 r1 '{rc:0}'; wn_has "a finished review nobody recorded" "a finished review is not recorded" "CHARLES_RUN=r1 bash" "phase $W/wt review"
@@ -8462,6 +8524,10 @@ printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; wn_next
 [ "$wc_rc" -eq 0 ] && [ "$wc_out" = "Rules $wn_ver $wn_sha"$'\n'"no open pieces" ]; wc_t "next: merged and closed is no piece" $?
 
 # the outcome `run-state.sh close` appends to the plan is not uncommitted work; any other edit is
+for wnc in "" "## Outcome"; do
+  wn_new "cut$wnc"; wn_start 2026-01-01T00:09:00Z; wn_pr MERGED "$(wc_head)"; [ -z "$wnc" ] || printf '\n%s\n\ndone\n' "$wnc" >> "$W/proj/.charles/runs/r1/RUN.md"
+  if [ -n "$wnc" ]; then wn_has "a lane cut off after the merge, run closed: nothing open" "no open pieces"; else wn_has "a lane cut off after the merge, run open: close it" "merged (#7), run still open"; fi
+done
 wn_new outcome; mkdir -p "$W/wt/docs/specs"; printf '# plan\n' > "$W/wt/docs/specs/p.md"; sl_git -C "$W/wt" add -A; sl_git -C "$W/wt" commit -qm plan; wn_pr MERGED "$(wc_head)"
 printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; printf '\n## Run outcome \xe2\x80\x94 2026-01-02\n\nmerged\n' >> "$W/wt/docs/specs/p.md"
 wn_has "a closed run's outcome left in the plan is no piece" "no open pieces"

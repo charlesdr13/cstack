@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # ship.sh — merge a PR when a mechanical gate passes, else stop with one line.
 #
-#   ship.sh <repo-dir> <pr> [--run ID] [--timeout SECS] [--check] [--commander REASON [--skip-check NAME]...]
+#   ship.sh <repo-dir> <pr> [--run ID] [--timeout SECS] [--check] [--commander REASON [--skip-check NAME]... [--approved KEY=WORDS]]
 #
 # --commander passes the risky-path and merge-deploys holds for soldiers' work that destroys no data;
-# with it, --skip-check lets a failed commit status (never a check run) of that name pass.
+# with it, --skip-check lets a failed commit status (never a check run) of that name pass, and --approved
+# passes a destructive hold after Charles's yes: KEY is the one that hold printed, WORDS are his.
 #
 # Prints `MERGE <sha>` (`WOULD MERGE <sha>` under --check) and exits 0, or
 # `HOLD: <condition>` and exits 1. Exit 2 is a usage error. Needs gh and jq.
@@ -15,7 +16,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && p
 RSH="$SCRIPT_DIR/run-state.sh"
 . "$SCRIPT_DIR/automerge-cfg.sh"
 
-REPO_DIR=""; PR=""; RUN_ARG=""; TIMEOUT=1800; CHECK=0; HOLD_NOWRITE=0; COMMANDER=""; SKIPS=(); PASSED=(); GATE=""; CI_SKIPPED=()
+REPO_DIR=""; PR=""; RUN_ARG=""; TIMEOUT=1800; CHECK=0; HOLD_NOWRITE=0; COMMANDER=""; SKIPS=(); APPROVED=""; PASSED=(); GATE=""; CI_SKIPPED=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --run) [ $# -ge 2 ] || { echo "ship.sh: --run needs an id" >&2; exit 2; }; RUN_ARG="$2"; shift 2 ;;
@@ -23,10 +24,12 @@ while [ $# -gt 0 ]; do
     --check) CHECK=1; shift ;;
     --commander) [ $# -ge 2 ] || { echo "ship.sh: --commander needs a reason" >&2; exit 2; }; COMMANDER="${2//[$'\n\r']/ }"; [ -n "${COMMANDER//[[:space:]]/}" ] || COMMANDER=""; shift 2 ;;
     --skip-check) [ $# -ge 2 ] || { echo "ship.sh: --skip-check needs a name" >&2; exit 2; }; SKIPS+=("$2"); shift 2 ;;
+    --approved) [ $# -ge 2 ] && [[ "$2" =~ ^[0-9a-f]{12}=.*[^[:space:]] ]] || { echo "ship.sh: --approved needs <key>=<his words>" >&2; exit 2; }; APPROVED="${2//[$'\n\r']/ }"; shift 2 ;;
     -*) echo "ship.sh: unknown option '$1'" >&2; exit 2 ;;
     *) if [ -z "$REPO_DIR" ]; then REPO_DIR="$1"; elif [ -z "$PR" ]; then PR="$1"; else echo "ship.sh: extra argument '$1'" >&2; exit 2; fi; shift ;;
   esac
 done
+[ -z "$APPROVED" ] || [ -n "$COMMANDER" ] || { echo "ship.sh: --approved needs --commander" >&2; exit 2; }
 [ -d "$REPO_DIR" ] && [ -n "$PR" ] || { echo "usage: ship.sh <repo-dir> <pr> [--run ID] [--timeout SECS] [--check]" >&2; exit 2; }
 case "$TIMEOUT" in ''|*[!0-9]*) echo "ship.sh: --timeout must be whole seconds" >&2; exit 2 ;; esac
 command -v jq >/dev/null 2>&1 || { echo "ship.sh: jq is required" >&2; exit 2; }
@@ -65,7 +68,7 @@ have_commit() { # $1 sha, $2 ref that carries it
   cg cat-file -e "$1^{commit}" 2>/dev/null
 }
 commander_gate() { # on the exact head that would be merged; holds, else sets GATE
-  local head base out rc
+  local head base out rc key why seen
   # soldier work: a finished soldier implement lane in the folder this run's last review graded, before it
   jq -enR --arg r "$RUN" '[inputs | fromjson? | select(type == "object")] as $E
     | ([$E[] | .event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r] | rindex(true)) as $z
@@ -75,12 +78,20 @@ commander_gate() { # on the exact head that would be merged; holds, else sets GA
   head="$(jf .headRefOid)"
   base="$(cg ls-remote origin "refs/heads/$BASE" 2>/dev/null | awk 'NR == 1 { print $1 }')"
   { have_commit "$base" "refs/heads/$BASE" && have_commit "$head" "refs/pull/$NUM/head"; } || hold "cannot tell if it is destructive"
-  out="$(bash "$SCRIPT_DIR/destructive.sh" diff "$REPO_DIR" "$base" "$head" </dev/null 2>/dev/null)"; rc=$?
-  case "$rc" in
-    0) GATE=1 ;;
-    1) hold "destructive: $(head -n 1 <<<"$out")" ;;
-    *) hold "cannot tell if it is destructive" ;;
-  esac
+  # what merges is what the review saw
+  seen="$(jq -nrR --arg r "$RUN" '[inputs | fromjson? | select(type == "object" and .lane == "review")] as $E
+    | ([$E[] | select(.event == "end" and .rc == 0 and .flow_run_id == $r)] | last | .run) as $v
+    | [$E[] | select(.event == "start" and .run == $v) | .head // empty] | last // ""' "$DIR/.charles/dispatches.jsonl" 2>/dev/null)"
+  have_commit "$seen" "refs/pull/$NUM/head" && why="$(charles_unreviewed "$REPO_DIR" "$seen" "$head" "$base" "$PLAN_REL")" \
+    || hold "cannot tell what the last review saw: review again"
+  [ -z "$why" ] || hold "$(head -n 1 <<<"$why") changed after the last review: review again"
+  out="$(bash "$SCRIPT_DIR/destructive.sh" diff "$REPO_DIR" "$base" "$head" </dev/null 2>&1)"; rc=$?
+  GATE=1
+  [ "$rc" -ne 0 ] || return 0
+  why="$(charles_destroys "$rc" "$out")"
+  key="$(sed -n 's/^key: //p' <<<"$out")"
+  [ -n "$key" ] && [ "$key" = "${APPROVED%%=*}" ] || hold "$why${key:+ [key $key]}"
+  PASSED+=("$why (approved: ${APPROVED#*=})")
 }
 pass_or_hold() { # the two holds a commander may pass
   [ -n "$COMMANDER" ] || hold "$1"
@@ -280,7 +291,7 @@ check_run() { # R8 second half
   [ -n "$pend" ] && grep -qvE '\*\* — merge [^ ]+\? held:' <<<"$pend" && hold "open item: PENDING-DECISION"
 }
 
-FILES=""
+FILES=""; PLAN_REL=""
 check_plan() { # R9
   local spec f hit="" sp reason rel root
   spec="$(sed -n 's/^- spec: //p' "$RUNMD" | head -1)"
@@ -295,6 +306,7 @@ check_plan() { # R9
   fi
   jq -e --arg r "$rel" 'any(.[]; .filename == $r)' >/dev/null 2>&1 <<<"$FILES" && hit=1
   [ -n "$hit" ] || hold "PR is not this run's"
+  PLAN_REL="$rel"
   # the PR's copy, not a local one: a run root can hold an older plan than the worktree the PR carries
   base_read "$rel" "$(jf .headRefOid)" || hold "cannot read plan $spec"
   reason="$(awk '/^```/ { f = !f; next } !f && /^merge: hold/ { sub(/^merge: hold[[:space:]:,-]*/, ""); print "H " $0; exit }' <<<"$BF")"
@@ -363,6 +375,7 @@ check_workflows_and_paths() { # R6 + R7
       fi
     done <<<"$INVOKED"
   done < <(jq -r '.[] | .filename, (.previous_filename // empty)' <<<"$FILES")
+  [ -z "$COMMANDER" ] || [ -n "$GATE" ] || commander_gate
   [ "${#PASSED[@]}" -eq 0 ] || commander_deploy_lines
   # R7
   glob_match "$REPO" < <(am_arr deploy_ok <"$CFG") && deploy_ok=1
@@ -386,27 +399,33 @@ check_workflows_and_paths() { # R6 + R7
 # With a risky path passed, a deploy or publish line the PR adds to a workflow or a file CI runs still holds,
 # including what only the PR's own workflows run.
 commander_deploy_lines() {
-  local head changed named="" f old new
+  local head changed f new cand n=0 queue=()
   head="$(jf .headRefOid)"
   changed="$(jq -r '.[].filename' <<<"$FILES")"
   awk -F/ '{ p = $1; for (i = 2; i <= NF; i++) { print p; p = p "/" $i } }' <<<"$changed" >> "$TMPD/trees"
-  while IFS= read -r f; do
-    [[ "$f" =~ ^\.github/(workflows|actions)/ ]] || continue
-    base_read "$f" "$head" || continue
-    named+=$'\n'"$(named_paths <<<"$BF")"
-  done <<<"$changed"
+  # from each changed file CI runs, follow the scripts it names, however deep
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    old=""
-    if grep -qxF -e "$f" <<<"$changed"; then
-      if ! [[ "$f" =~ ^\.github/(workflows|actions)/ ]] && ! grep -qxF -e "$f" <<<"$INVOKED"$'\n'"$named"; then continue; fi
-      ! base_read "$f" || old="$BF"
-    elif grep -qxF -e "$f" <<<"$INVOKED"; then continue # CI ran it already and the PR leaves it alone
+    if [[ "$f" =~ ^\.github/(workflows|actions)/ ]] || grep -qxF -e "$f" <<<"$INVOKED"; then queue+=("$f"); fi
+  done <<<"$changed"
+  while [ "$n" -lt "${#queue[@]}" ]; do
+    f="${queue[n]}"; n=$((n+1))
+    [ "$n" -le 150 ] || hold "CI runs too many files to read"
+    base_read "$f" "$head" || continue # gone in the PR; base_read holds when it cannot read
+    new="$(grep -iE "$DEPLOY_RE" <<<"$BF" | sort)"
+    # any file can run another; past the changed ones, only a script's own names are followed
+    if grep -qxF -e "$f" <<<"$changed" || [[ "${f##*/}" != *.* || "$f" =~ (\.(sh|bash|ya?ml|mk)|/package\.json|^package\.json)$ ]]; then
+      while IFS= read -r cand; do
+        [ -n "$cand" ] || continue
+        # CI ran it already and the PR leaves it alone
+        if ! grep -qxF -e "$cand" <<<"$changed" && grep -qxF -e "$cand" <<<"$INVOKED"; then continue; fi
+        [[ $'\n'"$(printf '%s\n' "${queue[@]}")"$'\n' == *$'\n'"$cand"$'\n'* ]] || queue+=("$cand")
+      done < <(named_paths <<<"$BF")
     fi
-    base_read "$f" "$head" || continue
-    new="$(comm -23 <(grep -iE "$DEPLOY_RE" <<<"$BF" | sort) <(grep -iE "$DEPLOY_RE" <<<"$old" | sort))"
+    [ -n "$new" ] || continue
+    if grep -qxF -e "$f" <<<"$changed" && base_read "$f"; then new="$(comm -23 <(printf '%s\n' "$new") <(grep -iE "$DEPLOY_RE" <<<"$BF" | sort))"; fi
     [ -z "$new" ] || hold "risky path: $f (CI runs it; deploy step)"
-  done < <(printf '%s\n%s\n' "$changed" "$named" | awk '!seen[$0]++')
+  done
 }
 
 cheap_checks() {

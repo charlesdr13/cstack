@@ -33,7 +33,7 @@ mkdir "$TMP/.charles"; EV="$TMP/.charles/dispatches.jsonl"; : > "$EV"
 [ ! -d "$ROOT/.charles" ] || [ -x "$ROOT/.charles" ] || cannot "cannot read $ROOT/.charles"
 if [ -e "$LOG" ]; then
   timeout 20 jq -cR 'fromjson? | select(type == "object" and (.lane == "implement" or .lane == "review") and (.event == "start" or .event == "end"))
-    | {event, lane, run, dir, branch, ts, rc, soldier, flow_run_id}' "$LOG" > "$EV" 2>"$TMP/err" \
+    | {event, lane, run, dir, branch, ts, rc, soldier, flow_run_id, head}' "$LOG" > "$EV" 2>"$TMP/err" \
     || cannot "cannot read $LOG ($(head -n 1 "$TMP/err"))"
 fi
 while IFS= read -r d; do printf '%s\t%s\n' "$(realpath -m -- "$d")" "$d"; done \
@@ -85,7 +85,7 @@ charles-base: $DEF"
 
 piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
   W="$1"; BRANCH="$2"; HEAD="$3"; SOLD="?"; ROUNDS="?"; RUN=""; CLOSED=0
-  local facts TURN DEAD RRUN RBRANCH RSTATE AFTER
+  local facts TURN DEAD RRUN RBRANCH RHEAD RSTATE AFTER
   facts="$(jq -rs --argjson d "$4" '
     def soldier: .lane == "implement" and (.soldier // "") != "";
     def recent: (now - (.ts | fromdateiso8601? // 0)) <= 7200;
@@ -96,7 +96,7 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
     | ($L | map(.event == "start" and .lane == "review" and (.flow_run_id // "") != "") | rindex(true)) as $z
     | (if $z == null then {} else $L[$z] end) as $v
     | [$all[] | select(.event == "end" and .lane == "review" and $z != null and .run == $v.run)] as $ve
-    | @sh "SOLD=\([$S[].soldier] | unique | join(",")) TURN=\(if any($S[]; unended and recent) then "working" elif ($S | last | unended) then "stopped" else "" end) DEAD=\(if any($S[]; unended) then 1 else 0 end) RRUN=\($v.flow_run_id // "") RBRANCH=\($v.branch // "") RSTATE=\(if $z == null then "none" elif any($ve[]; .rc == 0) then "done" elif ($ve | length) > 0 then "failed" elif ($v | recent) then "running" else "stopped" end) AFTER=\(if $z != null and any($L[$z + 1:][]; soldier and .event == "end" and ((.rc // 143) | . == 0 or . >= 125)) then 1 else 0 end)"
+    | @sh "SOLD=\([$S[].soldier] | unique | join(",")) TURN=\(if any($S[]; unended and recent) then "working" elif ($S | last | unended) then "stopped" else "" end) DEAD=\(if any($S[]; unended) then 1 else 0 end) RRUN=\($v.flow_run_id // "") RBRANCH=\($v.branch // "") RHEAD=\($v.head // "") RSTATE=\(if $z == null then "none" elif any($ve[]; .rc == 0) then "done" elif ($ve | length) > 0 then "failed" elif ($v | recent) then "running" else "stopped" end) AFTER=\(if $z != null and any($L[$z + 1:][]; soldier and .event == "end" and ((.rc // 143) | . == 0 or . >= 125)) then 1 else 0 end)"
     ' "$EV")" || say "cannot read its lane records"
   eval "$facts"
 
@@ -118,15 +118,13 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
   fi
 
   # ---- the folder ----
-  case "$TURN" in
-    working) say "soldier working" "wait for $SOLD: call t3_thread_wait on its thread" ;;
-    stopped) say "soldier stopped without a result" "read what it left (git -C $(printf %q "$W") diff), then give the piece to a soldier in a new worktree: warcamp push refuses a folder with a lane that never ended" ;;
-  esac
+  [ "$TURN" != working ] || say "soldier working" "wait for $SOLD: call t3_thread_wait on its thread"
+  stopped() { [ "$TURN" != stopped ] || say "soldier stopped without a result" "read what it left (git -C $(printf %q "$W") diff), then give the piece to a soldier in a new worktree: warcamp push refuses a folder with a lane that never ended"; }
   local q status; q="$(printf %q "$W")"
   [ -d "$W" ] && [ -x "$W" ] || say "cannot read the folder $W: it is gone or closed to you"
   status="$(g -C "$W" status --porcelain --untracked-files=all -- . ':(exclude).charles' 2>&1)" \
     || say "cannot read git status: $(head -n 1 <<<"${status:-timed out}")"
-  [ -z "$status" ] || outcome_only "$W" "$status" || say "uncommitted work" "check it: git -C $q status && git -C $q diff HEAD; then: git -C $q add -A && git -C $q reset -q -- .charles && git -C $q commit -m \"$SOLD: $BRANCH\""
+  [ -z "$status" ] || outcome_only "$W" "$status" || { stopped; false; } || say "uncommitted work" "check it: git -C $q status && git -C $q diff HEAD; then: git -C $q add -A && git -C $q reset -q -- .charles && git -C $q commit -m \"$SOLD: $BRANCH\""
 
   # ---- GitHub ----
   [ -n "$DEF" ] || say "cannot tell the default branch: no origin/HEAD, origin/main or origin/master here"
@@ -157,9 +155,12 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
   fi
   if [ -z "$open" ] && g -C "$W" merge-base --is-ancestor "$HEAD" "$DEF"; then
     [ "$CLOSED" = 0 ] || exit 0
+    stopped
     [ "$reviewed" = 0 ] || [ "$AFTER" = 1 ] || merged_next "merged into $DEF"
     say "no commits beyond $DEF" "send the piece to $SOLD (j5_send_message), or remove the worktree if it is not wanted"
   fi
+
+  stopped
 
   # ---- the review ----
   [ "$reviewed" = 1 ] || review_next "never reviewed"
@@ -168,7 +169,10 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
     failed|stopped) review_next "never reviewed (the last review $RSTATE)" ;;
   esac
   [ "$AFTER" = 0 ] || review_next "soldier work after the last review"
-  local n why
+  local n why late plan
+  plan="$(sed -n 's/^- spec: //p' "$runmd" | head -n 1)"; plan="${plan#"$W"/}"; plan="${plan#"$ROOT"/}"
+  late="$(charles_unreviewed "$W" "$RHEAD" "$HEAD" "$DEF" "${plan#./}")" || review_next "cannot tell what the last review saw"
+  [ -z "$late" ] || review_next "$(head -n 1 <<<"$late") changed after the last review"
   n="$(jq -r --arg r "$RUN" 'select(.event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r) | .run' "$EV" | sort -u | wc -l)"
   [ "$n" -le "$ROUNDS" ] || say "a finished review is not recorded" "run the Repro of each Critical or Required finding, then: CHARLES_RUN=$RUN bash $(printf %q "$SCRIPT_DIR")/run-state.sh phase $q review \"<n> proven, <m> dropped; open: <k>\""
   if ! why="$(charles_review_passed "$runmd" "$TMP" "$RUN")"; then
@@ -187,7 +191,7 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
   ship="bash $(printf %q "$SCRIPT_DIR")/ship.sh $(printf %q "$ROOT") $open --run $RUN --commander \"<why a revert puts everything back>\""
   [ "$CLOSED" = 0 ] || ship="bash $(printf %q "$SCRIPT_DIR")/run-state.sh reopen $(printf %q "$ROOT") --run $RUN, then $ship"
   case "$checks" in
-    none) say "pull request #$open open, no checks yet" "wait a minute, then warcamp next again" ;;
+    none) say "pull request #$open open, no checks yet" "wait a minute, then warcamp next again; if it stays, this repo runs no tests on GitHub and ship.sh will not merge it: tell Charles" ;;
     running) say "pull request #$open open, checks running" "$watch" ;;
     failed) say "pull request #$open open, checks failed ($failed)" "cd $q && gh pr checks $open, and send the failure to $SOLD; a red status that is not the repo's own tests: $ship --skip-check <name>" ;;
     passed) say "pull request #$open open, checks passed" "$ship" ;;

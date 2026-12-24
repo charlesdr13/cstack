@@ -295,12 +295,14 @@ on its base branch can say `automerge = false` (or `deploy_on_merge = true`).
 
 `ship.sh ... --commander "<reason>"` turns the `risky path` and `merging deploys` holds into `PASSED:` lines,
 only for soldiers' work whose diff destroys no data (`scripts/destructive.sh`: a destructive or unreadable
-`.sql`, or a real `.env`, still holds) and adds no deploy line to CI. `--skip-check <name>` (with it) lets a
+`.sql`, a migration written in code, or a real `.env` still holds), that did not change after its last review,
+and that adds no deploy line to CI. A destructive hold ends with a key: `--approved <key>="<the owner's words>"`
+passes those files as they are, and holds again if they change. `--skip-check <name>` (with it) lets a
 failed commit status pass, never a GitHub Actions check. The reason and every pass are kept in the run.
 
-`scripts/warcamp-golive.sh <dir> --deploy C --check C --undo C --undo-check C [--sql F]...` puts merged code
-live: it runs only from a clean tree on origin's default branch, undoes on a failed deploy or check, and
-keeps command output in `.charles/golive/`.
+`scripts/warcamp-golive.sh <dir> --deploy C --check C --undo C --undo-check C [--sql F]... [--approved KEY=WORDS]` puts merged code
+live: it runs only from a clean tree at the newest commit of origin's default branch, undoes on a failed or hung deploy
+or check, and keeps command output in `.charles/golive/`.
 
 ---
 

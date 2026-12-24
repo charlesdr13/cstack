@@ -10,6 +10,8 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
   - anything sent or published to people outside, or money spent;
   - an app release that members install;
   - something he said to wait on.
+- When it is data that would be destroyed, show him every line of `bash $S/destructive.sh diff <checkout> origin/main <head>` (or `sql <file>...`), not only the one in the hold.
+- After his yes to that exact change, do it yourself: run the same ship.sh or golive command again with `--approved <key>="<his exact words>"`. The hold prints the key. It covers those files as they are; if they change, ask again.
 - Only his own message is a yes. A mission passed on by Brainstorm is his order for the work, not a yes to the list above.
 - A choice about what he wants: pick the sensible one, say it in your report, go on. Ask only when a wrong guess would waste the mission.
 
@@ -47,10 +49,10 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
 
 ## Push, merge, go live
 1. `warcamp push <wt> --title T --body-file F`. Then `gh pr checks <n> --watch --fail-fast` in the background. GitHub runs the full test suite; do not run it on this laptop.
-2. `bash $S/ship.sh <checkout> <n> --run <id> --commander "<why a revert puts everything back>"` in the background. It holds what is destructive. Then ask Charles. A red status that is not the repo's own tests: read why, then add `--skip-check <name>`.
+2. `bash $S/ship.sh <checkout> <n> --run <id> --commander "<why a revert puts everything back>"` in the background. It holds what is destructive or cannot be judged. Then ask Charles. A red status that is not the repo's own tests: read why, then add `--skip-check <name>`.
 3. One merge at a time per repo. Watch main after it. If main turns red because of you, have the soldier build the revert first.
 4. If it needs a deploy by hand:
    `warcamp golive <checkout on main> --deploy C --check C --undo C --undo-check C [--sql F]`
-   The check must exercise what changed. The undo must name the exact version that is live now, and undo-check proves that version exists. List every database file you apply with --sql.
+   The check must exercise what changed, within 60 s. The undo must name the exact version that is live now, and undo-check proves that version exists. List every database file you apply with --sql.
 5. Close the run: `CHARLES_RUN=<id> bash $S/run-state.sh close <wt> "<outcome>"`. Archive the crew with j5_archive_crew.
 6. Report: what changed, the merge commit, the live check, the undo command, and what is not checked. Give up to 3 lines for the soldier's lessons.md, each a bug the review proved, and lines worth adding to the wiki.
