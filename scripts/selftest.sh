@@ -6985,6 +6985,28 @@ ship_case "deploy_ok lets it through" "MERGE abc123" 0
 ship_new r7b; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'jobs:\n  t:\n    steps:\n      - run: ./scripts/rel.sh'; ship_put scripts/rel.sh 'npm publish'
 ship_case "a deploy one hop down holds" "HOLD: merging deploys (scripts/rel.sh)" 1
 ship_new r7c; ship_put .charles.toml 'deploy_on_merge = true'; ship_case "deploy_on_merge = true holds" "HOLD: merging deploys (.charles.toml)" 1
+# deploy_paths narrows the hold to PRs that change what goes live
+ship_dp() { # $1 name, $2 base .charles.toml, $3 files.json entry beside the plan
+  ship_new "$1"; ship_put_dir .github/workflows deploy.yml; ship_put .github/workflows/deploy.yml $'on: push\njobs:\n  d:\n    steps:\n      - run: npx wrangler deploy'
+  ship_put .charles.toml "$2"; echo "[{\"filename\":\"docs/specs/p.md\"},$3]" > "$S/files.json"
+}
+DP='deploy_paths = ["server/*", "wrangler.toml"]'
+ship_dp dp1 "$DP" '{"filename":"ui/app.tsx"}'; ship_case "no changed file in deploy_paths merges" "MERGE abc123" 0
+ship_dp dp2 "$DP" '{"filename":"server/api.ts"}'; ship_case "a changed file in deploy_paths holds and is named" "HOLD: merging deploys (server/api.ts)" 1
+ship_dp dp3 "$DP" '{"filename":"ui/old.ts","previous_filename":"server/old.ts"}'; ship_case "a rename out of deploy_paths holds" "HOLD: merging deploys (server/old.ts)" 1
+ship_dp dp4 'green = "true"' '{"filename":"ui/app.tsx"}'; ship_case "deploy_paths missing holds" "HOLD: merging deploys (.github/workflows/deploy.yml)" 1
+ship_dp dp5 "$DP"$'\n'"$DP" '{"filename":"ui/app.tsx"}'; ship_case "deploy_paths set twice holds" "HOLD: merging deploys (.github/workflows/deploy.yml)" 1
+ship_dp dp6 'deploy_paths = "server/*"' '{"filename":"ui/app.tsx"}'; ship_case "deploy_paths not an array holds" "HOLD: merging deploys (.github/workflows/deploy.yml)" 1
+ship_dp dp7 "$DP"$'\ndeploy_on_merge = true' '{"filename":"ui/app.tsx"}'; ship_case "deploy_on_merge = true beats deploy_paths" "HOLD: merging deploys (.charles.toml)" 1
+ship_dp dp8 "$DP" '{"filename":"src/auth/login.ts"}'; ship_case "a risky path outside deploy_paths still holds" "HOLD: risky path: src/auth/login.ts" 1
+ship_dp dp10 $'[staging]\n'"$DP" '{"filename":"ui/app.tsx"}'; ship_case "deploy_paths under a table holds" "HOLD: merging deploys (.github/workflows/deploy.yml)" 1
+ship_dp dp11 'deploy_paths = []' '{"filename":"ui/app.tsx"}'; ship_case "an empty deploy_paths holds" "HOLD: merging deploys (.github/workflows/deploy.yml)" 1
+ship_dp dp12 $'deploy_paths = [\n  "server/*",\n]' '{"filename":"server/api.ts"}'; ship_case "deploy_paths over several lines holds" "HOLD: merging deploys (.github/workflows/deploy.yml)" 1
+ship_dp dp13 "$DP" '{"filename":"scripts/rel.sh"}'; ship_put .github/workflows/deploy.yml $'jobs:\n  d:\n    steps:\n      - run: ./scripts/rel.sh'; ship_put scripts/rel.sh 'npm publish'
+ship_case "an unlisted script that deploys holds" "HOLD: merging deploys (scripts/rel.sh)" 1
+ship_dp dp9 'green = "true"' '{"filename":"ui/app.tsx"}'
+jq -n --arg c "$(printf '%s\n' "$DP" | base64 -w0)" '{type:"file",encoding:"base64",content:$c}' > "$S/contents/.charles.toml@head"
+ship_case "the PR's own deploy_paths is not read" "HOLD: merging deploys (.github/workflows/deploy.yml)" 1
 
 # R8 run state
 ship_new r8a; git -C "$S/repo" init -q; git -C "$S/repo" remote add no-mistakes /nowhere; ship_case "no-mistakes repo holds" "HOLD: no-mistakes repo" 1
