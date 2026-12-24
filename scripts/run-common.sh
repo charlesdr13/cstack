@@ -117,3 +117,19 @@ charles_review_passed() { # charles_review_passed RUNMD ROOT RUN
   nrcpt="$(jq -rR --arg r "$run" 'fromjson? | select(.event=="end" and .lane=="review" and .rc==0 and .flow_run_id==$r) | .run' "$root/.charles/dispatches.jsonl" 2>/dev/null | sort -u | wc -l)"
   [ "$nrcpt" -ge "$nphase" ] || { echo "review not from the reviewer lane ($nrcpt receipts for $nphase reviews)"; return 1; }
 }
+
+# Files of commit $3 that the reviewer of commit $2 did not see, one per line, without the run's plan $5 and
+# what came in from the base $4. A merge counts only where it differs from what git makes of it by itself.
+# 1 when it cannot tell, also when commit $3 does not contain what was reviewed.
+charles_unreviewed() { # charles_unreviewed DIR REVIEWED HEAD BASE PLAN
+  local out
+  [ -n "$2" ] && git --no-replace-objects -C "$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null || return 1
+  out="$(git --no-replace-objects -c core.hooksPath=/dev/null -c core.quotepath=off -C "$1" log --remerge-diff --no-ext-diff --no-renames --format= --name-only "$3" "^$2" "^$4" -- 2>/dev/null)" || return 1
+  P="$5" awk 'NF && $0 != ENVIRON["P"] && !seen[$0]++' <<<"$out"
+}
+
+# destructive.sh's exit code $1 and whole output $2 on one line: the first thing it found, and how many more
+charles_destroys() { # charles_destroys RC OUT
+  awk -v rc="$1" '/^key: / { next } !n++ { l = $0 } END { sub(/^cannot tell:/, "cannot tell if it is destructive:", l)
+    print (rc == 1 ? "destructive: " : "") l (n > 1 ? " (+" n - 1 " more)" : "") }' <<<"$2"
+}

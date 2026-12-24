@@ -1,21 +1,34 @@
 #!/usr/bin/env bash
-# warcamp.sh — push a soldier's work: check its rank against the real diff, push, open the PR.
+# warcamp.sh — push a soldier's work: check the review saw it, push, open the PR.
 #
 #   warcamp push <dir> --title T --body-file F
+#   warcamp next [<dir>]                (warcamp-next.sh)
+#   warcamp rules                       (rules/commander.md)
+#   warcamp golive ...                  (warcamp-golive.sh)
 #   warcamp show | rank | recruit ...   (warcamp-roster.py)
 #
 # Prints `PUSHED <sha> <pr>` and exits 0, or `REFUSED: <reason>` / `FAILED: <step>` and exits 1.
 # Exit 2 is a usage error. Needs git, gh and jq. Every try, allowed or not, is logged to the
 # dispatch log. Hooks are off for every git command: a soldier can edit hook files.
 # Ranks: ${WARCAMP_HOME:-~/.warcamp}/<project>/<soldier>/rank = rookie (default) | private | sergeant | lieutenant.
+# A rank is logged with the push; it stops nothing.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
 . "$SCRIPT_DIR/run-common.sh"
-. "$SCRIPT_DIR/automerge-cfg.sh"
 
-usage() { echo "usage: warcamp push <dir> --title T --body-file F | show | rank | recruit" >&2; exit 2; }
-case "${1:-}" in show|rank|recruit) exec python3 -I "$SCRIPT_DIR/warcamp-roster.py" "$@" ;; esac
+usage() { echo "usage: warcamp push <dir> --title T --body-file F | next [<dir>] | rules | golive ... | show | rank | recruit" >&2; exit 2; }
+case "${1:-}" in
+  show|rank|recruit) exec python3 -I "$SCRIPT_DIR/warcamp-roster.py" "$@" ;;
+  next|golive) sub="$1"; shift; exec bash "$SCRIPT_DIR/warcamp-$sub.sh" "$@" ;;
+  rules)
+    [ $# -eq 1 ] || usage
+    f="$SCRIPT_DIR/../rules/commander.md"
+    v="$(jq -r .version "$SCRIPT_DIR/../.claude-plugin/plugin.json" 2>/dev/null)" && [ -r "$f" ] \
+      || { echo "Rules unreadable: no $f or plugin version"; exit 1; }
+    sha="$(sha256sum < "$f")"
+    printf 'Rules %s %s\n' "$v" "${sha:0:8}"; exec cat "$f" ;;
+esac
 [ "${1:-}" = push ] || usage; shift
 DIR=""; TITLE=""; BODYF=""
 while [ $# -gt 0 ]; do
@@ -69,7 +82,7 @@ why="$(charles_review_passed "$RUNMD" "$ROOT" "$RUN")" || refuse "$why"
 # Soldier work counts from this run and from any run in this folder; other folders come in below, by commit.
 # By position in the append-only log, not by timestamp. rc 125 and up, or no end at all, may have changed
 # the tree (see soldier-lane.sh).
-# shortcut: a reused folder keeps its old soldiers, so a past rookie blocks it; use a fresh worktree per run
+# shortcut: a reused folder keeps its old soldiers in the record; use a fresh worktree per run
 facts="$(jq -cnR --arg r "$RUN" --arg d "$DIR" --arg b "$BRANCH" '
   def soldier: (.soldier // "") != "";
   [inputs | fromjson? | select(type == "object")] as $all
@@ -133,29 +146,15 @@ while IFS=$'\t' read -r s w; do
 done < <(jq -r '.worked[] | @tsv' <<<"$facts")
 [ "${#SOLDIERS[@]}" -gt 0 ] || refuse "no soldier made this work (run $RUN)"
 
-# ---- rank ---------------------------------------------------------------------------------------
-low=3; who=""
+# ---- rank: the lowest one, for the record ------------------------------------------------------
+low=3
 for s in "${SOLDIERS[@]}"; do
   r=rookie
   if [[ "$s" =~ ^[a-z][a-z0-9-]*$ ]]; then { read -r r < "$(charles_soldier_dir "$ROOT" "$s")/rank"; } 2>/dev/null || true; r="${r%"${r##*[![:space:]]}"}"; fi
   case "$r" in lieutenant) k=3 ;; sergeant) k=2 ;; private) k=1 ;; *) k=0 ;; esac
-  [ "$k" -ge "$low" ] || { low=$k; who=" ($s)"; }
+  [ "$k" -ge "$low" ] || low=$k
 done
 names=(rookie private sergeant lieutenant); RANK="${names[$low]}"
-case "$RANK" in
-  rookie) refuse "rookie$who may not push" ;;
-  private)
-    cfg="$(g cat-file blob "$BASE:.charles.toml" 2>/dev/null)" && [ "$(grep -cE '^[[:space:]]*deploy_paths[[:space:]]*=' <<<"$cfg")" -eq 1 ] && am_arr_ok deploy_paths <<<"$cfg" \
-      || refuse "private: deploy_paths is not set (or not readable) in .charles.toml on $DEF, so every path is deploying: set it"
-    globs="$(am_arr deploy_paths <<<"$cfg")"
-    mb="$(g merge-base "$BASE" "$SHA")" || refuse "no merge base with $DEF"
-    g diff-tree -r -z --name-only --no-renames --no-ext-diff "$mb" "$SHA" > "$TMP/paths" || refuse "cannot list the changed paths"
-    while IFS= read -r -d '' p; do
-      if glob_match "$p" <<<$'.github/*\n.charles.toml\n.gitmodules' || glob_match "$p" <<<"$globs"; then
-        refuse "private: '${p//[^[:print:]]/?}' is a deploying path"
-      fi
-    done < "$TMP/paths" ;;
-esac
 
 # ---- push exactly the checked sha, then the PR ------------------------------------------------------
 g push -q origin "$SHA:refs/heads/$BRANCH" || finish failed "push of $BRANCH failed"

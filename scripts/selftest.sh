@@ -7131,6 +7131,338 @@ ship_new g6; echo 1 > "$S/head_flip"; ship_case "--check holds when the head mov
 ship_new g7; CHARLES_NO_TASKS=1 bash "$RS" item "$S/repo" --run "$RUNID" BLOCKED-HUMAN "need a key" >/dev/null 2>&1; ship_case "open BLOCKED-HUMAN item holds" "HOLD: open item: BLOCKED-HUMAN" 1
 ship_new g8; sed -i 's/^- flow: feature/- flow: ops/' "$RUNMD"; ship_case "ops flow holds" "HOLD: flow is ops" 1
 
+# --- destructive.sh: does SQL or a diff destroy data (R1, R2) -----------------------------------
+DX="$REPO_ROOT/scripts/destructive.sh"; DXB="$BOX/dx"; mkdir -p "$DXB"
+dx_t() { if [ "$2" -eq 0 ]; then echo "  PASS  destructive: $1"; pass=$((pass+1)); else echo "  FAIL  destructive: $1 (rc=$dx_rc): $dx_out"; fail=$((fail+1)); fi; }
+dx_sql() { printf '%b\n' "$1" > "$DXB/q.sql"; dx_out="$(bash "$DX" sql "$DXB/q.sql" 2>&1)"; dx_rc=$?; }
+while IFS= read -r q; do
+  dx_sql "$q"; dx_t "found: $q" "$([ "$dx_rc" -eq 1 ] && [[ "$dx_out" == "$DXB/q.sql:"[0-9]*": "* ]]; echo $?)"
+done <<'CASES'
+DROP TABLE a;
+drop\n   TABLE   if exists a cascade;
+ALTER TABLE a DROP COLUMN c;
+ALTER TABLE a DROP c;
+ALTER TABLE IF EXISTS s.a ADD b int, DROP COLUMN c;
+ALTER TABLE a DROP "constraint";
+ALTER TABLE a DROP key;
+DROP SCHEMA s CASCADE;
+DROP DATABASE d;
+DROP TYPE t;
+DROP SEQUENCE s;
+DROP MATERIALIZED VIEW v;
+DROP OWNED BY bob;
+TRUNCATE a;
+truncate table only a, b restart identity;
+DELETE FROM a WHERE id = 1;
+UPDATE a SET b = 1;
+UPDATE ONLY public."A" AS x SET b = 1;
+MERGE INTO a USING b ON a.id = b.id WHEN MATCHED THEN DELETE;
+INSERT INTO a VALUES (1) ON CONFLICT (id) DO UPDATE SET b = 2;
+ALTER TABLE a ALTER COLUMN c TYPE text;
+ALTER TABLE a ALTER c TYPE text;
+ALTER TABLE a ALTER COLUMN c SET DATA TYPE text;
+ALTER TABLE a RENAME TO b;
+ALTER TABLE a RENAME COLUMN c TO d;
+ALTER TABLE a RENAME c TO d;
+WITH x AS (DELETE FROM a RETURNING *) SELECT * FROM x;
+with x as (update a set b=1 returning *) select 1;
+SELECT 'a''b'; DROP TABLE a;
+SELECT E'it\\'s'; DROP TABLE a;
+SELECT $x$ ' $x$; DROP TABLE a;
+SELECT 1 AS "--"; DROP TABLE a;
+/* a /* nested */ b */ DROP TABLE a;
+DO $$ BEGIN DELETE FROM a; END $$;
+DO LANGUAGE plpgsql $do$ BEGIN IF true THEN DROP TABLE a; END IF; END $do$;
+DO $$ BEGIN EXECUTE 'DROP TABLE a'; END $$;
+DO $$ BEGIN EXECUTE format('DROP TABLE %I', t); END $$;
+DO $$ BEGIN EXECUTE format('DELETE FROM a WHERE b = %L', f(1, 2)) USING t; END $$;
+DROP EXTENSION pgcrypto;
+DROP DOMAIN d CASCADE;
+DROP FUNCTION f() CASCADE;
+DROP VIEW v CASCADE;
+DO $$ DECLARE c refcursor; r record; BEGIN OPEN c FOR DELETE FROM a RETURNING *; FETCH c INTO r; END $$;
+DO $$ DECLARE c refcursor; BEGIN OPEN c FOR UPDATE a SET b = 1 RETURNING *; END $$;
+DO $$ BEGIN EXECUTE 'DROP '\n'TABLE a'; END $$;
+CASES
+while IFS= read -r q; do
+  dx_sql "$q"; dx_t "clean: $q" "$([ "$dx_rc" -eq 0 ] && [ -z "$dx_out" ]; echo $?)"
+done <<'CASES'
+SELECT * FROM a FOR UPDATE;
+SELECT * FROM a FOR NO KEY UPDATE SKIP LOCKED;
+CREATE TABLE b (a int REFERENCES a ON UPDATE CASCADE ON DELETE CASCADE);
+ALTER TABLE b ADD FOREIGN KEY (a) REFERENCES a ON DELETE SET NULL ON UPDATE SET DEFAULT;
+GRANT UPDATE, DELETE, TRUNCATE ON a TO bob;
+CREATE TRIGGER t BEFORE UPDATE OR DELETE ON a FOR EACH ROW EXECUTE FUNCTION f();
+CREATE POLICY p ON a FOR UPDATE USING (true);
+DROP INDEX i; DROP FUNCTION f(); DROP TRIGGER t ON a; DROP POLICY p ON a; DROP VIEW v;
+ALTER TABLE a DROP CONSTRAINT k, ALTER COLUMN c DROP NOT NULL, ALTER d DROP DEFAULT;
+ALTER TYPE mood ADD VALUE 'ok'; ALTER TABLE a ADD type text; ALTER TABLE a RENAME CONSTRAINT k TO l;
+-- DROP TABLE a;\n/* DELETE FROM a; /* x */ TRUNCATE a; */ SELECT 1;
+SELECT 'DROP TABLE a', "delete from", $$ TRUNCATE a $$;
+CREATE OR REPLACE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN DELETE FROM a; EXECUTE 'x' || y; END $$;
+CREATE PROCEDURE p() LANGUAGE sql AS 'TRUNCATE a';
+INSERT INTO a VALUES (1) ON CONFLICT DO NOTHING;
+DO $$ BEGIN CREATE TRIGGER t AFTER INSERT ON a EXECUTE PROCEDURE f(); GRANT EXECUTE ON FUNCTION f() TO bob; END $$;
+DO $$ BEGIN EXECUTE format('REVOKE ALL ON TABLE a FROM %I', r); EXECUTE format('SELECT %1$L, 5 %% 2', r) INTO x; END $$;
+CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1'; SELECT f();
+CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'DELETE FROM a'; GRANT EXECUTE ON FUNCTION f() TO bob; CREATE TRIGGER t AFTER INSERT ON a EXECUTE FUNCTION f();
+CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'DELETE FROM a'; ALTER FUNCTION public.f() OWNER TO bob; DROP FUNCTION f();
+CREATE FUNCTION f() RETURNS void LANGUAGE plpython3u AS $$x = 'it\\'s'$$;
+CREATE POLICY p ON a FOR DELETE TO bob USING (b IN (SELECT c FROM d));
+DO $$ BEGIN PERFORM 1 FROM a FOR UPDATE; EXECUTE format('GRANT SELECT ON %I.%I TO %I, %I', s, t, r, q); END $$;
+SELECT cron.schedule('n', '*/5 * * * *', 'SELECT 1');
+INSERT INTO a VALUES (1) ON CONFLICT (b) DO NOTHING;
+INSERT INTO schedule (note) VALUES ('Don''t');
+WITH x (a) AS (SELECT 1), y (b) AS (SELECT 2) SELECT count(*), coalesce(max(a), 0) FROM x JOIN y ON (a = b), jsonb_to_recordset('[]') AS z (c numeric(10,2));
+DO $$ DECLARE n varchar(9); BEGIN IF NOT EXISTS (SELECT 1 FROM a) THEN CREATE POLICY p ON a USING (s.mine(b)); END IF; END $$;
+CREATE TABLE b (a int DEFAULT s.next_id(), v vector(3), CHECK (s.ok(a))); CREATE INDEX i ON b (s.norm(a)); CREATE VIEW w AS SELECT s.f(a) FROM b;
+CREATE FUNCTION f(n int) RETURNS int LANGUAGE sql AS 'SELECT CASE WHEN n > 0 THEN f(n - 1) ELSE 0 END'; SELECT f(3);
+CASES
+while IFS= read -r q; do
+  dx_sql "$q"; dx_t "cannot tell: $q" "$([ "$dx_rc" -eq 2 ]; echo $?)"
+done <<'CASES'
+SELECT 'abc;
+SELECT "abc;
+SELECT $a$ abc $b$;
+/* /* */ SELECT 1;
+DO $$ BEGIN EXECUTE format('DROP %s', t); END $$;
+DO $$ BEGIN EXECUTE format('SELECT %I', t) || q; END $$;
+DO $$ BEGIN EXECUTE format('SELECT ' || q, t); END $$;
+DO $$ BEGIN EXECUTE format(q, t); END $$;
+CREATE FUNCTION s.f() RETURNS void LANGUAGE sql AS 'DELETE FROM a'; SELECT s.f();
+CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'DELETE FROM a'; DO $$ BEGIN PERFORM f(); END $$;
+CREATE FUNCTION g() RETURNS void LANGUAGE sql AS 'DELETE FROM a'; CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'SELECT g()'; SELECT f();
+CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'SELECT g()'; CREATE FUNCTION g() RETURNS void LANGUAGE sql AS 'DELETE FROM a'; SELECT f();
+CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'DELETE FROM a RETURNING 1'; CREATE TABLE x AS SELECT f();
+CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'DELETE FROM a RETURNING 1'; ALTER TABLE a ADD c int DEFAULT f();
+DO $$ BEGIN CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'DELETE FROM a'; PERFORM f(); END $$;
+CREATE FUNCTION f() RETURNS void LANGUAGE plperl AS $$ spi_exec_query("DELETE FROM a"); $$; SELECT f();
+CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'DELETE '\n'FROM a'; SELECT f();
+SELECT lo_unlink(1);
+SELECT drop_chunks('metrics', INTERVAL '90 days');
+SELECT CASE WHEN a THEN b ELSE comment END, drop_chunks('m') FROM t;
+SELECT * FROM t, drop_it(1) AS (a int);
+COPY a FROM PROGRAM 'rm x';
+SELECT pgmq.purge_queue('q');
+SELECT app.replace('a');
+CREATE TABLE x AS SELECT app.fill(1);
+ALTER TABLE a ADD c int DEFAULT app.fill();
+DO $$ BEGIN IF true THEN PERFORM app.fill(); END IF; END $$;
+DO $$ DECLARE q text := 'DELETE FROM a'; BEGIN PERFORM dblink_exec('c', q); END $$;
+SELECT cron.schedule('n', '0 0 * * *', 'DELETE ' || 'FROM a');
+SELECT cron.schedule('n', '0 0 * * *', 'DELETE FROM a');
+DO U&'BEGIN DELETE FROM a; END';
+ALTER TABLE a ALTER COLUMN U&"c" TYPE text;
+DO $$ DECLARE procedure text := 'DROP TABLE a'; BEGIN EXECUTE procedure; END $$;
+DO $$ BEGIN EXECUTE format('%I TABLE a', 'drop'); END $$;
+DO $$ BEGIN EXECUTE format('ALTER TABLE a ADD b int, %I c', 'drop'); END $$;
+DO $$ BEGIN EXECUTE format('DO %L', 'BEGIN DELETE FROM a; END'); END $$;
+SET standard_conforming_strings = off; SELECT 'a\\''; DROP TABLE a; --';
+DO $$ BEGIN EXECUTE 'DROP TABLE ' || t; END $$;
+DO $$ BEGIN EXECUTE q; END $$;
+DO LANGUAGE plpython3u $$ pass $$;
+SELECT 'x\\'; SELECT 1;
+/*! DROP TABLE a */;
+\\i other.sql
+CASES
+dx_sql 'SELECT 1;\n\nDROP\nTABLE a;\nSELECT 2; TRUNCATE b;'
+dx_t "one line per statement, with its line" "$([[ "$dx_out" == "$DXB/q.sql:3: DROP TABLE"$'\n'"$DXB/q.sql:5: TRUNCATE"$'\n'"key: "* ]]; echo $?)"
+dx_out="$(bash "$DX" sql "$DXB/none.sql" 2>&1)"; dx_rc=$?; dx_t "an unreadable file is 2" "$([ "$dx_rc" -eq 2 ]; echo $?)"
+printf 'D\0R\0O\0P\0' > "$DXB/u.sql"; dx_out="$(bash "$DX" sql "$DXB/u.sql" 2>&1)"; dx_rc=$?; dx_t "a UTF-16 file is 2" "$([ "$dx_rc" -eq 2 ]; echo $?)"
+
+dx_git() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -c user.name=t -c user.email=t@example.invalid "$@"; }
+DXR="$DXB/r"; dx_git init -q -b main "$DXR"; echo 'DROP TABLE old;' > "$DXR/old.sql"; echo 'SELECT 1;' > "$DXR/m.sql"
+dx_git -C "$DXR" add -A; dx_git -C "$DXR" commit -qm base; DXBASE="$(dx_git -C "$DXR" rev-parse HEAD)"
+dx_diff() { # dx_diff LABEL RC TEXT: commit what is in the tree on a fresh branch off base, then diff
+  dx_git -C "$DXR" add -A; dx_git -C "$DXR" commit -qm c --allow-empty
+  dx_out="$(bash "$DX" diff "$DXR" "$DXBASE" "$(dx_git -C "$DXR" rev-parse HEAD)" 2>&1)"; dx_rc=$?
+  dx_t "diff: $1" "$([ "$dx_rc" -eq "$2" ] && [[ "$dx_out" == *"$3"* ]]; echo $?)"
+  dx_git -C "$DXR" reset -q --hard "$DXBASE"
+}
+rm "$DXR/old.sql"; echo x > "$DXR/.env.example"; echo x > "$DXR/.env.sample"; echo x > "$DXR/.env.template"
+dx_diff "a deleted .sql and example env files are clean" 0 ""
+echo 'TRUNCATE a;' > "$DXR/m.sql"; dx_diff "a changed .sql is read" 1 "m.sql:1: TRUNCATE"
+echo 'TRUNCATE a;' > "$DXR/new.SQL"; dx_diff "an added .SQL is read" 1 "new.SQL:1: TRUNCATE"
+mv "$DXR/old.sql" "$DXR/moved.sql"; dx_diff "a renamed .sql is read" 1 "moved.sql:1: DROP TABLE"
+mkdir "$DXR/d"; echo K=v > "$DXR/d/.env.production"; dx_diff "a real .env file is reported" 1 "d/.env.production"
+mkdir -p "$DXR/db/migrations"; echo x > "$DXR/db/migrations/1.ts"; dx_diff "a migration written in code is 2" 2 "db/migrations/1.ts"
+mkdir -p "$DXR/db/migrate" "$DXR/alembic/versions"; echo x > "$DXR/db/migrate/1.rb"; dx_diff "a Rails migration is 2" 2 "db/migrate/1.rb"
+mkdir -p "$DXR/alembic/versions"; echo x > "$DXR/alembic/versions/1.py"; dx_diff "an Alembic migration is 2" 2 "alembic/versions/1.py"
+echo "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'DELETE FROM a';" > "$DXR/1.sql"; echo 'SELECT f();' > "$DXR/0.sql"; dx_diff "a call to a deleting function of another file is 2" 2 "0.sql: calls F"
+mkdir -p "$DXR/api/versions"; echo x > "$DXR/api/versions/__init__.py"; echo x > "$DXR/api/versions/v1.py"; dx_diff "ordinary code in versions/ is clean" 0 ""
+dx_key() { dx_out="$(bash "$DX" "$@" 2>&1)"; dx_rc=$?; dx_k="${dx_out##*key: }"; }
+DXC="CREATE FUNCTION purge() RETURNS void LANGUAGE sql AS 'DELETE FROM a';"; DXS="$DXB/s"; dx_git init -q "$DXS"; mkdir -p "$DXS/staging" "$DXS/prod"
+for dx_f in old.sql old.ddl; do
+  rm -f "$DXS"/old.*; printf '%s\n' '\restrict abc' "$DXC" > "$DXS/$dx_f"; dx_git -C "$DXS" add -A; dx_git -C "$DXS" commit -qm old; dx_b="$(dx_git -C "$DXS" rev-parse HEAD)"
+  echo 'SELECT purge();' > "$DXS/new.sql"; dx_git -C "$DXS" add -A; dx_git -C "$DXS" commit -qm new; dx_key diff "$DXS" "$dx_b" "$(dx_git -C "$DXS" rev-parse HEAD)"
+  dx_t "diff: a deleting function of an older $dx_f it cannot read is 2" "$([ "$dx_rc" -eq 2 ]; echo $?)"; dx_git -C "$DXS" rm -q new.sql; dx_git -C "$DXS" commit -qm undo
+done
+echo "$DXC" > "$DXS/old.ddl"; dx_git -C "$DXS" add -A; dx_git -C "$DXS" commit -qm readable; echo 'SELECT purge();' > "$DXS/new.sql"
+dx_key sql "$DXS/new.sql"; dx_k1="$dx_k"; dx_t "sql: a deleting function of another file in the repo is 2" "$([ "$dx_rc" -eq 2 ] && [[ "$dx_out" == *"new.sql: calls PURGE, whose body"* ]]; echo $?)"
+sed -i 's/FROM a/FROM users/' "$DXS/old.ddl"; dx_git -C "$DXS" commit -qam users; dx_key sql "$DXS/new.sql"; dx_t "the key changes with the function that deletes" "$([ "$dx_k" != "$dx_k1" ]; echo $?)"
+for dx_f in staging prod; do echo 'TRUNCATE a;' > "$DXS/$dx_f/1.sql"; done; dx_key sql "$DXS/staging/1.sql"; dx_k1="$dx_k"; dx_key sql "$DXS/prod/1.sql"
+dx_t "the key changes with the path" "$([ "$dx_k" != "$dx_k1" ]; echo $?)"
+dx_k1="$dx_k"; dx_key sql "$(cd "$DXS" && pwd)/staging/../prod/1.sql"; dx_t "the key is the same however the path is written" "$([ "$dx_k" = "$dx_k1" ]; echo $?)"
+dx_git -C "$DXS" remote add origin https://example.invalid/o/r; dx_key sql "$DXS/prod/1.sql"; dx_t "the key changes with the repo" "$([ "$dx_k" != "$dx_k1" ]; echo $?)"
+echo 'TRUNCATE a;' > "$DXR/m.sql"; dx_diff "an approval key is printed" 1 "key: "; dxk1="${dx_out##*key: }"
+echo 'TRUNCATE a;' > "$DXR/m.sql"; echo 'SELECT 2;' > "$DXR/n.sql"; dx_diff "a harmless file more" 1 "key: "; dx_t "diff: the key stays when only harmless files change" "$([ "${dx_out##*key: }" = "$dxk1" ]; echo $?)"
+echo 'TRUNCATE b;' > "$DXR/m.sql"; dx_diff "another table" 1 "key: "; dx_t "diff: the key changes with the destructive file" "$([ "${dx_out##*key: }" != "$dxk1" ]; echo $?)"
+ln -s old.sql "$DXR/link.sql"; dx_diff "a .sql symlink is 2" 2 ""
+dx_out="$(bash "$DX" diff "$DXR" "$DXBASE" 0000000000000000000000000000000000000001 2>&1)"; dx_rc=$?; dx_t "diff: an unreadable commit is 2" "$([ "$dx_rc" -eq 2 ]; echo $?)"
+
+# --- ship.sh --commander (R3, R4, R5) -------------------------------------------------------------
+cm_new() { # cm_new NAME: ship_new with a real repo, a bare origin and a soldier lane in the reviewed folder
+  ship_new "$1"; dx_git init -q --bare -b main "$S/remote.git"; dx_git init -q -b main "$S/repo"; dx_git -C "$S/repo" remote add origin "$S/remote.git"
+  printf '.charles/\n' > "$S/repo/.gitignore"; mkdir -p "$S/repo/src"; echo v1 > "$S/repo/src/app.txt"
+  dx_git -C "$S/repo" add .gitignore src; dx_git -C "$S/repo" commit -qm base; dx_git -C "$S/repo" push -q origin main
+  dx_git clone -q "$S/remote.git" "$S/work"; dx_git -C "$S/work" checkout -q -b feat
+  { jq -nc --arg r "$RUNID" --arg d "$S/gone-wt" '{event:"end",lane:"implement",rc:0,flow_run_id:$r,run:"im-1",dir:$d,soldier:"rex"}'
+    jq -nc --arg r "$RUNID" --arg d "$S/gone-wt" --arg h "$(dx_git -C "$S/work" rev-parse HEAD)" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-1",dir:$d,head:$h}'
+    jq -nc --arg r "$RUNID" --arg d "$S/gone-wt" '{event:"end",lane:"review",rc:0,flow_run_id:$r,run:"rv-1",dir:$d}'; } > "$S/repo/.charles/dispatches.jsonl"
+  echo '[{"filename":"docs/specs/p.md"}]' > "$S/files.json"
+}
+cm_seen() { sed -i "s/\"head\":\"[0-9a-f]*\"/\"head\":\"$CMH\"/" "$S/repo/.charles/dispatches.jsonl"; } # the review graded CMH
+cm_file() { # cm_file PATH TEXT: commit it on the PR branch, publish it as PR 7's head, list it in the PR; reviewed
+  mkdir -p "$S/work/$(dirname -- "$1")"; printf '%s\n' "$2" > "$S/work/$1"; dx_git -C "$S/work" add -f "$1"; dx_git -C "$S/work" commit -qm "$1"
+  dx_git -C "$S/work" push -q -f origin HEAD:refs/pull/7/head
+  CMH="$(dx_git -C "$S/work" rev-parse HEAD)"; [ -n "${CM_LATE:-}" ] || cm_seen; pr_set ".headRefOid=\"$CMH\""; sed "s/ref=abc123/ref=$CMH/g" "$BOX/ship-gh" > "$S/bin/gh"
+  jq --arg f "$1" '. + [{filename:$f}]' "$S/files.json" > "$S/t.json" && mv "$S/t.json" "$S/files.json"
+}
+cm_head() { jq -n --arg c "$(printf '%s\n' "$2" | base64 -w0)" '{type:"file",encoding:"base64",content:$c}' > "$S/contents/${1//\//_}@head"; }
+cm_nomerge() { ship_ok "$1: no merge call" test ! -f "$S/merge.called"; }
+CM=(--commander "Charles: merge it")
+
+cm_new c1; cm_file db/001.sql 'CREATE TABLE t (a int);'
+ship_case "without --commander a migration still holds" "HOLD: risky path: db/001.sql" 1
+ship_case "--commander passes a harmless migration" "PASSED: risky path: db/001.sql" 0 "${CM[@]}"
+ship_ok "commander: merged the exact head" grep -qF -- "--match-head-commit $CMH" "$S/merge.called"
+ship_ok "commander: the ship phase keeps reason and pass after what mission.sh reads" \
+  bash -c "grep -A8 '\] ship' '$RUNMD' | tr '\n' '|' | grep -qE 'pr: .*\|head: .*\|merge commit: mc999\|revert: .*\|commander: Charles: merge it\|passed: risky path: db/001.sql\|'"
+cm_new c1b; cm_file db/001.sql 'SELECT 1;'
+ship_case "--commander --check prints the pass" "PASSED: risky path: db/001.sql"$'\n' 0 "${CM[@]}" --check
+ship_ok "commander --check: WOULD MERGE follows" grep -qF "WOULD MERGE $CMH" <<<"$SHIP_OUT"
+ship_case "an empty reason passes nothing" "HOLD: risky path: db/001.sql" 1 --commander ""
+cm_new c2; ship_put .charles.toml 'deploy_on_merge = true'; cm_file src/app.txt v2
+ship_case "--commander passes merging deploys" "PASSED: merging deploys (.charles.toml)" 0 "${CM[@]}"
+cm_new c3; cm_file db/001.sql 'DELETE FROM t;'
+ship_case "a destructive migration holds" "HOLD: destructive: db/001.sql:1: DELETE" 1 "${CM[@]}"; cm_nomerge destructive
+cm_new c4; cm_file db/001.sql "SELECT 'open"
+ship_case "an unreadable migration holds" "HOLD: cannot tell if it is destructive" 1 "${CM[@]}"; cm_nomerge "cannot tell"
+cm_new c5; cm_file db/001.sql 'SELECT 1;'; sed -i 's/,"soldier":"rex"//' "$S/repo/.charles/dispatches.jsonl"
+ship_case "no soldier work holds" "HOLD: --commander is for soldiers' work" 1 "${CM[@]}"; cm_nomerge "no soldier"
+cm_new c6; cm_file db/001.sql 'SELECT 1;'; pr_set '.headRefOid="1111111111111111111111111111111111111111"'
+ship_case "a head that cannot be fetched holds" "HOLD: cannot tell if it is destructive" 1 "${CM[@]}"; cm_nomerge unfetchable
+cm_new c7; cm_file db/001.sql 'SELECT 1;'; pr_set '.mergeStateStatus="BEHIND"'; CMH1="$CMH"
+CM_LATE=1 cm_file db/002.sql 'TRUNCATE t;'; jq '.mergeStateStatus="CLEAN"' "$S/pr.json" > "$S/after-update.json"; pr_set ".headRefOid=\"$CMH1\""
+sed "s/ref=abc123/ref=$CMH1/g" "$BOX/ship-gh" > "$S/bin/gh"
+ship_case "a head that changes while waiting is checked again" "HOLD: db/002.sql changed after the last review" 1 "${CM[@]}"; cm_nomerge "moved head"
+cm_new c8; cm_file .github/workflows/ci.yml 'run: npm publish'; cm_head .github/workflows/ci.yml 'run: npm publish'
+ship_case "a deploy line added to a workflow still holds" "HOLD: risky path: .github/workflows/ci.yml (CI runs it; deploy step)" 1 "${CM[@]}"; cm_nomerge "workflow deploy"
+cm_new c9; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml 'run: echo hi'
+cm_file .github/workflows/ci.yml 'run: bash scripts/rel.sh'; cm_head .github/workflows/ci.yml 'run: bash scripts/rel.sh'
+cm_file scripts/rel.sh 'npm publish'; cm_head scripts/rel.sh 'npm publish'
+ship_case "a new script that publishes, run by a changed workflow, still holds" "HOLD: risky path: scripts/rel.sh (CI runs it; deploy step)" 1 "${CM[@]}"
+cm_new c9b; cm_file .github/workflows/ci.yml 'run: bash a.sh'; cm_head .github/workflows/ci.yml 'run: bash a.sh'
+cm_file a.sh 'bash b.sh'; cm_head a.sh 'bash b.sh'; cm_file b.sh 'npm publish'; cm_head b.sh 'npm publish'
+ship_case "a publish line two scripts deep still holds" "HOLD: risky path: b.sh (CI runs it; deploy step)" 1 "${CM[@]}"; cm_nomerge "two deep"
+cm_new l1; cm_file src/app.txt v2; CM_LATE=1 cm_file src/app.txt v3
+ship_case "a commit the review never saw holds" "HOLD: src/app.txt changed after the last review: review again" 1 "${CM[@]}"; cm_nomerge "unreviewed commit"
+cm_new l2; cm_file src/app.txt v2; CM_LATE=1 cm_file docs/specs/p.md signed; ship_case "the plan's sign-off after the review is fine" "MERGE $CMH" 0 "${CM[@]}"
+cm_new l3; cm_file src/app.txt v2; echo m > "$S/repo/main.txt"; dx_git -C "$S/repo" add main.txt; dx_git -C "$S/repo" commit -qm m; dx_git -C "$S/repo" push -q origin main
+dx_git -C "$S/work" fetch -q; dx_git -C "$S/work" merge -q --no-edit origin/main >/dev/null; CM_LATE=1 cm_file docs/specs/p.md signed
+ship_case "a clean merge of the base after the review is fine" "MERGE $CMH" 0 "${CM[@]}"
+cm_base() { printf '%b' "$2" > "$S/repo/$1"; dx_git -C "$S/repo" add -A; dx_git -C "$S/repo" commit -qm m; dx_git -C "$S/repo" push -q origin main; dx_git -C "$S/work" fetch -q; }
+cm_new l5; cm_base two.txt '1\n2\n3\n4\n5\n6\n7\n'; dx_git -C "$S/work" merge -q --no-edit origin/main; cm_file two.txt "$(printf 'a\n2\n3\n4\n5\n6\n7')"; cm_base two.txt '1\n2\n3\n4\n5\n6\nb\n'
+dx_git -C "$S/work" merge -q --no-edit origin/main >/dev/null; CM_LATE=1 cm_file docs/specs/p.md signed; ship_case "a clean merge of a file both sides changed is fine" "MERGE $CMH" 0 "${CM[@]}"
+cm_new l6; cm_file src/app.txt v2; cm_base main.txt 'm\n'; dx_git -C "$S/work" merge -q -s ours --no-edit origin/main >/dev/null; CM_LATE=1 cm_file docs/specs/p.md signed
+ship_case "a merge that drops the base's work holds" "HOLD: main.txt changed after the last review" 1 "${CM[@]}"; cm_nomerge "dropped base"
+cm_new l7; cm_file src/app.txt bug; cml="$CMH"; echo fix > "$S/work/src/app.txt"; dx_git -C "$S/work" commit -qam fix; dx_git -C "$S/repo" fetch -q "$S/work" feat; CMH="$(dx_git -C "$S/work" rev-parse HEAD)"; cm_seen; CMH="$cml"
+ship_case "a PR without the reviewed fix holds" "HOLD: cannot tell what the last review saw" 1 "${CM[@]}"; cm_nomerge "older than the review"
+cm_new l4; cm_file src/app.txt v2; sed -i 's/,"head":"[0-9a-f]*"//' "$S/repo/.charles/dispatches.jsonl"
+ship_case "a review with no commit on record holds" "HOLD: cannot tell what the last review saw" 1 "${CM[@]}"
+cm_new a1; cm_file db/001.sql 'DELETE FROM t;'; ship_case "a destructive hold prints its key" " [key " 1 "${CM[@]}"; cmk="${SHIP_OUT#*\[key }"; cmk="${cmk%%]*}"
+ship_case "another key does not pass it" "HOLD: destructive: db/001.sql:1: DELETE" 1 "${CM[@]}" --approved "000000000000=yes"; cm_nomerge "wrong key"
+ship_case "his yes to that key passes it" "PASSED: destructive: db/001.sql:1: DELETE (approved: yes delete them)" 0 "${CM[@]}" --approved "$cmk=yes delete them"
+ship_ok "commander: his words are recorded" grep -qF 'passed: destructive: db/001.sql:1: DELETE (approved: yes delete them)' "$RUNMD"
+cm_new a3; cm_file db/001.sql $'DELETE FROM t;\nDROP TABLE u;\nSELECT lo_unlink(1);'
+ship_case "the hold says how many more there are" "HOLD: destructive: db/001.sql:1: DELETE (+2 more) [key " 1 "${CM[@]}"
+cm_new a2; cm_file db/001.sql 'DELETE FROM u;'; ship_case "a yes does not carry over to a changed file" "HOLD: destructive" 1 "${CM[@]}" --approved "$cmk=yes delete them"; cm_nomerge "changed after the yes"
+ship_run_usage() { bash "$REPO_ROOT/scripts/ship.sh" "$S/repo" 7 "$@" >/dev/null 2>&1; [ $? -eq 2 ]; }
+ship_ok "--approved needs --commander and words" bash -c "$(declare -f ship_run_usage); REPO_ROOT='$REPO_ROOT' S='$S'; ship_run_usage --approved $cmk=yes && ship_run_usage --commander x --approved '$cmk= '"
+cm_both() { cm_file "$1" "$2"; cm_head "$1" "$2"; }
+cm_new d1; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml 'run: echo hi'; ship_put scripts/rel.sh 'npm publish'
+cm_both .github/workflows/ci.yml 'run: bash scripts/rel.sh'; cm_both scripts/rel.sh $'#x\nnpm publish'
+ship_case "an old publish script CI starts to run holds, also when the PR edits it" "HOLD: risky path: scripts/rel.sh (CI runs it; deploy step)" 1 "${CM[@]}"; cm_nomerge "newly run"
+cm_new d2; ship_put_dir .github/workflows rel.yml; ship_put .github/workflows/rel.yml $'on: workflow_dispatch\njobs:\n  a:\n    run: npm publish'
+cm_both .github/workflows/rel.yml $'on: push\njobs:\n  a:\n    run: npm publish'; ship_case "a deploy workflow that starts to run on push holds" "HOLD: risky path: .github/workflows/rel.yml" 1 "${CM[@]}"; cm_nomerge "new trigger"
+cm_new d3; ship_put_dir .github/workflows rel.yml; ship_put .github/workflows/rel.yml $'on: push\njobs:\n  a:\n    run: npm publish'
+cm_both .github/workflows/rel.yml $'on: push\njobs:\n  a:\n    run: npm publish\n  b:\n    run: echo hi'; ship_case "another job in a deploy workflow passes" "PASSED: risky path: .github/workflows/rel.yml" 0 "${CM[@]}"
+cm_new d4; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml 'run: bash a.sh'; ship_put a.sh 'bash b.sh'; ship_put b.sh 'bash c.sh'; ship_put c.sh 'echo hi'
+cm_both c.sh 'npm publish'; cm_file db/001.sql 'SELECT 1;'; ship_case "a publish line behind scripts the PR leaves alone holds" "HOLD: risky path: c.sh (CI runs it; deploy step)" 1 "${CM[@]}"; cm_nomerge "behind old scripts"
+cm_new c10; cm_file .github/workflows/ci.yml 'run: echo hi'; cm_head .github/workflows/ci.yml 'run: echo hi'
+ship_case "a harmless workflow change passes" "PASSED: risky path: .github/workflows/ci.yml" 0 "${CM[@]}"
+
+cm_status() { pr_set ".statusCheckRollup += [{\"__typename\":\"StatusContext\",\"state\":\"${1:-FAILURE}\",\"context\":\"vercel-x\"}] | .mergeStateStatus=\"UNSTABLE\""; }
+cm_new s1; cm_file src/app.txt v2; cm_status
+ship_case "--skip-check passes a failed commit status" "PASSED: failed status vercel-x" 0 "${CM[@]}" --skip-check other --skip-check vercel-x
+ship_ok "commander: the skipped status is recorded" grep -qF 'passed: failed status vercel-x' "$RUNMD"
+cm_new s2; cm_file src/app.txt v2; cm_status
+ship_case "--skip-check without --commander does nothing" "HOLD: CI failed: vercel-x" 1 --skip-check vercel-x
+ship_case "another name is not skipped" "HOLD: CI failed: vercel-x" 1 "${CM[@]}" --skip-check other
+cm_new s3; cm_file src/app.txt v2; cm_status PENDING
+ship_case "--skip-check does not pass a pending status" "HOLD: CI pending" 1 "${CM[@]}" --skip-check vercel-x --timeout 1
+cm_new s4; cm_file src/app.txt v2; pr_set '.statusCheckRollup[0].conclusion="FAILURE"'
+ship_case "--skip-check never applies to a check run" "HOLD: CI failed: selftest" 1 "${CM[@]}" --skip-check selftest
+
+# --- warcamp-golive.sh (R6): local bare remote, no network ----------------------------------------
+GL="$REPO_ROOT/scripts/warcamp-golive.sh"
+gl_new() { # gl_new NAME: a repo whose HEAD is on origin's default branch
+  G="$BOX/gl-$1"; mkdir -p "$G"; dx_git init -q --bare -b main "$G/remote.git"; dx_git init -q -b main "$G/r"; dx_git -C "$G/r" remote add origin "$G/remote.git"
+  printf '.charles/\n' > "$G/r/.gitignore"; echo 'SELECT 1;' > "$G/r/ok.sql"; echo 'DROP TABLE a;' > "$G/r/bad.sql"
+  dx_git -C "$G/r" add -A; dx_git -C "$G/r" commit -qm base; dx_git -C "$G/r" push -q origin main
+}
+gl_args() { GLA=(--deploy "${GL_D:-echo deploy >> ../steps}" --check "${GL_C:-echo check >> ../steps}" --undo "${GL_U:-echo undo >> ../steps}" --undo-check "${GL_UC:-true}"); }
+gl_run() { gl_args; gl_out="$(CSTACK_GOLIVE_TEST=1 CSTACK_GOLIVE_WAIT=0.05 bash "$GL" "$G/r" "${GLA[@]}" "$@" 2>&1)"; gl_rc=$?; }
+gl_steps() { tr '\n' ' ' 2>/dev/null < "$G/steps"; }
+gl_t() { if [ "$2" -eq 0 ]; then echo "  PASS  golive: $1"; pass=$((pass+1)); else echo "  FAIL  golive: $1 (rc=$gl_rc steps=$(gl_steps)): $gl_out"; fail=$((fail+1)); fi; }
+gl_is() { gl_t "$1" "$([ "$gl_rc" -eq "$2" ] && [[ "$gl_out" == *"$3"* ]] && [ "$(gl_steps)" = "$4" ]; echo $?)"; }
+gl_last() { jq -sc 'map(select(.event == "warcamp" and .action == "golive"))' "$G/r/.charles/dispatches.jsonl"; }
+
+gl_new ok; GL_D='echo SECRET-token-d; echo deploy >> ../steps' gl_run --sql ok.sql
+gl_is "deploy then check gives LIVE <sha>" 0 "LIVE $(dx_git -C "$G/r" rev-parse HEAD)" "deploy check "
+gl_t "output is in the printed log file" "$(gll="$(sed -n 's/^log: //p' <<<"$gl_out")"; [[ "$gll" == */.charles/golive/* ]] && grep -q SECRET-token-d "$gll"; echo $?)"
+gl_t "one golive event, no command text in the dispatch log" "$([ "$(gl_last | jq length)" = 1 ] && [[ "$(gl_last | jq -r '.[0].result')" == "LIVE "* ]] && ! grep -q SECRET "$G/r/.charles/dispatches.jsonl"; echo $?)"
+gl_new dirty; echo x > "$G/r/new"; gl_run; gl_is "a dirty tree is refused" 1 "REFUSED: the tree is not clean" ""
+gl_new off; dx_git -C "$G/r" commit -q --allow-empty -m local; gl_run; gl_is "an unpushed HEAD is refused" 1 "REFUSED: HEAD is not on" ""
+gl_new old; dx_git -C "$G/r" commit -q --allow-empty -m newer; dx_git -C "$G/r" push -q origin main; dx_git -C "$G/r" checkout -q --detach HEAD~1
+gl_run; gl_is "an older commit of the default branch is refused" 1 "REFUSED: origin's main has newer commits" ""
+gl_new sql; gl_run --sql ok.sql --sql bad.sql; gl_is "a destructive --sql file is refused" 1 "REFUSED: destructive: bad.sql:1: DROP TABLE" ""
+glk="${gl_out#*\[key }"; glk="${glk%%]*}"; gl_run --sql ok.sql --sql bad.sql --approved "$glk=yes drop it"; gl_is "his yes to that key goes live" 0 "LIVE " "deploy check "
+gl_t "his words are in the event" "$([ "$(gl_last | jq -r '.[-1].approved')" = "$glk=yes drop it" ]; echo $?)"; rm -f "$G/steps"
+gl_run --sql none.sql; gl_is "an unreadable --sql file is refused" 1 "REFUSED: cannot tell" ""
+gl_new uc; GL_UC=false gl_run; gl_is "a failing --undo-check is refused" 1 "REFUSED: --undo-check failed" ""
+gl_new df; GL_D='echo deploy >> ../steps; false' gl_run; gl_is "a failed deploy is undone" 1 "ROLLED BACK: deploy" "deploy undo "
+gl_new cf; GL_C='echo check >> ../steps; false' gl_run; gl_is "a check that fails 3 times is undone" 1 "ROLLED BACK: check" "deploy check check check undo "
+gl_new cr; GL_C='echo check >> ../steps; [ $(grep -c check ../steps) -ge 3 ]' gl_run; gl_is "a check that passes on the third try is LIVE" 0 "LIVE " "deploy check check check "
+gl_new hang; CSTACK_GOLIVE_MAX=0.3 GL_C='echo check >> ../steps; sleep 60' gl_run; gl_is "a check that hangs is undone" 1 "ROLLED BACK: check" "deploy check check check undo "
+gl_new hangd; CSTACK_GOLIVE_MAX=0.3 GL_D='echo deploy >> ../steps; sleep 60' gl_run; gl_is "a deploy that hangs is undone" 1 "ROLLED BACK: deploy" "deploy undo "
+gl_new uf; GL_D=false GL_U='echo undo >> ../steps; false' gl_run; gl_is "a failed undo says so" 1 "UNDO FAILED: deploy" "undo "
+gl_t "the failed undo is the logged result" "$([ "$(gl_last | jq -r '.[0].result')" = "UNDO FAILED: deploy" ]; echo $?)"
+gl_run_usage() { bash "$GL" "$G/r" --deploy true >/dev/null 2>&1; [ $? -eq 2 ]; }
+gl_t "a missing option is a usage error" "$(gl_run_usage; echo $?)"
+
+gl_wait() { local _; for _ in $(seq 200); do [ -e "$1" ] && return 0; sleep 0.05; done; return 1; }
+gl_bg() { gl_args; CSTACK_GOLIVE_TEST=1 CSTACK_GOLIVE_WAIT=0.05 bash "$GL" "$G/r" "${GLA[@]}" > "$G/out" 2>&1 & GLP=$!; }
+gl_end() { wait "$GLP"; gl_rc=$?; gl_out="$(cat "$G/out")"; }
+gl_new sig; GL_D='echo deploy >> ../steps; touch ../started; while [ ! -e ../release ]; do sleep 0.05; done; echo late >> ../steps' \
+  GL_U='echo undo >> ../steps; touch ../undoing; sleep 0.5; echo undone >> ../steps' gl_bg
+gl_wait "$G/started"; gl_run; gl_t "a second run in the same repo is refused" "$([ "$gl_rc" -eq 1 ] && [[ "$gl_out" == *"REFUSED: another golive"* ]]; echo $?)"
+kill -TERM "$GLP"; gl_wait "$G/undoing"; kill -TERM "$GLP"; kill -INT "$GLP"; kill -HUP "$GLP"; gl_end; touch "$G/release"; sleep 0.2
+gl_is "a signal stops the deploy and undoes once; signals during undo do not cut it off" 1 "ROLLED BACK: deploy" "deploy undo undone "
+gl_new sigc; GL_C='echo check >> ../steps; touch ../started; while :; do sleep 0.05; done' gl_bg
+gl_wait "$G/started"; kill -INT -- "$GLP" 2>/dev/null; kill -TERM "$GLP"; gl_end
+gl_is "a signal during check also undoes" 1 "ROLLED BACK: check" "deploy check undo "
+
 # --- mission record, mission.sh and close (R6, R7, R8) ------------------------
 MS="$(cd "$(dirname "$0")/.." && pwd)/scripts/mission.sh"
 MM="$BOX/mm"; mkdir -p "$MM/docs/specs"; mr_git "$MM" init -q -b feat; mr_git "$MM" config user.name tester; mr_git "$MM" config user.email tester@example.invalid
@@ -7989,40 +8321,28 @@ wc_same() { [ "$(sl_git -C "$W/remote.git" for-each-ref)" = "$WC_REMOTE_BEFORE" 
 wc_head() { sl_git -C "$W/wt" rev-parse HEAD; }
 wc_t() { if [ "$2" -eq 0 ]; then echo "  PASS  $1"; pass=$((pass+1)); else echo "  FAIL  $1 (rc=$wc_rc): $wc_out"; fail=$((fail+1)); fi; }
 
-wc_new rookie rookie; wc_commit package-lock.json; wc_push
-{ [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == "REFUSED: rookie"* ]] && wc_same && [ ! -e "$W/hook-ran" ] && [ ! -e "$W/gh.log" ] \
-  && [ "$(wc_last | jq -c --arg h "$(wc_head)" '[.action, .soldiers, .rank, .branch, .head == $h]')" = '["refused",["rex"],"rookie","feat",true]' ]; }
-wc_t "a rookie's lockfile change is refused, the remote is unchanged, and the refusal is logged" $?
+# ranks are a record, not a gate (R7): each of these is pushed, with the lowest rank in the log
+wc_rank() { # wc_rank LABEL RANK SOLDIER
+  wc_push
+  { [ "$wc_rc" -eq 0 ] && [ "$(sl_git -C "$W/remote.git" rev-parse refs/heads/feat)" = "$(wc_head)" ] \
+    && [ "$(wc_last | jq -r --arg s "$3" '.action + " " + .rank + " " + (.soldiers | index($s) != null | tostring)')" = "pushed $2 true" ]; }
+  wc_t "$1" $?
+}
+wc_new rookie rookie; wc_commit package-lock.json
+wc_rank "a rookie's lockfile change is pushed and logged as rookie" rookie rex
+[ ! -e "$W/hook-ran" ] && grep -q '^pr create .*--base main' "$W/gh.log"; wc_t "the push opens a PR on main and the pre-push hook does not run" $?
 
-wc_new norank ""; wc_commit src/api.txt; wc_push
-{ [ "$wc_rc" -eq 1 ] && wc_same; }; wc_t "a missing rank file is a rookie" $?
+wc_new norank ""; wc_commit src/api.txt; wc_rank "a missing rank file is logged as rookie" rookie rex
 
-wc_new private "private  "; wc_commit src/api.txt; wc_push
-{ [ "$wc_rc" -eq 0 ] && [ "$wc_out" = "PUSHED $(wc_head) https://example.invalid/o/r/pull/9" ] \
-  && [ "$(sl_git -C "$W/remote.git" rev-parse refs/heads/feat)" = "$(wc_head)" ] && grep -q '^pr create .*--base main' "$W/gh.log" \
-  && [ ! -e "$W/hook-ran" ] && [ "$(wc_last | jq -r '.action + " " + .rank + " " + .pr')" = "pushed private https://example.invalid/o/r/pull/9" ]; }
-wc_t "a private's interface change is pushed (trailing spaces in rank ok), and the pre-push hook does not run" $?
+wc_new private "private  "; wc_commit src/api.txt
+wc_rank "a private's rank is logged (trailing spaces in rank ok)" private rex
+[ "$wc_out" = "PUSHED $(wc_head) https://example.invalid/o/r/pull/9" ]; wc_t "a push prints the sha and the PR" $?
 
-wc_new privlock private; wc_commit package-lock.json; wc_push
-{ [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"package-lock.json"* ]] && wc_same && [ ! -e "$W/hook-ran" ]; }
-wc_t "a private's lockfile change is refused and the remote is unchanged" $?
+wc_new privlock private; wc_commit package-lock.json; wc_rank "a private's lockfile change is pushed" private rex
+wc_new privgh private; wc_commit .github/workflows/ci.yml; wc_rank "a private's change under .github is pushed" private rex
+wc_new notoml private 'x = 1'; wc_commit src/api.txt; wc_rank "a repo without deploy_paths does not hold a private" private rex
 
-wc_new privodd private; wc_commit 'infra/dep loy
-"q" é.txt'; wc_push
-{ [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"deploying path"* ]] && wc_same; }
-wc_t "a private's change to a path with spaces, quotes, a newline and non-ASCII still matches a glob" $?
-
-wc_new privgh private; wc_commit .github/workflows/ci.yml; wc_push
-{ [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *".github/workflows/ci.yml"* ]] && wc_same; }
-wc_t "a private's change under .github is always deploying" $?
-
-wc_new sergeant sergeant; wc_commit package-lock.json; wc_push
-{ [ "$wc_rc" -eq 0 ] && [ "$(sl_git -C "$W/remote.git" rev-parse refs/heads/feat)" = "$(wc_head)" ]; }
-wc_t "a sergeant's lockfile change is pushed" $?
-
-wc_new notoml private 'x = 1'; wc_commit src/api.txt; wc_push
-{ [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"deploy_paths is not set"* ]] && wc_same; }
-wc_t "a repo without deploy_paths treats every path as deploying and says to set it" $?
+wc_new sergeant sergeant; wc_commit package-lock.json; wc_rank "a sergeant's lockfile change is pushed" sergeant rex
 
 wc_new late sergeant; wc_commit src/api.txt
 jq -nc --arg d "$W/wt" '{ts:"2026-01-01T00:09:00Z",event:"end",lane:"implement",engine:"claude",run:"im2",dir:$d,soldier:"rex",flow_run_id:"r1",rc:0}' >> "$W/proj/.charles/dispatches.jsonl"; wc_push
@@ -8071,12 +8391,12 @@ wc_new twotrees sergeant; wc_commit src/api.txt; wc_add start review rv2 r1 '{di
 wc_no "a later review of another folder does not cover this one" "graded another folder"
 wc_new closed sergeant; wc_commit src/api.txt; printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; wc_no "a closed run's review is refused" "no open run"
 
-# the lowest rank decides: a second soldier beside sergeant rex, seen by run or by folder
+# the lowest rank is logged: a second soldier beside sergeant rex, seen by run or by folder
 for wc_c in 'run|r1|{dir:"/other/wt"}' 'folder|r0|{}'; do
   IFS='|' read -r wc_by wc_run wc_x <<<"$wc_c"
   wc_new "low-$wc_by" sergeant; wc_commit src/api.txt; mkdir -p "$W/wh/proj/noob"; echo rookie > "$W/wh/proj/noob/rank"
   { wc_ev end implement im0 "$wc_run" "{soldier:\"noob\",rc:0} + $wc_x"; cat "$W/proj/.charles/dispatches.jsonl"; } > "$W/l" && cp "$W/l" "$W/proj/.charles/dispatches.jsonl"
-  wc_no "a rookie's work found by $wc_by holds a sergeant's push" "rookie (noob) may not push"
+  wc_rank "a rookie's work found by $wc_by is logged as the rank of a sergeant's push" rookie noob
 done
 wc_new killed sergeant; wc_commit src/api.txt; wc_add end implement im2 r1 '{soldier:"rex",rc:143}'
 wc_no "a soldier lane killed after the review started counts as work" "after the last review started"
@@ -8093,19 +8413,20 @@ wc_old() { # wc_old RANK RUN END: noob works in folder oldwt, on branch old
     cat "$W/proj/.charles/dispatches.jsonl"; } > "$W/l" && cp "$W/l" "$W/proj/.charles/dispatches.jsonl"
 }
 wc_oldc() { echo "$1" > "$W/oldwt/$1.txt"; sl_git -C "$W/oldwt" add -A; sl_git -C "$W/oldwt" commit -qm "$1"; }
+wc_unpush() { sl_git -C "$W/remote.git" update-ref -d refs/heads/feat; }
 wc_merge() { sl_git -C "$W/wt" merge -q --no-edit "$@"; }
 wc_review() { wc_add start review "$1" r1 "{head:\"$(sl_git -C "$W/wt" rev-parse HEAD)\"}"; wc_add end review "$1" r1 '{rc:0}'
   sed -i 's/^## Open items/- [00:30Z] review\n  ```\n  0 proven, 0 dropped; open: 0\n  ```\n\n&/' "$W/proj/.charles/runs/r1/RUN.md"; }
 wc_yes() { wc_push; [ "$wc_rc" -eq 0 ]; wc_t "$1" $?; [ "$wc_rc" -eq 0 ] || echo "        $wc_out"; }
 for wc_c in 'ended|{rc:0}' 'killed|{rc:143,wrapper_death:true}' 'died|'; do
   wc_new "stacked-${wc_c%%|*}" sergeant; wc_old rookie r0 "${wc_c#*|}"; wc_merge --ff-only old; wc_commit src/api.txt; wc_review rv2
-  wc_no "a branch cut from a rookie's branch holds a sergeant's push (rookie lane ${wc_c%%|*})" "rookie (noob) may not push"
+  wc_rank "a branch cut from a rookie's branch carries the rookie (lane ${wc_c%%|*})" rookie noob; wc_unpush
 done
-sl_git -C "$W/oldwt" commit -q --amend -m amended; wc_no "amending the rookie's branch afterwards doesn't hide its commits" "rookie (noob) may not push"
-sl_git -C "$W/oldwt" checkout -q --detach; sl_git -C "$W/proj" branch -qD old; wc_no "nor does deleting it" "rookie (noob) may not push"
+sl_git -C "$W/oldwt" commit -q --amend -m amended; wc_rank "amending the rookie's branch afterwards doesn't hide its commits" rookie noob; wc_unpush
+sl_git -C "$W/oldwt" checkout -q --detach; sl_git -C "$W/proj" branch -qD old; wc_rank "nor does deleting it" rookie noob; wc_unpush
 sl_git -C "$W/proj" worktree remove --force "$W/oldwt"; wc_no "once the rookie's folder is gone, nobody can say who made them" "cannot tell who made commit"
 wc_new amendhere sergeant; wc_old rookie r0 '{rc:0}'; wc_merge --ff-only old; sl_git -C "$W/wt" commit -q --amend -m mine; wc_review rv2
-wc_no "amending a rookie's commit in this folder doesn't make it this folder's" "rookie (noob) may not push"
+wc_rank "amending a rookie's commit in this folder doesn't make it this folder's" rookie noob
 for wc_c in cherry-pick rebase; do
   wc_new "$wc_c" sergeant; wc_old rookie r0 '{rc:0}'; wc_commit src/api.txt
   if [ "$wc_c" = rebase ]; then sl_git -C "$W/wt" rebase -q old; else sl_git -C "$W/wt" cherry-pick old >/dev/null; fi; wc_review rv2
@@ -8175,6 +8496,112 @@ wc_new timedout sergeant; wc_commit src/api.txt; wc_add start implement im2 r1 '
 wc_new mission sergeant; bash "$MS" "$W/proj" --run r1 >/dev/null 2>&1
 { [ "$(jq -r .soldier "$W/proj/.charles/runs/r1/mission.json")" = rex ]; }; wc_t "mission.json names the soldier" $?
 { [ "$(mm_json .soldier "$mm_id")" = '"plain"' ]; }; wc_t "mission.json says plain for a run without soldiers" $?
+
+# --- warcamp rules, golive, next (wn_, R8-R10): stub gh, no network ------------------------------
+WN_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cat > "$WC/gh-next" <<'EOF2'
+#!/usr/bin/env bash
+st="$(dirname "$0")/.."; printf '%s\n' "$*" >> "$st/gh.log"
+[ ! -e "$st/gh-hang" ] || exec sleep 30
+[ ! -e "$st/gh-fail" ] || { echo "HTTP 502: bad gateway" >&2; exit 1; }
+cat "$st/prs" 2>/dev/null || echo '[]'
+EOF2
+wn_new() { # wn_new NAME: wc_new's repo, one commit, the plan bound in the run, a gh stub for `pr list`
+  wc_new "wn-$1" sergeant; cp "$WC/gh-next" "$W/bin/gh"; chmod +x "$W/bin/gh"
+  wc_commit src/api.txt; sed -i "s|^- flow: feature|- flow: feature\n- spec: $W/wt/docs/specs/p.md|" "$W/proj/.charles/runs/r1/RUN.md"
+}
+wn_seen() { # as codex-run logs it: the commit each review started from, where a test gave none
+  local f="$W/proj/.charles/dispatches.jsonl"
+  jq -c --arg h "$(wc_head)" 'if .event == "start" and .lane == "review" then .head //= $h else . end' "$f" > "$W/seen" 2>/dev/null && ! cmp -s "$W/seen" "$f" && cat "$W/seen" > "$f"
+}
+wn_next() { wn_seen; wc_out="$(env WARCAMP_HOME="$W/wh" WARCAMP_GH_TIMEOUT=2 PATH="$W/bin:$PATH" bash "$WCS" next "${1-$W/wt}" 2>&1)"; wc_rc=$?; }
+wn_has() { # wn_has LABEL TEXT...: next succeeds and prints every TEXT
+  local label="$1" t rc=0; shift; wn_next
+  [ "$wc_rc" -eq 0 ] || rc=1; for t in "$@"; do [[ "$wc_out" == *"$t"* ]] || rc=1; done; wc_t "next: $label" "$rc"
+}
+wn_pr() { # wn_pr STATE HEAD [CHECKS]
+  jq -nc --arg s "$1" --arg h "$2" --argjson c "${3:-[]}" '[{number:7,state:$s,headRefOid:$h,commits:[{oid:$h}],statusCheckRollup:$c}]' > "$W/prs"
+}
+wn_check() { jq -nc --arg n "$1" --arg s "$2" --arg c "${3:-}" '{__typename:"CheckRun",name:$n,status:$s,conclusion:$c}'; }
+wn_drop() { sed -i "$1" "$W/proj/.charles/dispatches.jsonl"; }
+wn_start() { # wn_start TS: a soldier turn with no end
+  jq -nc --arg d "$W/wt" --arg ts "$1" '{ts:$ts,event:"start",lane:"implement",run:"im9",dir:$d,soldier:"rex",flow_run_id:"soldier:rex"}' >> "$W/proj/.charles/dispatches.jsonl"
+}
+
+# R8
+wn_ver="$(jq -r .version "$WN_ROOT/.claude-plugin/plugin.json")"; wn_sha="$(sha256sum "$WN_ROOT/rules/commander.md" | cut -c1-8)"
+wc_out="$(bash "$WCS" rules 2>&1)"; wc_rc=$?
+{ [ "$wc_rc" -eq 0 ] && [ "$(head -n 1 <<<"$wc_out")" = "Rules $wn_ver $wn_sha" ] && [ "$(tail -n +2 <<<"$wc_out")" = "$(cat "$WN_ROOT/rules/commander.md")" ]; }
+wc_t "rules prints this install's commander rules under their version and hash" $?
+mkdir -p "$WC/golive"; cp "$WN_ROOT"/scripts/{warcamp.sh,run-common.sh} "$WC/golive/"
+printf '#!/usr/bin/env bash\nprintf "[%%s]" "$@"; exit 7\n' > "$WC/golive/warcamp-golive.sh"
+wc_out="$(bash "$WC/golive/warcamp.sh" golive /d --deploy 'a b' 2>&1)"; wc_rc=$?
+[ "$wc_rc" -eq 7 ] && [ "$wc_out" = "[/d][--deploy][a b]" ]; wc_t "golive hands its arguments and exit code to warcamp-golive.sh" $?
+
+# R9: each state
+wn_new working; wn_start "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+wn_has "a soldier turn with no end is working" "Rules $wn_ver $wn_sha" "feat  rex  soldier working  (review rounds: 1)" "next: "
+[ "$(head -n 1 <<<"$wc_out")" = "Rules $wn_ver $wn_sha" ]; wc_t "next: the first line is the Rules line" $?
+wn_new stopped; wn_start 2026-01-01T00:09:00Z; wn_has "after 2 hours it stopped without a result" "soldier stopped without a result" "new worktree"
+wn_new dirty; echo x > "$W/wt/new.txt"; wn_has "uncommitted work" "uncommitted work" "git -C $W/wt status" "git -C $W/wt commit"
+wn_new noreview; wn_drop '/"lane":"review"/d'
+wn_has "never reviewed: reviewer headers and the run" "never reviewed" "cstack:claude-reviewer" "charles-dir: $W/wt" "charles-plan: $W/wt/docs/specs/p.md" "charles-base: origin/main" "r1"
+rm -r "$W/proj/.charles/runs/r1"; wn_has "with no run, init comes first" "never reviewed  (review rounds: 0)" "run-state.sh init $W/wt fast-flow"
+wn_new late; wn_seen; echo z > "$W/wt/late.txt"; sl_git -C "$W/wt" add late.txt; sl_git -C "$W/wt" commit -qm late; wn_has "a commit after the last review" "late.txt changed after the last review" "charles-dir: $W/wt"
+wn_new after; wc_add end implement im2 r1 '{soldier:"rex",rc:0}'; wn_has "soldier work after the last review" "soldier work after the last review" "charles-dir: $W/wt"
+wn_new running; wc_add start review rv2 r1 "{ts:\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"; wn_has "a review with no end is running" "review running"
+wn_new unrec; wc_add start review rv2 r1; wc_add end review rv2 r1 '{rc:0}'; wn_has "a finished review nobody recorded" "a finished review is not recorded" "CHARLES_RUN=r1 bash" "phase $W/wt review"
+wn_new open; sed -i 's/open: 0/open: 2/' "$W/proj/.charles/runs/r1/RUN.md"; wn_has "open findings go to the soldier" "findings open  (review rounds: 1)" "send every proven finding"
+
+# R10
+wn_third() { local i; for i in 2 3; do wc_add start review "rv$i" r1; wc_add end review "rv$i" r1 '{rc:0}'
+  sed -i 's/^## Open items/- [00:30Z] review\n  ```\n  1 proven, 0 dropped; open: 1\n  ```\n\n&/' "$W/proj/.charles/runs/r1/RUN.md"; done; }
+wn_new third; wn_third; wn_has "from the third round, stop patching" "findings open  (review rounds: 3)" "stop patching and change the approach"
+[[ "$wc_out" != *"send every proven finding"* ]]; wc_t "next: round three does not send findings again" $?
+
+wn_new unpushed; wn_has "reviewed and not pushed" "reviewed and not pushed" "warcamp push $W/wt --title"
+wn_new pending; wn_pr OPEN "$(wc_head)" "[$(wn_check build IN_PROGRESS)]"; wn_has "checks running" "pull request #7 open, checks running" "gh pr checks 7 --watch"
+wn_new red; wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED FAILURE),$(wn_check lint COMPLETED SUCCESS),{\"__typename\":\"StatusContext\",\"context\":\"vercel\",\"state\":\"ERROR\"}]"
+wn_has "failed checks are named" "pull request #7 open, checks failed (build, vercel)" "gh pr checks 7"
+wn_new nochecks; wn_pr OPEN "$(wc_head)"; wn_has "a PR with no checks is not passed" "pull request #7 open, no checks yet"
+wn_new green; wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED SUCCESS)]"
+wn_has "passed: the ship command" "pull request #7 open, checks passed" "scripts/ship.sh $W/proj 7 --run r1 --commander \""
+wn_new behind; wn_pr OPEN "$(sl_git -C "$W/wt" rev-parse HEAD~1)"; wn_has "an open PR without the last commit is not pushed" "reviewed and not pushed" "#7"
+wn_new merged; wn_pr MERGED "$(wc_head)"
+wn_has "merged with the run open: go live, then close" "merged (#7), run still open" "warcamp golive $W/proj --deploy" "CHARLES_RUN=r1 bash" "run-state.sh close $W/wt"
+printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; wn_next
+[ "$wc_rc" -eq 0 ] && [ "$wc_out" = "Rules $wn_ver $wn_sha"$'\n'"no open pieces" ]; wc_t "next: merged and closed is no piece" $?
+
+# the outcome `run-state.sh close` appends to the plan is not uncommitted work; any other edit is
+for wnc in "" "## Outcome"; do
+  wn_new "cut$wnc"; wn_start 2026-01-01T00:09:00Z; wn_pr MERGED "$(wc_head)"; [ -z "$wnc" ] || printf '\n%s\n\ndone\n' "$wnc" >> "$W/proj/.charles/runs/r1/RUN.md"
+  if [ -n "$wnc" ]; then wn_has "a lane cut off after the merge, run closed: nothing open" "no open pieces"; else wn_has "a lane cut off after the merge, run open: close it" "merged (#7), run still open"; fi
+done
+wn_new outcome; mkdir -p "$W/wt/docs/specs"; printf '# plan\n' > "$W/wt/docs/specs/p.md"; sl_git -C "$W/wt" add -A; sl_git -C "$W/wt" commit -qm plan; wn_pr MERGED "$(wc_head)"
+printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; printf '\n## Run outcome \xe2\x80\x94 2026-01-02\n\nmerged\n' >> "$W/wt/docs/specs/p.md"
+wn_has "a closed run's outcome left in the plan is no piece" "no open pieces"
+sed -i 's/^# plan/# changed/' "$W/wt/docs/specs/p.md"; wn_has "another edit in that file still is uncommitted work" "uncommitted work"
+
+# unreadable is said, never guessed or left out
+wn_new ghfail; touch "$W/gh-fail"; wn_has "a failed gh call says so" "feat  rex  cannot read GitHub: HTTP 502: bad gateway"
+[[ "$wc_out" != *"not pushed"* ]]; wc_t "next: and guesses no state" $?
+wn_new ghhang; touch "$W/gh-hang"; wn_t0=$SECONDS; wn_has "a hung gh call times out" "cannot read GitHub: timed out"
+[ $((SECONDS - wn_t0)) -lt 15 ]; wc_t "next: and ends" $?
+wn_new badrun; rm "$W/proj/.charles/runs/r1/RUN.md"; wn_has "a missing RUN.md is named" "cannot read" "r1/RUN.md"
+wn_new gone; rm -rf "$W/wt"; wn_next "$W/proj"
+[ "$wc_rc" -eq 0 ] && [[ "$wc_out" == *"feat  rex  cannot read the folder"* ]]; wc_t "next: a worktree with no folder is still listed" $?
+wn_new badlog; chmod 000 "$W/proj/.charles/dispatches.jsonl"; wn_next
+[ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"cannot list pieces: cannot read"* ]] && [[ "$wc_out" != *"no open pieces"* ]]; wc_t "next: an unreadable log is not no pieces" $?
+chmod 600 "$W/proj/.charles/dispatches.jsonl"
+
+# the main checkout, a subfolder and no argument see the same, and nothing is written
+wn_new where; sl_git -C "$W/proj" worktree add -q -b idle "$W/idle"
+wn_snap() { find "$W/proj" "$W/wt" -type f -printf '%p %T@ %s\n' | sort; }
+wn_next; wn_a="$wc_out"; touch "$W/wt/src/api.txt"; wn_before="$(wn_snap)"
+wn_next "$W/proj"; [ "$wc_out" = "$wn_a" ] && [[ "$wc_out" != *idle* ]]; wc_t "next: the main checkout lists the same pieces, only where a soldier ran" $?
+[ "$(wn_snap)" = "$wn_before" ]; wc_t "next: writes nothing" $?
+wc_out="$(cd "$W/wt/src" && env PATH="$W/bin:$PATH" bash "$WCS" next 2>&1)"; wc_rc=$?; [ "$wc_out" = "$wn_a" ]; wc_t "next: with no argument, the current folder" $?
+wn_next "$BOX/plain"; [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"not a git repository"* ]]; wc_t "next: outside a repo says so" $?
 
 # --- warcamp show, rank, recruit (wr_): temp WARCAMP_HOME and C13 settings, no network -------------
 WR_="$BOX/wr_"; wr_wh="$WR_/wh"; wr_set="$WR_/settings.json"; wr_p="$WR_/proj"; mkdir -p "$WR_" "$wr_p"
