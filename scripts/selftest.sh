@@ -8569,8 +8569,8 @@ wn_has "a live ship.sh is waited for" "ship.sh is already on it (pid $$" "wait f
 wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED SUCCESS)]"; wn_has "a live ship.sh is waited for once the checks passed" "checks passed" "ship.sh is already" "$wn_lock"
 [[ "$wc_out" != *"scripts/ship.sh"* ]]; wc_t "next: and no second ship.sh after they passed" $?
 wn_pr OPEN "$(wc_head)" "[$(wn_check build IN_PROGRESS)]"; mv "$wn_lock" "$W/proj/.charles/ship-8.lock"
-wn_has "another pull request's live ship.sh goes first" "ship.sh is merging #8 in this repo" "scripts/ship.sh $W/proj 7 --run r1" "--check" "then without --check"
-[[ "$wc_out" != *"--timeout 5400"* ]]; wc_t "next: and this one does not merge yet" $?
+wn_has "another pull request's live ship.sh does not hold this one up" "scripts/ship.sh $W/proj 7 --run r1" "--timeout 5400"
+[[ "$wc_out" != *"--check"* ]]; wc_t "next: and it is the merge, not a check" $?
 rm "$W/proj/.charles/ship-8.lock"; echo 0 > "$wn_lock"; wn_has "pid 0 is no lock" "scripts/ship.sh $W/proj 7" "--timeout 5400"
 bash -c 'echo $$' > "$wn_lock"; wn_has "a dead lock pid is no lock" "scripts/ship.sh $W/proj 7" "--timeout 5400"
 echo junk > "$wn_lock"; wn_has "an unreadable lock pid is no lock" "scripts/ship.sh $W/proj 7" "--timeout 5400"
