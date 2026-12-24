@@ -7989,40 +7989,28 @@ wc_same() { [ "$(sl_git -C "$W/remote.git" for-each-ref)" = "$WC_REMOTE_BEFORE" 
 wc_head() { sl_git -C "$W/wt" rev-parse HEAD; }
 wc_t() { if [ "$2" -eq 0 ]; then echo "  PASS  $1"; pass=$((pass+1)); else echo "  FAIL  $1 (rc=$wc_rc): $wc_out"; fail=$((fail+1)); fi; }
 
-wc_new rookie rookie; wc_commit package-lock.json; wc_push
-{ [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == "REFUSED: rookie"* ]] && wc_same && [ ! -e "$W/hook-ran" ] && [ ! -e "$W/gh.log" ] \
-  && [ "$(wc_last | jq -c --arg h "$(wc_head)" '[.action, .soldiers, .rank, .branch, .head == $h]')" = '["refused",["rex"],"rookie","feat",true]' ]; }
-wc_t "a rookie's lockfile change is refused, the remote is unchanged, and the refusal is logged" $?
+# ranks are a record, not a gate (R7): each of these is pushed, with the lowest rank in the log
+wc_rank() { # wc_rank LABEL RANK SOLDIER
+  wc_push
+  { [ "$wc_rc" -eq 0 ] && [ "$(sl_git -C "$W/remote.git" rev-parse refs/heads/feat)" = "$(wc_head)" ] \
+    && [ "$(wc_last | jq -r --arg s "$3" '.action + " " + .rank + " " + (.soldiers | index($s) != null | tostring)')" = "pushed $2 true" ]; }
+  wc_t "$1" $?
+}
+wc_new rookie rookie; wc_commit package-lock.json
+wc_rank "a rookie's lockfile change is pushed and logged as rookie" rookie rex
+[ ! -e "$W/hook-ran" ] && grep -q '^pr create .*--base main' "$W/gh.log"; wc_t "the push opens a PR on main and the pre-push hook does not run" $?
 
-wc_new norank ""; wc_commit src/api.txt; wc_push
-{ [ "$wc_rc" -eq 1 ] && wc_same; }; wc_t "a missing rank file is a rookie" $?
+wc_new norank ""; wc_commit src/api.txt; wc_rank "a missing rank file is logged as rookie" rookie rex
 
-wc_new private "private  "; wc_commit src/api.txt; wc_push
-{ [ "$wc_rc" -eq 0 ] && [ "$wc_out" = "PUSHED $(wc_head) https://example.invalid/o/r/pull/9" ] \
-  && [ "$(sl_git -C "$W/remote.git" rev-parse refs/heads/feat)" = "$(wc_head)" ] && grep -q '^pr create .*--base main' "$W/gh.log" \
-  && [ ! -e "$W/hook-ran" ] && [ "$(wc_last | jq -r '.action + " " + .rank + " " + .pr')" = "pushed private https://example.invalid/o/r/pull/9" ]; }
-wc_t "a private's interface change is pushed (trailing spaces in rank ok), and the pre-push hook does not run" $?
+wc_new private "private  "; wc_commit src/api.txt
+wc_rank "a private's rank is logged (trailing spaces in rank ok)" private rex
+[ "$wc_out" = "PUSHED $(wc_head) https://example.invalid/o/r/pull/9" ]; wc_t "a push prints the sha and the PR" $?
 
-wc_new privlock private; wc_commit package-lock.json; wc_push
-{ [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"package-lock.json"* ]] && wc_same && [ ! -e "$W/hook-ran" ]; }
-wc_t "a private's lockfile change is refused and the remote is unchanged" $?
+wc_new privlock private; wc_commit package-lock.json; wc_rank "a private's lockfile change is pushed" private rex
+wc_new privgh private; wc_commit .github/workflows/ci.yml; wc_rank "a private's change under .github is pushed" private rex
+wc_new notoml private 'x = 1'; wc_commit src/api.txt; wc_rank "a repo without deploy_paths does not hold a private" private rex
 
-wc_new privodd private; wc_commit 'infra/dep loy
-"q" é.txt'; wc_push
-{ [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"deploying path"* ]] && wc_same; }
-wc_t "a private's change to a path with spaces, quotes, a newline and non-ASCII still matches a glob" $?
-
-wc_new privgh private; wc_commit .github/workflows/ci.yml; wc_push
-{ [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *".github/workflows/ci.yml"* ]] && wc_same; }
-wc_t "a private's change under .github is always deploying" $?
-
-wc_new sergeant sergeant; wc_commit package-lock.json; wc_push
-{ [ "$wc_rc" -eq 0 ] && [ "$(sl_git -C "$W/remote.git" rev-parse refs/heads/feat)" = "$(wc_head)" ]; }
-wc_t "a sergeant's lockfile change is pushed" $?
-
-wc_new notoml private 'x = 1'; wc_commit src/api.txt; wc_push
-{ [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"deploy_paths is not set"* ]] && wc_same; }
-wc_t "a repo without deploy_paths treats every path as deploying and says to set it" $?
+wc_new sergeant sergeant; wc_commit package-lock.json; wc_rank "a sergeant's lockfile change is pushed" sergeant rex
 
 wc_new late sergeant; wc_commit src/api.txt
 jq -nc --arg d "$W/wt" '{ts:"2026-01-01T00:09:00Z",event:"end",lane:"implement",engine:"claude",run:"im2",dir:$d,soldier:"rex",flow_run_id:"r1",rc:0}' >> "$W/proj/.charles/dispatches.jsonl"; wc_push
@@ -8071,12 +8059,12 @@ wc_new twotrees sergeant; wc_commit src/api.txt; wc_add start review rv2 r1 '{di
 wc_no "a later review of another folder does not cover this one" "graded another folder"
 wc_new closed sergeant; wc_commit src/api.txt; printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; wc_no "a closed run's review is refused" "no open run"
 
-# the lowest rank decides: a second soldier beside sergeant rex, seen by run or by folder
+# the lowest rank is logged: a second soldier beside sergeant rex, seen by run or by folder
 for wc_c in 'run|r1|{dir:"/other/wt"}' 'folder|r0|{}'; do
   IFS='|' read -r wc_by wc_run wc_x <<<"$wc_c"
   wc_new "low-$wc_by" sergeant; wc_commit src/api.txt; mkdir -p "$W/wh/proj/noob"; echo rookie > "$W/wh/proj/noob/rank"
   { wc_ev end implement im0 "$wc_run" "{soldier:\"noob\",rc:0} + $wc_x"; cat "$W/proj/.charles/dispatches.jsonl"; } > "$W/l" && cp "$W/l" "$W/proj/.charles/dispatches.jsonl"
-  wc_no "a rookie's work found by $wc_by holds a sergeant's push" "rookie (noob) may not push"
+  wc_rank "a rookie's work found by $wc_by is logged as the rank of a sergeant's push" rookie noob
 done
 wc_new killed sergeant; wc_commit src/api.txt; wc_add end implement im2 r1 '{soldier:"rex",rc:143}'
 wc_no "a soldier lane killed after the review started counts as work" "after the last review started"
@@ -8093,19 +8081,20 @@ wc_old() { # wc_old RANK RUN END: noob works in folder oldwt, on branch old
     cat "$W/proj/.charles/dispatches.jsonl"; } > "$W/l" && cp "$W/l" "$W/proj/.charles/dispatches.jsonl"
 }
 wc_oldc() { echo "$1" > "$W/oldwt/$1.txt"; sl_git -C "$W/oldwt" add -A; sl_git -C "$W/oldwt" commit -qm "$1"; }
+wc_unpush() { sl_git -C "$W/remote.git" update-ref -d refs/heads/feat; }
 wc_merge() { sl_git -C "$W/wt" merge -q --no-edit "$@"; }
 wc_review() { wc_add start review "$1" r1 "{head:\"$(sl_git -C "$W/wt" rev-parse HEAD)\"}"; wc_add end review "$1" r1 '{rc:0}'
   sed -i 's/^## Open items/- [00:30Z] review\n  ```\n  0 proven, 0 dropped; open: 0\n  ```\n\n&/' "$W/proj/.charles/runs/r1/RUN.md"; }
 wc_yes() { wc_push; [ "$wc_rc" -eq 0 ]; wc_t "$1" $?; [ "$wc_rc" -eq 0 ] || echo "        $wc_out"; }
 for wc_c in 'ended|{rc:0}' 'killed|{rc:143,wrapper_death:true}' 'died|'; do
   wc_new "stacked-${wc_c%%|*}" sergeant; wc_old rookie r0 "${wc_c#*|}"; wc_merge --ff-only old; wc_commit src/api.txt; wc_review rv2
-  wc_no "a branch cut from a rookie's branch holds a sergeant's push (rookie lane ${wc_c%%|*})" "rookie (noob) may not push"
+  wc_rank "a branch cut from a rookie's branch carries the rookie (lane ${wc_c%%|*})" rookie noob; wc_unpush
 done
-sl_git -C "$W/oldwt" commit -q --amend -m amended; wc_no "amending the rookie's branch afterwards doesn't hide its commits" "rookie (noob) may not push"
-sl_git -C "$W/oldwt" checkout -q --detach; sl_git -C "$W/proj" branch -qD old; wc_no "nor does deleting it" "rookie (noob) may not push"
+sl_git -C "$W/oldwt" commit -q --amend -m amended; wc_rank "amending the rookie's branch afterwards doesn't hide its commits" rookie noob; wc_unpush
+sl_git -C "$W/oldwt" checkout -q --detach; sl_git -C "$W/proj" branch -qD old; wc_rank "nor does deleting it" rookie noob; wc_unpush
 sl_git -C "$W/proj" worktree remove --force "$W/oldwt"; wc_no "once the rookie's folder is gone, nobody can say who made them" "cannot tell who made commit"
 wc_new amendhere sergeant; wc_old rookie r0 '{rc:0}'; wc_merge --ff-only old; sl_git -C "$W/wt" commit -q --amend -m mine; wc_review rv2
-wc_no "amending a rookie's commit in this folder doesn't make it this folder's" "rookie (noob) may not push"
+wc_rank "amending a rookie's commit in this folder doesn't make it this folder's" rookie noob
 for wc_c in cherry-pick rebase; do
   wc_new "$wc_c" sergeant; wc_old rookie r0 '{rc:0}'; wc_commit src/api.txt
   if [ "$wc_c" = rebase ]; then sl_git -C "$W/wt" rebase -q old; else sl_git -C "$W/wt" cherry-pick old >/dev/null; fi; wc_review rv2
@@ -8175,6 +8164,103 @@ wc_new timedout sergeant; wc_commit src/api.txt; wc_add start implement im2 r1 '
 wc_new mission sergeant; bash "$MS" "$W/proj" --run r1 >/dev/null 2>&1
 { [ "$(jq -r .soldier "$W/proj/.charles/runs/r1/mission.json")" = rex ]; }; wc_t "mission.json names the soldier" $?
 { [ "$(mm_json .soldier "$mm_id")" = '"plain"' ]; }; wc_t "mission.json says plain for a run without soldiers" $?
+
+# --- warcamp rules, golive, next (wn_, R8-R10): stub gh, no network ------------------------------
+WN_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cat > "$WC/gh-next" <<'EOF2'
+#!/usr/bin/env bash
+st="$(dirname "$0")/.."; printf '%s\n' "$*" >> "$st/gh.log"
+[ ! -e "$st/gh-hang" ] || exec sleep 30
+[ ! -e "$st/gh-fail" ] || { echo "HTTP 502: bad gateway" >&2; exit 1; }
+cat "$st/prs" 2>/dev/null || echo '[]'
+EOF2
+wn_new() { # wn_new NAME: wc_new's repo, one commit, the plan bound in the run, a gh stub for `pr list`
+  wc_new "wn-$1" sergeant; cp "$WC/gh-next" "$W/bin/gh"; chmod +x "$W/bin/gh"
+  wc_commit src/api.txt; sed -i "s|^- flow: feature|- flow: feature\n- spec: $W/wt/docs/specs/p.md|" "$W/proj/.charles/runs/r1/RUN.md"
+}
+wn_next() { wc_out="$(env WARCAMP_HOME="$W/wh" WARCAMP_GH_TIMEOUT=2 PATH="$W/bin:$PATH" bash "$WCS" next "${1-$W/wt}" 2>&1)"; wc_rc=$?; }
+wn_has() { # wn_has LABEL TEXT...: next succeeds and prints every TEXT
+  local label="$1" t rc=0; shift; wn_next
+  [ "$wc_rc" -eq 0 ] || rc=1; for t in "$@"; do [[ "$wc_out" == *"$t"* ]] || rc=1; done; wc_t "next: $label" "$rc"
+}
+wn_pr() { # wn_pr STATE HEAD [CHECKS]
+  jq -nc --arg s "$1" --arg h "$2" --argjson c "${3:-[]}" '[{number:7,state:$s,headRefOid:$h,commits:[{oid:$h}],statusCheckRollup:$c}]' > "$W/prs"
+}
+wn_check() { jq -nc --arg n "$1" --arg s "$2" --arg c "${3:-}" '{__typename:"CheckRun",name:$n,status:$s,conclusion:$c}'; }
+wn_drop() { sed -i "$1" "$W/proj/.charles/dispatches.jsonl"; }
+wn_start() { # wn_start TS: a soldier turn with no end
+  jq -nc --arg d "$W/wt" --arg ts "$1" '{ts:$ts,event:"start",lane:"implement",run:"im9",dir:$d,soldier:"rex",flow_run_id:"soldier:rex"}' >> "$W/proj/.charles/dispatches.jsonl"
+}
+
+# R8
+wn_ver="$(jq -r .version "$WN_ROOT/.claude-plugin/plugin.json")"; wn_sha="$(sha256sum "$WN_ROOT/rules/commander.md" | cut -c1-8)"
+wc_out="$(bash "$WCS" rules 2>&1)"; wc_rc=$?
+{ [ "$wc_rc" -eq 0 ] && [ "$(head -n 1 <<<"$wc_out")" = "Rules $wn_ver $wn_sha" ] && [ "$(tail -n +2 <<<"$wc_out")" = "$(cat "$WN_ROOT/rules/commander.md")" ]; }
+wc_t "rules prints this install's commander rules under their version and hash" $?
+mkdir -p "$WC/golive"; cp "$WN_ROOT"/scripts/{warcamp.sh,run-common.sh} "$WC/golive/"
+printf '#!/usr/bin/env bash\nprintf "[%%s]" "$@"; exit 7\n' > "$WC/golive/warcamp-golive.sh"
+wc_out="$(bash "$WC/golive/warcamp.sh" golive /d --deploy 'a b' 2>&1)"; wc_rc=$?
+[ "$wc_rc" -eq 7 ] && [ "$wc_out" = "[/d][--deploy][a b]" ]; wc_t "golive hands its arguments and exit code to warcamp-golive.sh" $?
+
+# R9: each state
+wn_new working; wn_start "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+wn_has "a soldier turn with no end is working" "Rules $wn_ver $wn_sha" "feat  rex  soldier working  (review rounds: 1)" "next: "
+[ "$(head -n 1 <<<"$wc_out")" = "Rules $wn_ver $wn_sha" ]; wc_t "next: the first line is the Rules line" $?
+wn_new stopped; wn_start 2026-01-01T00:09:00Z; wn_has "after 2 hours it stopped without a result" "soldier stopped without a result" "new worktree"
+wn_new dirty; echo x > "$W/wt/new.txt"; wn_has "uncommitted work" "uncommitted work" "git -C $W/wt status" "git -C $W/wt commit"
+wn_new noreview; wn_drop '/"lane":"review"/d'
+wn_has "never reviewed: reviewer headers and the run" "never reviewed" "cstack:claude-reviewer" "charles-dir: $W/wt" "charles-plan: $W/wt/docs/specs/p.md" "charles-base: origin/main" "r1"
+rm -r "$W/proj/.charles/runs/r1"; wn_has "with no run, init comes first" "never reviewed  (review rounds: 0)" "run-state.sh init $W/wt fast-flow"
+wn_new after; wc_add end implement im2 r1 '{soldier:"rex",rc:0}'; wn_has "soldier work after the last review" "soldier work after the last review" "charles-dir: $W/wt"
+wn_new running; wc_add start review rv2 r1 "{ts:\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"; wn_has "a review with no end is running" "review running"
+wn_new unrec; wc_add start review rv2 r1; wc_add end review rv2 r1 '{rc:0}'; wn_has "a finished review nobody recorded" "a finished review is not recorded" "CHARLES_RUN=r1 bash" "phase $W/wt review"
+wn_new open; sed -i 's/open: 0/open: 2/' "$W/proj/.charles/runs/r1/RUN.md"; wn_has "open findings go to the soldier" "findings open  (review rounds: 1)" "send every proven finding"
+
+# R10
+wn_third() { local i; for i in 2 3; do wc_add start review "rv$i" r1; wc_add end review "rv$i" r1 '{rc:0}'
+  sed -i 's/^## Open items/- [00:30Z] review\n  ```\n  1 proven, 0 dropped; open: 1\n  ```\n\n&/' "$W/proj/.charles/runs/r1/RUN.md"; done; }
+wn_new third; wn_third; wn_has "from the third round, stop patching" "findings open  (review rounds: 3)" "stop patching and change the approach"
+[[ "$wc_out" != *"send every proven finding"* ]]; wc_t "next: round three does not send findings again" $?
+
+wn_new unpushed; wn_has "reviewed and not pushed" "reviewed and not pushed" "warcamp push $W/wt --title"
+wn_new pending; wn_pr OPEN "$(wc_head)" "[$(wn_check build IN_PROGRESS)]"; wn_has "checks running" "pull request #7 open, checks running" "gh pr checks 7 --watch"
+wn_new red; wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED FAILURE),$(wn_check lint COMPLETED SUCCESS),{\"__typename\":\"StatusContext\",\"context\":\"vercel\",\"state\":\"ERROR\"}]"
+wn_has "failed checks are named" "pull request #7 open, checks failed (build, vercel)" "gh pr checks 7"
+wn_new nochecks; wn_pr OPEN "$(wc_head)"; wn_has "a PR with no checks is not passed" "pull request #7 open, no checks yet"
+wn_new green; wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED SUCCESS)]"
+wn_has "passed: the ship command" "pull request #7 open, checks passed" "scripts/ship.sh $W/proj 7 --run r1 --commander \""
+wn_new behind; wn_pr OPEN "$(sl_git -C "$W/wt" rev-parse HEAD~1)"; wn_has "an open PR without the last commit is not pushed" "reviewed and not pushed" "#7"
+wn_new merged; wn_pr MERGED "$(wc_head)"
+wn_has "merged with the run open: go live, then close" "merged (#7), run still open" "warcamp golive $W/proj --deploy" "CHARLES_RUN=r1 bash" "run-state.sh close $W/wt"
+printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; wn_next
+[ "$wc_rc" -eq 0 ] && [ "$wc_out" = "Rules $wn_ver $wn_sha"$'\n'"no open pieces" ]; wc_t "next: merged and closed is no piece" $?
+
+# the outcome `run-state.sh close` appends to the plan is not uncommitted work; any other edit is
+wn_new outcome; mkdir -p "$W/wt/docs/specs"; printf '# plan\n' > "$W/wt/docs/specs/p.md"; sl_git -C "$W/wt" add -A; sl_git -C "$W/wt" commit -qm plan; wn_pr MERGED "$(wc_head)"
+printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; printf '\n## Run outcome \xe2\x80\x94 2026-01-02\n\nmerged\n' >> "$W/wt/docs/specs/p.md"
+wn_has "a closed run's outcome left in the plan is no piece" "no open pieces"
+sed -i 's/^# plan/# changed/' "$W/wt/docs/specs/p.md"; wn_has "another edit in that file still is uncommitted work" "uncommitted work"
+
+# unreadable is said, never guessed or left out
+wn_new ghfail; touch "$W/gh-fail"; wn_has "a failed gh call says so" "feat  rex  cannot read GitHub: HTTP 502: bad gateway"
+[[ "$wc_out" != *"not pushed"* ]]; wc_t "next: and guesses no state" $?
+wn_new ghhang; touch "$W/gh-hang"; wn_t0=$SECONDS; wn_has "a hung gh call times out" "cannot read GitHub: timed out"
+[ $((SECONDS - wn_t0)) -lt 15 ]; wc_t "next: and ends" $?
+wn_new badrun; rm "$W/proj/.charles/runs/r1/RUN.md"; wn_has "a missing RUN.md is named" "cannot read" "r1/RUN.md"
+wn_new gone; rm -rf "$W/wt"; wn_next "$W/proj"
+[ "$wc_rc" -eq 0 ] && [[ "$wc_out" == *"feat  rex  cannot read the folder"* ]]; wc_t "next: a worktree with no folder is still listed" $?
+wn_new badlog; chmod 000 "$W/proj/.charles/dispatches.jsonl"; wn_next
+[ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"cannot list pieces: cannot read"* ]] && [[ "$wc_out" != *"no open pieces"* ]]; wc_t "next: an unreadable log is not no pieces" $?
+chmod 600 "$W/proj/.charles/dispatches.jsonl"
+
+# the main checkout, a subfolder and no argument see the same, and nothing is written
+wn_new where; sl_git -C "$W/proj" worktree add -q -b idle "$W/idle"
+wn_snap() { find "$W/proj" "$W/wt" -type f -printf '%p %T@ %s\n' | sort; }
+wn_next; wn_a="$wc_out"; touch "$W/wt/src/api.txt"; wn_before="$(wn_snap)"
+wn_next "$W/proj"; [ "$wc_out" = "$wn_a" ] && [[ "$wc_out" != *idle* ]]; wc_t "next: the main checkout lists the same pieces, only where a soldier ran" $?
+[ "$(wn_snap)" = "$wn_before" ]; wc_t "next: writes nothing" $?
+wc_out="$(cd "$W/wt/src" && env PATH="$W/bin:$PATH" bash "$WCS" next 2>&1)"; wc_rc=$?; [ "$wc_out" = "$wn_a" ]; wc_t "next: with no argument, the current folder" $?
+wn_next "$BOX/plain"; [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"not a git repository"* ]]; wc_t "next: outside a repo says so" $?
 
 # --- warcamp show, rank, recruit (wr_): temp WARCAMP_HOME and C13 settings, no network -------------
 WR_="$BOX/wr_"; wr_wh="$WR_/wh"; wr_set="$WR_/settings.json"; wr_p="$WR_/proj"; mkdir -p "$WR_" "$wr_p"

@@ -652,6 +652,18 @@ tree is clean, and HEAD is on a branch other than the remote's default. Otherwis
 off and no force, and opens the PR (or keeps the open one). Every try is logged to the dispatch log;
 `mission.json` gets a `soldier` field (the names, or `plain`).
 
+A commander (a thread that runs soldiers) uses three more:
+
+```bash
+warcamp next [<dir>]   # every open piece of the project and the next command for each
+warcamp rules          # rules/commander.md of this install, under its version and hash
+warcamp golive ...     # put merged code live (warcamp-golive.sh)
+```
+
+`next` reads only the disk and GitHub, so it is right after a commander's memory is gone. A piece is a
+worktree where a soldier lane ran and whose work is not both merged and closed. It says what it cannot read
+instead of guessing, writes nothing, does not fetch, and ends within 60 s.
+
 A soldier's folder is `${WARCAMP_HOME:-~/.warcamp}/<project>/<name>/` (`<project>` is the repo
 folder's name): `agent.md` (required), `lessons.md`, and `rank`. `WARCAMP_HOME` also holds the
 machine lists `read-paths` and `hosts`, one entry per line (a list file replaces the default whole).
@@ -661,19 +673,12 @@ crates.io and PyPI, and gets a throwaway cache folder `<clone>.cache`, deleted w
 
 Plugins do not load inside the lock, so a soldier gets the rules of your installed ponytail skill as text in its prompt.
 
-| rank | may push |
-|---|---|
-| `rookie` (default; also a missing or unknown rank) | nothing |
-| `private` | only when no changed path is deploying |
-| `sergeant`, `lieutenant` | anything |
-
-The lowest rank decides, over every soldier in the run, in the folder, or in any other folder where a
-commit of the push was made. Git's own log per worktree says which, so keep a folder, unmoved, until its commits are
-pushed, and update with `git merge`: a rebased or cherry-picked commit can't be traced and is refused. Work
-copied as files (`merge --squash`, `git apply`) counts as made where it was committed. A reused folder keeps
-its old soldiers, so give each run a fresh worktree. Deploying paths are `.github/**`,
-`.charles.toml`, `.gitmodules`, and the globs in `deploy_paths = ["infra/*", "Dockerfile"]` in
-`.charles.toml` on the default branch. Unset or unreadable means every path is deploying.
+Ranks are a record, not a gate: no rank and no changed path stops a push. The log keeps the lowest rank
+(`rookie` by default, also for a missing or unknown one) of every soldier in the run, in the folder, or in
+any other folder where a commit of the push was made. Git's own log per worktree says which, so keep a folder,
+unmoved, until its commits are pushed, and update with `git merge`: a rebased or cherry-picked commit can't be
+traced and is refused. Work copied as files (`merge --squash`, `git apply`) counts as made where it was
+committed. A reused folder keeps its old soldiers, so give each run a fresh worktree.
 
 `scripts/escape-test.sh <dir>` runs the real `claude` in the real lock against a probe script and prints
 one line per route (push over https and ssh, `gh`, credentials, sockets, other folders), exit 0 only when
