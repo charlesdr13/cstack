@@ -7035,7 +7035,7 @@ ship_case "merge: hold in the PR's plan holds even when the local copy says go" 
 ship_new blip; touch "$S/view.fail_once"; ship_case "one failed PR read is retried, then merges" "MERGE abc123" 0
 
 # R9 plan binding
-ship_new r9a; echo '[{"filename":"src/app.txt"}]' > "$S/files.json"; ship_case "PR without the run's spec holds" "HOLD: PR is not this run's" 1
+ship_new r9a; echo '[{"filename":"src/app.txt"}]' > "$S/files.json"; ship_case "PR without the run's spec holds" "HOLD: PR is not this run's: its plan docs/specs/p.md is not in the PR" 1
 ship_new r9b; bash "$RS" init "$S/repo" feature nospec >/dev/null; bash "$RS" close "$S/repo" x --run "$RUNID" --force >/dev/null 2>&1
 NS="$(ls -1 "$S/repo/.charles/runs" | grep -v "$RUNID")"
 jq -nc --arg r "$NS" --arg d "$S/gone-wt" '{event:"end",lane:"implement",rc:0,flow_run_id:$r,run:"im-ns",dir:$d}' >> "$S/repo/.charles/dispatches.jsonl"
@@ -7099,7 +7099,7 @@ chmod u+w "$S/repo/.charles/runs/$RUNID"
 ship_new f8a; ship_case "first run merges" "MERGE abc123" 0
 cp "$S/merged.json" "$S/pr.json"; ship_case "a re-run on a merged PR does not print MERGE again" "HOLD: PR is MERGED" 1
 ship_new f8b; echo 1 > "$S/head_flip"; T_START=$SECONDS; ship_case "a head that keeps changing still times out" "HOLD: CI pending" 1 --timeout 1
-ship_new f8c; echo '[{"filename":"other/docs/specs/p.md"}]' > "$S/files.json"; ship_case "spec binding is the exact path, not a suffix" "HOLD: PR is not this run's" 1
+ship_new f8c; echo '[{"filename":"other/docs/specs/p.md"}]' > "$S/files.json"; ship_case "spec binding is the exact path, not a suffix" "HOLD: PR is not this run's: its plan docs/specs/p.md is not in the PR" 1
 
 # --- ship.sh fix slice 2 -------------------------------------------------------
 cfg_case() { # label, config text, expected hold
@@ -8560,7 +8560,16 @@ wn_new third; wn_third; wn_has "from the third round, stop patching" "findings o
 [[ "$wc_out" != *"send every proven finding"* ]]; wc_t "next: round three does not send findings again" $?
 
 wn_new unpushed; wn_has "reviewed and not pushed" "reviewed and not pushed" "warcamp push $W/wt --title"
-wn_new pending; wn_pr OPEN "$(wc_head)" "[$(wn_check build IN_PROGRESS)]"; wn_has "checks running" "pull request #7 open, checks running" "gh pr checks 7 --watch"
+wn_new pending; wn_pr OPEN "$(wc_head)" "[$(wn_check build IN_PROGRESS)]"
+wn_has "checks running: ship.sh right away, so a hold shows now" "pull request #7 open, checks running" "scripts/ship.sh $W/proj 7 --run r1 --commander \"" "\" --timeout 5400"
+[[ "$wc_out" != *"gh pr checks"* ]]; wc_t "next: running checks are left to ship.sh" $?
+wn_lock="$W/proj/.charles/ship-7.lock"; echo $$ > "$wn_lock"
+wn_has "a live ship.sh is waited for" "ship.sh is already waiting for the tests" "wait for it"
+[[ "$wc_out" != *"scripts/ship.sh"* ]]; wc_t "next: and no second ship.sh" $?
+bash -c 'echo $$' > "$wn_lock"; wn_has "a dead lock pid is no lock" "scripts/ship.sh $W/proj 7" "--timeout 5400"
+echo junk > "$wn_lock"; wn_has "an unreadable lock pid is no lock" "scripts/ship.sh $W/proj 7" "--timeout 5400"
+rm "$wn_lock"; printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"
+wn_has "running checks, run closed: reopen first" "run-state.sh reopen $W/proj --run r1, then bash " "--timeout 5400"
 wn_new red; wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED FAILURE),$(wn_check lint COMPLETED SUCCESS),{\"__typename\":\"StatusContext\",\"context\":\"vercel\",\"state\":\"ERROR\"}]"
 wn_has "failed checks are named" "pull request #7 open, checks failed (build, vercel)" "gh pr checks 7"
 wn_new nochecks; wn_pr OPEN "$(wc_head)"; wn_has "a PR with no checks is not passed" "pull request #7 open, no checks yet"

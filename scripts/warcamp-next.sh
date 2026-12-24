@@ -187,12 +187,15 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
     [ "$DEAD" = 0 ] || say "reviewed and not pushed" "warcamp push refuses a folder with a lane that never ended: move the work to a new worktree and run"
     say "reviewed and not pushed${open:+ (#$open lacks the last commit)}" "warcamp push $q --title \"<title>\" --body-file <file>"
   fi
-  local ship watch="cd $q && gh pr checks $open --watch --fail-fast"
+  local ship lpid=""
   ship="bash $(printf %q "$SCRIPT_DIR")/ship.sh $(printf %q "$ROOT") $open --run $RUN --commander \"<why a revert puts everything back>\""
   [ "$CLOSED" = 0 ] || ship="bash $(printf %q "$SCRIPT_DIR")/run-state.sh reopen $(printf %q "$ROOT") --run $RUN, then $ship"
   case "$checks" in
     none) say "pull request #$open open, no checks yet" "wait a minute, then warcamp next again; if it stays, this repo runs no tests on GitHub and ship.sh will not merge it: tell Charles" ;;
-    running) say "pull request #$open open, checks running" "$watch" ;;
+    running) # ship.sh shows every hold before it waits for the tests, so it starts now; its lock is a pid file
+      { read -r lpid < "$ROOT/.charles/ship-$open.lock"; } 2>/dev/null
+      [[ "$lpid" =~ ^[0-9]+$ ]] && kill -0 "$lpid" 2>/dev/null && say "pull request #$open open, checks running" "ship.sh is already waiting for the tests: wait for it, then run warcamp next again"
+      say "pull request #$open open, checks running" "$ship --timeout 5400" ;;
     failed) say "pull request #$open open, checks failed ($failed)" "cd $q && gh pr checks $open, and send the failure to $SOLD; a red status that is not the repo's own tests: $ship --skip-check <name>" ;;
     passed) say "pull request #$open open, checks passed" "$ship" ;;
   esac

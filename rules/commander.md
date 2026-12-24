@@ -30,7 +30,7 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
 - Never edit the wiki, or a soldier's agent.md or lessons.md. Never put secrets, client, lead or member data in a message, commit or pull request.
 
 ## Start a mission
-1. Run `wiki` and `wiki search "<topic>"`, read what matches, and check it against the code.
+1. Run `wiki` and `wiki search "<topic>"`, read what matches, and check it against the code. Before sending the work, find out from the wiki and the live setup what the change runs behind (a proxy, Cloudflare, Windows), and make one proof command go through the same thing.
 2. `warcamp show <project>` lists the soldiers. Read their agent.md and lessons.md in ~/.warcamp/<project>/<name>/.
 3. Split the work into pieces that share no files, one soldier each, at most 3 in progress over all missions. A mission can start while another runs if they share no files. No soldier fits: ask Charles.
 4. Seat with j5_propose_crew. Seat name: the `Name:` in agent.md. model_selection {instanceId: soldier-<name>, model: claude-sonnet-5-6}. workspace {type: "worktree", base_ref: "main", start_from_origin: true, branch: "s/<name>-<mission>"}. No persona.
@@ -48,8 +48,9 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
 5. At open: 0, tick Sign-off with proof for each requirement and commit that file.
 
 ## Push, merge, go live
-1. `warcamp push <wt> --title T --body-file F`. Then `gh pr checks <n> --watch --fail-fast` in the background. GitHub runs the full test suite; do not run it on this laptop.
-2. `bash $S/ship.sh <checkout> <n> --run <id> --commander "<why a revert puts everything back>"` in the background. It holds what is destructive or cannot be judged. Then ask Charles. A red status that is not the repo's own tests: read why, then add `--skip-check <name>`.
+1. `warcamp push <wt> --title T --body-file F`. GitHub runs the full test suite; do not run it on this laptop.
+2. Right after it, in the background: `bash $S/ship.sh <checkout> <n> --run <id> --commander "<why a revert puts everything back>" --timeout 5400`. It shows any hold within a minute, then waits for the tests and merges by itself. It holds what is destructive or cannot be judged. Then ask Charles. A red status that is not the repo's own tests: read why, then add `--skip-check <name>`.
+   Exception: when something live must be checked just before the merge (a render in progress that a restart would kill), run it with `--check` right after the push instead ("HOLD: CI pending" means only the tests, merge conflicts and branch protection are left to check), wait with `gh pr checks <n> --watch --fail-fast`, check the live thing, then ship.
 3. One merge at a time per repo. Watch main after it. If main turns red because of you, have the soldier build the revert first.
 4. If it needs a deploy by hand:
    `warcamp golive <checkout on main> --deploy C --check C --undo C --undo-check C [--sql F]`
