@@ -6961,6 +6961,20 @@ ship_new r6l; echo '[{"filename":"docs/specs/p.md"},{"filename":"scripts/build.s
 ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'name: ci\njobs:\n  t:\n    steps:\n      - run: bash scripts/build.sh'
 jq -n --arg c "$(printf 'npm publish\n' | base64 -w0)" '{type:"file",encoding:"base64",content:$c}' > "$S/contents/scripts_build.sh@head"
 ship_case "a new CI-run file (absent in base) with a deploy line holds" "HOLD: risky path: scripts/build.sh (CI runs it; deploy step)" 1
+ship_ran() { # $1 name, $2 file CI runs, $3 its PR version
+  ship_new "$1"; echo "[{\"filename\":\"docs/specs/p.md\"},{\"filename\":\"$2\"}]" > "$S/files.json"
+  ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml "run: cat $2"; ship_put "$2" 'echo build'
+  jq -n --arg c "$(printf '%s\n' "$3" | base64 -w0)" '{type:"file",encoding:"base64",content:$c}' > "$S/contents/${2//\//_}@head"
+}
+ship_ran r6m docs/OPERATOR.md 'Run npm publish to deploy.'; ship_case "a deploy word in a guide merges" "MERGE abc123" 0
+ship_ran r6n src/a.test.ts 'run("npm publish")'; ship_case "a deploy word in a test file merges" "MERGE abc123" 0
+ship_ran r6o x.test.sh 'npm publish'; ship_case "a test file that is a script still holds" "HOLD: risky path: x.test.sh (CI runs it; deploy step)" 1
+ship_ran r6p scripts/build.sh $'# npm publish\n  // deploy\n\t## kubectl\n#'; ship_case "deploy words on comment lines merge" "MERGE abc123" 0
+ship_ran r6q scripts/a.mjs '#deploy()'; ship_case "a private method named deploy still holds" "HOLD: risky path: scripts/a.mjs (CI runs it; deploy step)" 1
+ship_ran r6r scripts/build.sh '#!/usr/bin/env deploy'; ship_case "a shebang that deploys still holds" "HOLD: risky path: scripts/build.sh (CI runs it; deploy step)" 1
+ship_ran r6s scripts/build.sh 'npm publish # to prod'; ship_case "a deploy command with a comment still holds" "HOLD: risky path: scripts/build.sh (CI runs it; deploy step)" 1
+ship_ran r6t deploy.json '{"post":"npm publish"}'; ship_case "a deploy line in JSON still holds" "HOLD: risky path: deploy.json (CI runs it; deploy step)" 1
+ship_ran r6u docs/OPERATOR.md 'x'; touch "$S/contents/docs_OPERATOR.md@head404"; ship_case "a CI-run guide removed by the PR holds" "HOLD: risky path: docs/OPERATOR.md (CI runs it; removed or renamed)" 1
 ship_new r6e2; jq -n '[{filename:"docs/specs/p.md"}] + [range(3000)|{filename:("f"+tostring)}]' > "$S/files.json"; ship_case "3000 files hold" "HOLD: too many files to read" 1
 ship_new r6f; printf 'enabled = true\nallow = ["example-org/*"]\nrisky_paths = ["^vendor/"]\n' > "$S/cfg/cstack/automerge.toml"
 echo '[{"filename":"docs/specs/p.md"},{"filename":"vendor/x.c"}]' > "$S/files.json"; ship_case "config risky_paths holds" "HOLD: risky path: vendor/x.c" 1
@@ -7399,6 +7413,25 @@ cm_new d3; ship_put_dir .github/workflows rel.yml; ship_put .github/workflows/re
 cm_both .github/workflows/rel.yml $'on: push\njobs:\n  a:\n    run: npm publish\n  b:\n    run: echo hi'; ship_case "another job in a deploy workflow passes" "PASSED: risky path: .github/workflows/rel.yml" 0 "${CM[@]}"
 cm_new d4; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml 'run: bash a.sh'; ship_put a.sh 'bash b.sh'; ship_put b.sh 'bash c.sh'; ship_put c.sh 'echo hi'
 cm_both c.sh 'npm publish'; cm_file db/001.sql 'SELECT 1;'; ship_case "a publish line behind scripts the PR leaves alone holds" "HOLD: risky path: c.sh (CI runs it; deploy step)" 1 "${CM[@]}"; cm_nomerge "behind old scripts"
+cm_ci() { # cm_ci NAME RUN: CI runs RUN, scripts/rel.sh publishes but nothing names it, and a risky path asks for the pass
+  cm_new "$1"; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml "run: $2"; ship_put scripts/rel.sh 'npm publish'; cm_file db/001.sql 'SELECT 1;'
+}
+cm_ci e1 'cat docs/OPERATOR.md'; cm_both docs/OPERATOR.md 'deploy with: bash scripts/rel.sh'
+ship_case "a guide is not a deploy step and the script it names is not followed" "PASSED: risky path: db/001.sql" 0 "${CM[@]}"
+cm_ci e2 'node src/a.test.mjs'; cm_both src/a.test.mjs 'run("bash scripts/rel.sh", "deploy")'
+ship_case "a test file is not a deploy step and the script it names is not followed" "PASSED: risky path: db/001.sql" 0 "${CM[@]}"
+cm_ci e3 'bash a.sh'; cm_both a.sh $'# bash scripts/rel.sh\n  // npm publish\necho hi'
+ship_case "a comment is not a deploy step and the script it names is not followed" "PASSED: risky path: db/001.sql" 0 "${CM[@]}"
+cm_ci e4 'bash a.sh'; ship_put a.sh '# bash scripts/rel.sh'; cm_both a.sh 'bash scripts/rel.sh'
+ship_case "uncommenting a call to an old publish script holds" "HOLD: risky path: scripts/rel.sh (CI runs it; deploy step)" 1 "${CM[@]}"
+cm_ci e5 'node b.mjs'; cm_both b.mjs 'execSync("bash scripts/rel.sh")'
+ship_case "a program file that runs a publish script holds" "HOLD: risky path: scripts/rel.sh (CI runs it; deploy step)" 1 "${CM[@]}"
+cm_new e7; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'# run: bash scripts/rel.sh\nrun: echo hi'; ship_put scripts/rel.sh 'npm publish'
+cm_both .github/workflows/ci.yml 'run: bash scripts/rel.sh'
+ship_case "uncommenting a workflow call to an old publish script holds" "HOLD: risky path: scripts/rel.sh (CI runs it; deploy step)" 1 "${CM[@]}"
+cm_new e6; ship_put_dir .github/workflows rel.yml; ship_put .github/workflows/rel.yml $'on: push\njobs:\n  a:\n    run: npm publish'
+cm_both .github/workflows/rel.yml $'on: push\njobs:\n  a:\n    run: npm publish\n  b:\n    run: npm publish'
+ship_case "a second identical deploy line is new" "HOLD: risky path: .github/workflows/rel.yml (CI runs it; deploy step)" 1 "${CM[@]}"
 cm_new c10; cm_file .github/workflows/ci.yml 'run: echo hi'; cm_head .github/workflows/ci.yml 'run: echo hi'
 ship_case "a harmless workflow change passes" "PASSED: risky path: .github/workflows/ci.yml" 0 "${CM[@]}"
 

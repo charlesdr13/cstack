@@ -223,10 +223,15 @@ load_tree() {
   jq -r '.tree[] | select(.type == "blob") | .path' <<<"$out" > "$TMPD/blobs"
   jq -r '.tree[] | select(.type == "tree") | .path' <<<"$out" > "$TMPD/trees"
 }
+# a whole-line comment runs nothing; -a so a bad byte cannot hide the lines after it
+COMMENT_RE='^[[:space:]]*(#+|//+)([[:space:]]|$)'
+deploy_lines() { grep -avE "$COMMENT_RE" | grep -iE "$DEPLOY_RE"; }
+# guides and tests run no deploy; a test that is itself a script still counts
+docfile() { [[ "$1" =~ \.mdx?$ ]] || { [[ "${1##*/}" =~ \.(test|spec)\. ]] && ! scriptlike "$1"; }; }
 # repo paths a text names: every delimited token that is a blob (also under a working-directory);
 # a directory adds its action.yml; `make` adds Makefile; npm/pnpm run and yarn add package.json
 named_paths() {
-  local text; text="$(sed -E 's#\$\{\{[[:space:]]*github\.workspace[[:space:]]*\}\}/##g; s#\$\{?GITHUB_WORKSPACE\}?/##g')"
+  local text; text="$(grep -avE "$COMMENT_RE" | sed -E 's#\$\{\{[[:space:]]*github\.workspace[[:space:]]*\}\}/##g; s#\$\{?GITHUB_WORKSPACE\}?/##g')"
   sed -nE 's/^[[:space:]-]*working-directory:[[:space:]]*//p' <<<"$text" | tr -d "\"'" | sed 's#^\./##; s#/$##; s/[[:space:]]*#.*$//' > "$TMPD/wds"
   grep -oE '(^|[;&|[:space:]])cd[[:space:]]+[^;&|[:space:]]+' <<<"$text" | awk '{print $NF}' | tr -d "\"'" | sed 's#^\./##; s#/$##' >> "$TMPD/wds"
   tr -s ' \t\r\n"\047;(),|&`<>=' '\n' <<<"$text" | sed 's#^\./##; s#/$##' | awk -v bf="$TMPD/blobs" -v tf="$TMPD/trees" -v wf="$TMPD/wds" '
@@ -368,9 +373,10 @@ check_workflows_and_paths() { # R6 + R7
       # a file CI runs is risky only when the PR's version deploys or publishes (or is gone)
       if [ -n "$hit" ]; then
         base_read "$f" "$(jf .headRefOid)" || { pass_or_hold "risky path: $f (CI runs it; removed or renamed)"; continue; }
+        ! docfile "$f" || continue
         HF="$BF"; base_read "$f" || BF=""
         # holds only on a deploy line the PR adds (lines already in the base version are not new)
-        added="$(grep -iE "$DEPLOY_RE" <<<"$HF" | grep -vxFf <(printf '%s\n' "$BF"))"  # no grep -q: SIGPIPE under pipefail would skip the hold
+        added="$(deploy_lines <<<"$HF" | grep -vxFf <(printf '%s\n' "$BF"))"  # no grep -q: SIGPIPE under pipefail would skip the hold
         [ -n "$added" ] && hold "risky path: $f (CI runs it; deploy step)"
       fi
     done <<<"$INVOKED"
@@ -425,8 +431,9 @@ commander_deploy_lines() {
   while [ "$n" -lt "${#queue[@]}" ]; do
     f="${queue[n]}"; n=$((n+1))
     [ "$n" -le 150 ] || hold "CI runs too many files to read"
+    ! docfile "$f" || continue
     base_read "$f" "$head" || continue # gone in the PR; base_read holds when it cannot read
-    new="$(grep -iE "$DEPLOY_RE" <<<"$BF" | sort)"; when="$(wf_when <<<"$BF")"
+    new="$(deploy_lines <<<"$BF" | LC_ALL=C sort)"; when="$(wf_when <<<"$BF")"
     # any file can run another; past the changed ones, only a script's own names are followed
     if in_list "$f" "$changed" || scriptlike "$f"; then
       while IFS= read -r cand; do
@@ -439,7 +446,7 @@ commander_deploy_lines() {
     # only what CI ran before has old deploy lines, and a workflow only while it runs at the same times
     if in_list "$f" "$changed" && { [[ "$f" =~ ^\.github/(workflows|actions)/ ]] || in_list "$f" "$ran"; } && base_read "$f" \
       && { [[ "$f" != .github/workflows/* ]] || [ "$when" = "$(wf_when <<<"$BF")" ]; }; then
-      new="$(comm -23 <(printf '%s\n' "$new") <(grep -iE "$DEPLOY_RE" <<<"$BF" | sort))"
+      new="$(LC_ALL=C comm -23 <(printf '%s\n' "$new") <(deploy_lines <<<"$BF" | LC_ALL=C sort))"
     fi
     [ -z "$new" ] || hold "risky path: $f (CI runs it; deploy step)"
   done
