@@ -225,7 +225,7 @@ load_tree() {
 }
 # a whole-line comment runs nothing; -a so a bad byte cannot hide the lines after it
 COMMENT_RE='^[[:space:]]*(#+|//+)([[:space:]]|$)'
-deploy_lines() { grep -avE "$COMMENT_RE" | grep -iE "$DEPLOY_RE"; }
+deploy_lines() { grep -avE "$COMMENT_RE" | grep -aiE "$DEPLOY_RE"; }
 # guides and tests run no deploy; a test that is itself a script still counts
 docfile() { [[ "$1" =~ \.mdx?$ ]] || { [[ "${1##*/}" =~ \.(test|spec)\. ]] && ! scriptlike "$1"; }; }
 # repo paths a text names: every delimited token that is a blob (also under a working-directory);
@@ -376,7 +376,7 @@ check_workflows_and_paths() { # R6 + R7
         ! docfile "$f" || continue
         HF="$BF"; base_read "$f" || BF=""
         # holds only on a deploy line the PR adds (lines already in the base version are not new)
-        added="$(deploy_lines <<<"$HF" | grep -vxFf <(printf '%s\n' "$BF"))"  # no grep -q: SIGPIPE under pipefail would skip the hold
+        added="$(deploy_lines <<<"$HF" | grep -avxFf <(printf '%s\n' "$BF"))"  # no grep -q: SIGPIPE under pipefail would skip the hold
         [ -n "$added" ] && hold "risky path: $f (CI runs it; deploy step)"
       fi
     done <<<"$INVOKED"

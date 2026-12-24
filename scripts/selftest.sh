@@ -6973,6 +6973,7 @@ ship_ran r6p scripts/build.sh $'# npm publish\n  // deploy\n\t## kubectl\n#'; sh
 ship_ran r6q scripts/a.mjs '#deploy()'; ship_case "a private method named deploy still holds" "HOLD: risky path: scripts/a.mjs (CI runs it; deploy step)" 1
 ship_ran r6r scripts/build.sh '#!/usr/bin/env deploy'; ship_case "a shebang that deploys still holds" "HOLD: risky path: scripts/build.sh (CI runs it; deploy step)" 1
 ship_ran r6s scripts/build.sh 'npm publish # to prod'; ship_case "a deploy command with a comment still holds" "HOLD: risky path: scripts/build.sh (CI runs it; deploy step)" 1
+ship_ran r6v scripts/build.sh "$(printf 'npm publish # d\351ploy')"; ship_case "a badly encoded byte does not hide a deploy line" "HOLD: risky path: scripts/build.sh (CI runs it; deploy step)" 1
 ship_ran r6t deploy.json '{"post":"npm publish"}'; ship_case "a deploy line in JSON still holds" "HOLD: risky path: deploy.json (CI runs it; deploy step)" 1
 ship_ran r6u docs/OPERATOR.md 'x'; touch "$S/contents/docs_OPERATOR.md@head404"; ship_case "a CI-run guide removed by the PR holds" "HOLD: risky path: docs/OPERATOR.md (CI runs it; removed or renamed)" 1
 ship_new r6e2; jq -n '[{filename:"docs/specs/p.md"}] + [range(3000)|{filename:("f"+tostring)}]' > "$S/files.json"; ship_case "3000 files hold" "HOLD: too many files to read" 1
@@ -7432,6 +7433,12 @@ ship_case "uncommenting a workflow call to an old publish script holds" "HOLD: r
 cm_new e6; ship_put_dir .github/workflows rel.yml; ship_put .github/workflows/rel.yml $'on: push\njobs:\n  a:\n    run: npm publish'
 cm_both .github/workflows/rel.yml $'on: push\njobs:\n  a:\n    run: npm publish\n  b:\n    run: npm publish'
 ship_case "a second identical deploy line is new" "HOLD: risky path: .github/workflows/rel.yml (CI runs it; deploy step)" 1 "${CM[@]}"
+cm_new z1; ship_put_dir .github/workflows rel.test.yml; ship_put .github/workflows/rel.test.yml 'run: echo hi'; cm_both .github/workflows/rel.test.yml 'run: npm publish'
+ship_case "a workflow named like a test still holds" "HOLD: risky path: .github/workflows/rel.test.yml (CI runs it; deploy step)" 1 "${CM[@]}"
+cm_new z2; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml 'run: cat docs/OPERATOR.md'; ship_put docs/OPERATOR.md 'bash scripts/rel.sh'; ship_put scripts/rel.sh 'npm publish'
+cm_both .github/workflows/ci.yml 'run: bash scripts/rel.sh'; ship_case "a publish script only a guide named before holds once CI runs it" "HOLD: risky path: scripts/rel.sh (CI runs it; deploy step)" 1 "${CM[@]}"
+cm_ci z4 'bash a.sh'; ship_put a.sh 'echo hi'; cm_both a.sh "$(printf 'npm publish # d\351ploy')"
+ship_case "a badly encoded byte does not hide a deploy line" "HOLD: risky path: a.sh (CI runs it; deploy step)" 1 "${CM[@]}"
 cm_new c10; cm_file .github/workflows/ci.yml 'run: echo hi'; cm_head .github/workflows/ci.yml 'run: echo hi'
 ship_case "a harmless workflow change passes" "PASSED: risky path: .github/workflows/ci.yml" 0 "${CM[@]}"
 
