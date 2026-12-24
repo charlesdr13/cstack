@@ -187,12 +187,22 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
     [ "$DEAD" = 0 ] || say "reviewed and not pushed" "warcamp push refuses a folder with a lane that never ended: move the work to a new worktree and run"
     say "reviewed and not pushed${open:+ (#$open lacks the last commit)}" "warcamp push $q --title \"<title>\" --body-file <file>"
   fi
-  local ship watch="cd $q && gh pr checks $open --watch --fail-fast"
+  local ship lpid lock other=""
   ship="bash $(printf %q "$SCRIPT_DIR")/ship.sh $(printf %q "$ROOT") $open --run $RUN --commander \"<why a revert puts everything back>\""
   [ "$CLOSED" = 0 ] || ship="bash $(printf %q "$SCRIPT_DIR")/run-state.sh reopen $(printf %q "$ROOT") --run $RUN, then $ship"
+  # ship.sh shows every hold before it waits for the tests, so it starts at once; its lock is a pid file, one per PR
+  for lock in "$ROOT"/.charles/ship-*.lock; do
+    lpid=""; { read -r lpid < "$lock"; } 2>/dev/null
+    [[ "$lpid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$lpid" 2>/dev/null || continue
+    [ "$lock" != "$ROOT/.charles/ship-$open.lock" ] || say "pull request #$open open, checks $checks" "ship.sh is already on it (pid $lpid in $lock) and merges when the tests pass: wait for it, then run warcamp next again"
+    other="${lock##*/ship-}"; other="${other%.lock}"
+  done
+  case "$checks" in
+    running|passed) [ -z "$other" ] || say "pull request #$open open, checks $checks" "ship.sh is merging #$other in this repo: run $ship --check now to see any hold, and when #$other is merged and main is green, then without --check" ;;
+  esac
   case "$checks" in
     none) say "pull request #$open open, no checks yet" "wait a minute, then warcamp next again; if it stays, this repo runs no tests on GitHub and ship.sh will not merge it: tell Charles" ;;
-    running) say "pull request #$open open, checks running" "$watch" ;;
+    running) say "pull request #$open open, checks running" "$ship --timeout 5400" ;;
     failed) say "pull request #$open open, checks failed ($failed)" "cd $q && gh pr checks $open, and send the failure to $SOLD; a red status that is not the repo's own tests: $ship --skip-check <name>" ;;
     passed) say "pull request #$open open, checks passed" "$ship" ;;
   esac

@@ -305,7 +305,7 @@ check_plan() { # R9
     done < <({ git -C "$REPO_DIR" rev-parse --show-toplevel; printf '%s\n' "$DIR"; git -C "$REPO_DIR" worktree list --porcelain | sed -n 's/^worktree //p'; } 2>/dev/null)
   fi
   jq -e --arg r "$rel" 'any(.[]; .filename == $r)' >/dev/null 2>&1 <<<"$FILES" && hit=1
-  [ -n "$hit" ] || hold "PR is not this run's"
+  [ -n "$hit" ] || hold "PR is not this run's: its plan $rel is not in the PR"
   PLAN_REL="$rel"
   # the PR's copy, not a local one: a run root can hold an older plan than the worktree the PR carries
   base_read "$rel" "$(jf .headRefOid)" || hold "cannot read plan $spec"
