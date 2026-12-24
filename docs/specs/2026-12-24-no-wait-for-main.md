@@ -26,3 +26,5 @@ Grill waived: two instruction lines and a removed branch.
 - [x] **R4** `ship.sh` takes one lock per repo for its last "does the head contain the base" check and the merge itself. A second `ship.sh` waits for it, and when the base moved meanwhile it updates and retests its branch, or holds, instead of merging. A selftest case shows it, and it fails on the old code. — selftest "waits for another merge in the repo, then sees the base moved": on the old code it printed MERGE abc123, now it does not merge.
 
 review: 2 proven, 0 dropped; both fixed, no second round. Green on 928803c: selftest 1153 passed, 0 failed; doctor 19 ok, 0 failing; GitHub selftest passed.
+
+Retest on top of 3.9.3 (`8005e26`), released as 3.9.4: selftest 1173 passed, 0 failed; doctor 19 ok, 0 failing. Only the version numbers clashed.
