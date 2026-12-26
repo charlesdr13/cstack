@@ -1128,6 +1128,8 @@ run_review() {
 
   if git -C "$DIR" rev-parse --git-dir >/dev/null 2>&1; then
     if [ -n "$BASE" ]; then
+      # from where the branch began: against the tip, work that landed later reads as removed by the branch
+      local fork; fork="$(git -C "$DIR" merge-base "$BASE" HEAD 2>/dev/null)" && BASE="$fork"
       if ! git -C "$DIR" diff "$BASE" -- . "${excludes[@]}" > "$box/changes.diff"; then
         echo "codex-run.sh: refusing review — git error while assembling review diff (git diff $BASE)" >&2
         rm -rf "$box"

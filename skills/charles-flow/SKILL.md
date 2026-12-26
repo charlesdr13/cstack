@@ -148,8 +148,8 @@ re-dispatch on top of a RUNNING lane. `--fast` only for scoped lookups; keep `ma
 where a wrong answer is expensive. Explorers: 3, at most 5. `codex-run` is on PATH (a
 SessionStart hook links it); never hardcode a path into a checkout.
 
-`--base <ref>` grades `<ref>..working-tree`; required once `HEAD` has moved, or the
-reviewer sees an empty diff.
+`--base <ref>` grades the branch from where it left `<ref>`, plus the working tree;
+required once `HEAD` has moved, or the reviewer sees an empty diff.
 
 Lanes inherit no skills: name one in the brief (`ponytail`) or it does not apply.
 Never point an unattended lane at interview skills (`grill-me`).
