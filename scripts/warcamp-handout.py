@@ -520,7 +520,7 @@ def seat(repo, p, start, lock, resumed=False):
             try:
                 # the child holds the lock while it lives, so no other pass acts on a half-made chat
                 done = run([J5, "thread", "start", repo, "-", "--title", start["title"], "--provider", "soldier-" + sailor,
-                            "--model", MODEL, "--worktree", "origin/" + default, "--branch", start["branch"], "--json"],
+                            "--model", MODEL, "--reasoning", "medium", "--worktree", "origin/" + default, "--branch", start["branch"], "--json"],
                            120, stdin=text, pass_fds=[lock])
             except subprocess.TimeoutExpired:
                 add(p["project"], start)  # C13 may still be making it: the 30 s before the lookup count from here
