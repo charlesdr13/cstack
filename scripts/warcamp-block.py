@@ -43,6 +43,8 @@ LONG = {prog: dict.fromkeys(flags.split(), 1) for prog, flags in {
     "jq": "--indent --from-file",
     "diff": "--label --exclude --exclude-from --starting-file --ignore-matching-lines --show-function-line --width "
             "--tabsize --horizon-lines",
+    "sed": "--expression --file --line-length",
+    "awk": "--file --assign --field-separator",
     "gh": "--repo",
 }.items()}
 LONG["jq"].update(dict.fromkeys("--arg --argjson --slurpfile --rawfile --argfile".split(), 2))
@@ -100,6 +102,26 @@ def scan(s, i=0, closer=False):
         cmd["subs"].append(scan(s[at + 1:close])[0])
         return close + 1
 
+    def arithmetic(at):
+        """at: after "((". Judges the substitutions in it and -> the index past "))", or None when it is no
+        arithmetic but "$(" and a subshell."""
+        depth = 0
+        for m in re.compile(r"[()]").finditer(s, at):
+            depth += 1 if m[0] == "(" else -1
+            if depth < 0:
+                break
+        if depth >= 0 or s[m.start():m.start() + 2] != "))":
+            return None
+        k = at
+        while k < m.start():
+            if s.startswith("$(", k):
+                k = s.startswith("$((", k) and arithmetic(k + 3) or sub(k + 2)
+            elif s[k] == "`":
+                k = backtick(k)
+            else:
+                k += 1
+        return m.start() + 2
+
     while i < len(s):
         c = s[i]
         if c in " \t":
@@ -128,8 +150,8 @@ def scan(s, i=0, closer=False):
                 if s[i] == "\\" and s[i + 1:i + 2] in ('"', "\\", "$", "`", "\n"):
                     word += s[i + 1].strip("\n")
                     i += 2
-                elif s.startswith("$((", i):
-                    i, word = s.index("))", i) + 2, word + "0"  # arithmetic
+                elif s.startswith("$((", i) and (after := arithmetic(i + 3)):
+                    i, word = after, word + "0"
                 elif s.startswith("$(", i):
                     i, word = sub(i + 2), word + "$()"
                 elif s[i] == "`":
@@ -138,9 +160,9 @@ def scan(s, i=0, closer=False):
                     word += s[i]
                     i += 1
             i += 1
-        elif s.startswith("$((", i) or (word is None and s.startswith("((", i)):
-            i = s.index("))", i) + 2  # arithmetic
-            word = (word or "") + "0"
+        elif (s.startswith("$((", i) and (after := arithmetic(i + 3))
+              or word is None and s.startswith("((", i) and (after := arithmetic(i + 2))):
+            i, word = after, (word or "") + "0"
         elif s.startswith("$(", i):
             i, word = sub(i + 2), (word or "") + "$()"
         elif c == "`":
@@ -198,7 +220,7 @@ def resolve(path, cwd):
     """The real path, or None when it cannot be told (an unknown variable, an unknown folder)."""
     if path.startswith("~"):
         path = os.path.expanduser(path)
-    if not path or path.startswith("$") or (cwd is None and not os.path.isabs(path)):
+    if not path or len(path) > LIMIT or path.startswith("$") or (cwd is None and not os.path.isabs(path)):
         return None
     path = os.path.normpath(os.path.join(cwd or "/", path))
     return path if MEMORY.match(path) else os.path.realpath(path)  # a memory folder may be a link
@@ -296,7 +318,7 @@ def writes(prog, args):
     if prog == "patch" and "--dry-run" not in args:
         return positional(args, "pidoFBDrz")[:1] or [next((args[n + 1] for n, a in enumerate(args[:-1]) if a == "-d"), ".")]
     if prog == "sed" and has(args, "i", "--in-place"):
-        paths = positional(args, "efl")
+        paths = positional(args, "efl", prog)
         return paths if has(args, "ef", "--expression", "--file") else paths[1:]
     return []
 
@@ -315,10 +337,11 @@ def git(args, cwd):
         return "read"
     if sub == "log" and any(a in ("-p", "-u", "--patch") or re.match(r"-U\d", a) for a in rest):
         return "read"
-    if sub == "show" and {"-s", "--no-patch"} & set(rest):
+    blob = sub == "show" and any(":" in a and not a.startswith("-") for a in rest)  # rev:file prints the file
+    if sub == "show" and not blob and {"-s", "--no-patch"} & set(rest):
         return None
-    if sub in ("diff", "show") and not any(a.startswith(("--stat", "--shortstat", "--numstat", "--name-only",
-                                                         "--name-status", "--quiet")) for a in rest):
+    if sub in ("diff", "show") and (blob or not any(a.startswith(
+            ("--stat", "--shortstat", "--numstat", "--name-only", "--name-status", "--quiet")) for a in rest)):
         return "read"
     if sub == "apply" and not {"--check", "--stat", "--numstat", "--summary"} & set(rest) and not writable(cwd):
         return "write"
@@ -360,7 +383,8 @@ class Judge:
                 self.command(**item)
 
     def expand(self, word):
-        return re.sub(r"\$\{(\w+)\}|\$(\w+)", lambda m: self.vars.get(m[1] or m[2], m[0]), word)
+        full = re.sub(r"\$\{(\w+)\}|\$(\w+)", lambda m: self.vars.get(m[1] or m[2], m[0]), word)
+        return word if len(full) > LIMIT else full  # too long: unknown
 
     def subshells(self, subs):
         for items in subs:
@@ -490,7 +514,8 @@ def judge(tool, given, cwd, background, only_block=False):
         path = value("file_path") or value("path") or ("." if tool != "Read" else "")
         if tool == "Glob":  # judged by the part of the pattern before its first wildcard
             path = os.path.join(value("path"), re.split(r"[*?\[{]", value("pattern"))[0]) or "."
-        if not readable(resolve(path, j.cwd)):
+        images = tool == "Glob" and value("pattern").lower().endswith(IMAGES)
+        if not images and not readable(resolve(path, j.cwd)):
             j.refuse("read", "%s %s" % (tool, path))
     elif tool in ("Edit", "Write", "NotebookEdit"):
         path = value("file_path") or value("notebook_path")

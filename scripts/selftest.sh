@@ -3354,7 +3354,11 @@ cb_yes 'bash -o pipefail -c "gh pr view 4"; bash -eo pipefail -c "true"'
 for c in 'B="timeout 9 $B"; $B true' 'RUN="env $RUN"; $RUN x' 'A="env $B"; B="env $A"; $A x' \
     "A='\$B x'; B='env \$A'; A='env \$B'; \$A y" 'for B in "env $B"; do $B x; done' \
     "A='bash -c \"\$B\"; bash -c \"\$B\"'; B='bash -c \"\$A\"; bash -c \"\$A\"'; bash -c \"\$A\"" \
-    "A=xxxxxxxxxx$(printf '; A="$A$A$A$A$A$A$A$A"%.0s' {1..12}); true \$A"; do
+    "A=xxxxxxxxxx$(printf '; A="$A$A$A$A$A$A$A$A"%.0s' {1..12}); true \$A" \
+    "A=/a/a/a/a; A=$(printf '$A%.0s' {1..8}); A=$(printf '$A%.0s' {1..8}); A=$(printf '$A%.0s' {1..8}); cat $(printf '$A%.0s' {1..1000})" \
+    'A='\''env $B'\''; B='\''env $C'\''; C='\''$A'\''; $A x' \
+    'A='\''env $B x'\''; B='\''env $C y'\''; C='\''env $A z'\''; $A x' \
+    'A='\''bash -c "$B"; bash -c "$B"'\''; B='\''bash -c "$C"; bash -c "$C"'\''; C='\''bash -c "$A"; bash -c "$A"'\''; bash -c "$A"'; do
   cb_out="$(jq -nc --arg c "$c" '{tool:"Bash",input:$c,cwd:"/tmp"}' | timeout 1 python3 -I "$cb_root/scripts/warcamp-block.py" --replay)" \
     && [ "$cb_out" = pass ]; cb_t "ends at once: ${c:0:60}" $?
 done
@@ -3388,6 +3392,23 @@ cb_no "$CB_CHECK" 'diff --from-file src/a.ts /tmp/x'
 cb_yes 'git show -s HEAD; git show --no-patch --format=%H HEAD'
 cb_no "$CB_CHECK" 'true "$(cargo test)"'
 cb_yes 'true "$((SECONDS/60)) min"; true "$((n > 3))"'
+cb_no "$CB_CHECK" 'echo "$(( $(cargo test | wc -l) + 1 ))"'
+cb_no "$CB_CHECK" 'echo $(( $(cargo test | wc -l) + 1 ))'
+cb_no "$CB_CHECK" 'echo "$(( `cargo test | wc -l` + 1 ))"'
+cb_no "$CB_CHECK" 'echo $(( `cargo test | wc -l` + 1 ))'
+cb_no "$CB_CHECK" '(( $(cargo test | wc -l) > 0 ))'
+cb_no "$CB_CHECK" 'echo $(( $((cargo test) | wc -l) + 1 ))'
+cb_no "$CB_CHECK" 'out="$((cargo test) 2>&1 | tail -5)"; true'
+cb_no "$CB_CHECK" '((cargo test) 2>&1 | tail -5)'
+cb_yes 'echo "$(( (n+1) * 2 ))" $(( (n+1) * 2 )); (( n > 3 )) && echo x'
+cb_no "$CB_CHECK" 'git show -s HEAD:scripts/ship.sh'
+cb_no "$CB_CHECK" 'git show --stat HEAD:scripts/ship.sh'
+cb_yes 'git show -s --format=%h:%s HEAD'
+cb_yes "sed --expression 's/a/b/' /tmp/x; sed --file /tmp/s.sed /tmp/x; sed --line-length 9 p /tmp/x; sed -i --expression s/a/b/ /tmp/x"
+cb_yes "awk --file /tmp/p.awk /tmp/x; awk --assign a=1 --field-separator : '{print}' /tmp/x"
+cb_no "$CB_CHECK" 'sed --file /tmp/s.sed src/a.ts'
+cb_no "$CB_CHECK" 'awk --file /tmp/p.awk src/a.ts'
+cb_yes "cat src$(printf '/.%.0s' {1..6000})/a.ts"  # a path past the size limit is unknown
 cb_no "$CB_CHECK" 'git grep foo'
 cb_no "$CB_CHECK" 'git -C /tmp blame a'
 cb_no "$CB_CHECK" 'git log -p -3'
@@ -3431,6 +3452,7 @@ cb_deny "Glob of code" "$CB_CHECK" cap Glob '{"pattern":"**/*.ts"}'
 cb_silent "Glob of the plans by pattern" cap Glob '{"pattern":"docs/specs/**/*.md"}'
 cb_silent "Glob of the plans under a path" cap Glob '{"pattern":"specs/**/*.md","path":"docs"}'
 cb_deny "Glob of code by pattern" "$CB_CHECK" cap Glob '{"pattern":"src/**/*.ts"}'
+cb_silent "Glob of images" cap Glob "$(cb_path pattern "$CBR/shots/*.png")"
 cb_deny "Edit of code" "$CB_Q" cap Edit "$(cb_path file_path "$CBR/src/a.ts")"
 cb_deny "Write outside /tmp" "$CB_Q" cap Write "$(cb_path file_path /nonexistent/x)"
 cb_silent "Write of a plan" cap Write "$(cb_path file_path "$CBR/docs/specs/x.md")"
