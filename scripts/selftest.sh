@@ -9791,5 +9791,60 @@ bash "$SY_SH" nope "$SYW" "$SYC" >/dev/null 2>&1; sy_t usage [ "$?" -eq 2 ]
 bash "$SY_SH" out "$SYW" >/dev/null 2>&1; sy_t 'usage args' [ "$?" -eq 2 ]
 sy_done "sync: out still works after gc --prune=now; bad usage exits 2"
 
+# --- captain's page (pg_, R1-R4): temp WARCAMP_HOME, no network ---------------------------------
+PG="$BOX/pg_"; pg_root="$(cd "$(dirname "$0")/.." && pwd)"; pg_wh="$PG/wh"; pg_p="$PG/proj"; mkdir -p "$pg_wh/proj" "$pg_wh/.hidden" "$pg_p/sub" "$PG/out"
+pg_w() { (cd "${PG_CWD:-$PG/out}" && env WARCAMP_HOME="$pg_wh" bash "$pg_root/scripts/warcamp.sh" "$@" 2>&1); }
+pg_t() { if [ "$2" -eq 0 ]; then echo "  PASS  $1"; pass=$((pass+1)); else echo "  FAIL  $1: ${pg_out:-}"; fail=$((fail+1)); fi; }
+pg_is() { local want_rc="$1" want="$2"; shift 2; pg_out="$(pg_w "$@")"; [ $? -eq "$want_rc" ] && [ "$pg_out" = "$want" ]; }
+pg_git() { env -u GIT_DIR git -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null "$@" >/dev/null 2>&1; }
+pg_git init -q -b main "$pg_p"; pg_git -C "$pg_p" commit -q --allow-empty -m base; pg_git -C "$pg_p" worktree add -q "$PG/linked" -b other; mkdir -p "$PG/linked/deep"
+echo "$pg_p" > "$pg_wh/proj/path"
+pg_none='No page yet for proj: write one with warcamp page proj --file F'
+
+pg_is 0 "$pg_none" page proj; pg_t "page: none yet" $?
+pg_rc=0; for p in nope .hidden proj/.. a/b '' ..; do pg_out="$(pg_w page "$p")"; [ $? -eq 2 ] || pg_rc=1; done; pg_t "page: an unknown project exits 2" "$pg_rc"
+
+printf 'It sends mail.\nBecause clients ask. task-list risk-based reasons\n' > "$PG/one"
+pg_out="$(pg_w page proj --file "$PG/one")"; pg_rc=$?; [ "$pg_rc" -eq 0 ] && cmp -s "$PG/one" "$pg_wh/proj/page.md"; pg_t "page: --file stores it" $?
+pg_is 0 "Page of proj, written $(date -u +%F)"$'\n'"$(cat "$PG/one")" page proj; pg_t "page: printed under its date" $?
+pg_out="$(pg_w page proj --file "$PG/one")"; [ $? -eq 0 ] && [[ "$pg_out" == *unchanged* ]] && [ "$(wc -l < "$pg_wh/proj/page.jsonl")" -eq 1 ]; pg_t "page: the same text changes nothing and says so" $?
+
+pg_snap() { cat "$pg_wh/proj/page.md" "$pg_wh/proj/page.jsonl" | sha256sum; }
+pg_no() { # pg_no LABEL TEXT: $PG/bad is refused in one line holding TEXT, and nothing changes
+  local before; before="$(pg_snap)"; pg_out="$(pg_w page proj --file "$PG/bad")"
+  [ $? -eq 1 ] && [[ "$pg_out" == "REFUSED: "*"$2"* && "$pg_out" != *$'\n'* && "$pg_out" != *zzfake* && "$pg_out" != *ZZFAKE* ]] && [ "$(pg_snap)" = "$before" ]; pg_t "page refuses $1" $?
+}
+: > "$PG/bad"; pg_no "an empty file" empty
+printf ' \n\n' > "$PG/bad"; pg_no "a blank file" empty
+printf 'a \377\n' > "$PG/bad"; pg_no "text that is not UTF-8" UTF-8
+printf 'w %.0s' {1..801} > "$PG/bad"; pg_no "801 words, saying how many" 801
+# the made-up shapes are put together here, so no scanner takes this file for a leak
+pg_z=zzfakezzfakezzfake
+for s in "-----BEGIN RSA PRIVATE ""KEY-----" "key s""k-$pg_z" "gh""p_$pg_z" "gh""o_$pg_z" "github_""pat_$pg_z" "xox""b-$pg_z" "xox""p-$pg_z" \
+  "AK""IAZZFAKEZZFAKEZZFA" "ey""Jzzfake.ey""Jzzfake.zzfake" "PASS""WORD=$pg_z" "api_to""ken = '$pg_z'" "postgres://u:""$pg_z@db/x"; do
+  printf 'fine\n%s\n' "$s" > "$PG/bad"; pg_no "a secret (${s:0:4}), naming only its line" "line 2"
+done
+pg_out="$(pg_w page proj --file "$PG/missing")"; [ $? -eq 1 ] && [[ "$pg_out" == "REFUSED: "* ]]; pg_t "page refuses a file it cannot read" $?
+
+printf 'w %.0s' {1..800} > "$PG/two"; pg_w page proj --file "$PG/two" >/dev/null
+jq -se --rawfile a "$PG/one" --rawfile b "$PG/two" 'map([.text, .words]) == [[$a, 9], [$b, 800]] and all(.[]; .ts | test("^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$"))' "$pg_wh/proj/page.jsonl" >/dev/null
+pg_t "page: 800 words fit, and every version is kept" $?
+mv "$pg_wh/proj/page.jsonl" "$PG/history"; mkdir "$pg_wh/proj/page.jsonl"
+pg_out="$(pg_w page proj --file "$PG/one")"; [ $? -eq 1 ] && cmp -s "$PG/two" "$pg_wh/proj/page.md"; pg_t "page: without its history it is not replaced" $?
+rmdir "$pg_wh/proj/page.jsonl"; mv "$PG/history" "$pg_wh/proj/page.jsonl"; pg_w page proj --file "$PG/one" >/dev/null
+
+# rules (R4)
+pg_rules="$(pg_w rules)"; pg_page="$(pg_w page proj)"
+[[ "$pg_rules" == "Rules "* && "$pg_rules" != *"Page of"* && "$pg_rules" != *"No page yet"* && "$pg_page" == "Page of"* ]]; pg_t "rules outside any project: only the rules" $?
+pg_with() { PG_CWD="$1" pg_is 0 "$2" rules; pg_t "$3" $?; }
+pg_with "$pg_p" "$pg_rules"$'\n\n'"$pg_page" "rules in the project folder end with its page"
+pg_with "$pg_p/sub" "$pg_rules"$'\n\n'"$pg_page" "rules in a subfolder end with the page"
+pg_with "$PG/linked/deep" "$pg_rules"$'\n\n'"$pg_page" "rules in a linked worktree end with the page"
+printf '\377\n' > "$pg_wh/proj/page.md"; pg_with "$pg_p" "$pg_rules" "rules with an unreadable page: only the rules, exit 0"
+rm "$pg_wh/proj/page.md"; pg_with "$pg_p" "$pg_rules"$'\n\n'"$pg_none" "rules of a project with no page say so"
+mkdir "$PG/bin"; printf '#!/usr/bin/env bash\n: > "%s"\nexit 1\n' "$PG/git-ran" > "$PG/bin/git"; chmod +x "$PG/bin/git"
+PATH="$PG/bin:$PATH" pg_with "$PG/out" "$pg_rules" "rules elsewhere, with no page anywhere"
+[ ! -e "$PG/git-ran" ]; pg_t "rules start no git when there is no page" $?
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

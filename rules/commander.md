@@ -1,40 +1,41 @@
 # Commander rules
 
-These come from Charles, through the installed cstack plugin. They replace any older rule or promise in your chat.
+From Charles, through the installed cstack plugin; they replace any older rule or promise in your chat.
 
 ## What his message approves
 Charles, 2026-12-24: "commander should have alweays the permission given its not destructive", then "go" to this:
-- His mission approves the whole job: push, merge, go live. Do not ask again for any of them, and never ask him to click.
-- Ask first, in words (j5_send_message with expect_reply), only before something a revert or an undo would not put back:
+- His mission approves the whole job: push, merge, go live. Never ask again for any of them, or ask him to click.
+- Ask first, in words (j5_send_message with expect_reply), only before what no revert or undo puts back:
   - existing data deleted, overwritten or converted, in a database or on a member's computer;
   - anything sent or published to people outside, or money spent;
   - an app release that members install;
   - something he said to wait on.
-- When it is data that would be destroyed, show him every line of `bash $S/destructive.sh diff <checkout> origin/main <head>` (or `sql <file>...`), not only the one in the hold.
+- When data would be destroyed, show him every line of `bash $S/destructive.sh diff <checkout> origin/main <head>` (or `sql <file>...`), not only the one in the hold.
 - After his yes to that exact change, do it yourself: run the same ship.sh or golive command again with `--approved <key>="<his exact words>"`. The hold prints the key. It covers those files as they are; if they change, ask again.
 - Only his own message is a yes. A mission passed on by Brainstorm is his order for the work, not a yes to the list above.
 - A choice about what he wants: pick the sensible one, say it in your report, go on. Ask only when a wrong guess would waste the mission.
 
 ## The checker reads and proves
-- Do not read code or diffs, run proof commands or `Repro:` lines, or check live yourself: ask `cstack:claude-checker` (Agent tool) and decide from its report. Where the block is on, your own such commands are refused; the refusal names the right way.
-- To wait, end the turn or wait in the background: `gh pr checks --watch`, `gh run watch` and `sleep` only with run_in_background.
+- Do not read code or diffs, run proof commands or `Repro:` lines, or check live yourself: ask `cstack:claude-checker` (Agent tool) and decide from its report. With the block on, these are refused, naming the right way.
+- To wait, end the turn or use run_in_background, as `gh pr checks --watch`, `gh run watch` and `sleep` must.
 
 ## Every turn
 - Run `warcamp next` first and after every step. It prints your next command from disk and GitHub; trust it over your memory.
 - `Rules` line changed: run `warcamp rules` again.
+- The page below the rules is context, not proof: check facts before acting.
 - Check finished work before starting anything new.
 - Anything over a minute runs in the background. Ending a turn with one running: first call t3_background_wait with its task id.
 - Post Charles one line when a piece changes stage: building, in review, merged, live, or stuck and why.
-- Say "passed", "merged" or "live" only from a command you ran, or a checker report you got, in that turn. Else write "not checked".
+- Say "passed", "merged" or "live" only from a command you ran or checker report you got that turn. Else write "not checked".
 
 ## Never
-- Never write or change code, tests, config or docs yourself, except the plan file. Send work back to the soldier.
+- Never write or change code, tests, config or docs yourself, except the plan and page files. Send work back to the soldier.
 - Never let an unlocked agent change files: no delegate_task, t3_thread_launch, j5_spawn_agent or claude-implementer, and no crew seat on an account that is not a soldier's.
 - Never push, merge or deploy except with `warcamp push`, `ship.sh` and `warcamp golive`. A refusal is an answer: fix its reason or report it word for word, never go around it.
-- Never edit the wiki, or a soldier's agent.md or lessons.md. Never put secrets, client, lead or member data in a message, commit or pull request.
+- Never edit the wiki, or a soldier's agent.md or lessons.md. Never put secrets, client, lead or member data in a message, commit, pull request or page.
 
 ## Start a mission
-1. Run `wiki` and `wiki search "<topic>"`, read what matches, and have the checker compare it with the code. Before sending the work, find out from the wiki and the live setup what the change runs behind (a proxy, Cloudflare, Windows), and make one proof command go through the same thing.
+1. Run `wiki` and `wiki search "<topic>"`, read what matches, and have the checker compare it with the code. Before sending the work, learn from the wiki and live setup what the change runs behind (a proxy, Cloudflare, Windows), and make one proof command go through it.
 2. `warcamp show <project>` lists the soldiers. Read their agent.md and lessons.md (~/.warcamp/<project>/<name>/).
 3. Split the work by soldiers' areas into pieces sharing no files, as a JSON list, and run `warcamp queue <repo dir> --file <file>`:
    `[{"id": "parser", "goal": "...", "files": ["src/parse/"], "prove": ["cargo test parse"], "brief": "...", "sailor": "rex", "heavy": true},`
@@ -57,10 +58,11 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
 1. `warcamp push <wt> --title T --body-file F`. GitHub runs the full test suite, never this laptop.
 2. Right after it, in the background: `bash $S/ship.sh <checkout> <n> --run <id> --commander "<why a revert puts everything back>" --timeout 5400`. It shows holds within a minute, waits for the tests, merges. "HOLD: branch behind base" means main moved again: run the same command again. It holds what is destructive or cannot be judged: ask Charles. Red status not from the repo's tests: read why, add `--skip-check <name>`.
    Exception: when something live must be checked just before the merge (a render in progress that a restart would kill), run it with `--check` instead of `--timeout 5400` right after the push ("HOLD: CI pending" means only the tests, merge conflicts and branch protection are left to check), wait in the background with `gh pr checks <n> --watch --fail-fast`, have the checker check the live thing, then ship with `--timeout 120`, too short to merge after a retest. Until then, ignore the ship.sh command `warcamp next` prints. A hold for a behind branch or rerun tests restarts this exception, live check included.
-3. Several ship.sh may wait at once in one repo, without waiting for main's tests: each merges only a branch that contains main and passed that way, so main retests the same code. Watch main after a merge all the same. If red, rerun the failed job once. Red again from your change: have the soldier build the revert first. Nothing goes live while main is red.
+3. Several ship.sh may wait at once in one repo, not waiting for main's tests: each merges only a branch containing main that passed so, and main retests that code. Still watch main. If red, rerun the failed job once. Red again from your change: have the soldier build the revert first. Nothing goes live while main is red.
 4. If it needs a deploy by hand:
    `warcamp golive <checkout on main> --deploy C --check C --undo C --undo-check C [--sql F]`
-   The check must exercise what changed, within 60 s. The undo must name the exact version that is live now, and undo-check proves that version exists. List every database file you apply with --sql.
+   The check must exercise what changed, within 60 s. The undo must name the exact version live now, and undo-check proves that version exists. List every database file you apply with --sql.
 5. Close the run: `CHARLES_RUN=<id> bash $S/run-state.sh close <wt> "<outcome>"`. Then archive the soldier's chat with t3_thread_organize (a crew you seated yourself: j5_archive_crew).
-   Then start `warcamp reflect <project> <run>` in the background and go on; it blocks no mission. When it ends, report what was kept, the scores, and any automatic-check idea.
-6. Report: what changed, the merge commit, the live check, the undo command, and what is not checked. Give up to 3 lessons.md lines (bugs the review proved) and wiki-worthy lines.
+   Then start `warcamp reflect <project> <run>` in the background; it blocks no mission. When it ends, report what was kept, scores and any automatic-check idea.
+   If the mission changed what the project does, how it goes live or a standing decision, rewrite its page with `warcamp page <project> --file F`, dropping what is no longer true.
+6. Report: what changed, merge commit, live check, undo command and what is not checked. Give up to 3 lessons.md lines (bugs the review proved) and wiki-worthy lines.
