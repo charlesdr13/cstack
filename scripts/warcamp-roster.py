@@ -475,14 +475,16 @@ def enlist(args):
     os.makedirs(folder, exist_ok=bool(half))
     try:
         replace(os.path.join(folder, "agent.md"), agent, 0o644)
-        replace(os.path.join(folder, "rank"), (args.rank + "\n").encode(), 0o644)
+        if not (half and os.path.isfile(os.path.join(folder, "rank"))):
+            replace(os.path.join(folder, "rank"), (args.rank + "\n").encode(), 0o644)
         if not (half and os.path.islink(link)):
             os.symlink(os.path.expanduser("~/.local/bin/warcamp-claude"), link)
         replace(os.path.join(base, "path"), (main + "\n").encode(), 0o644)
         if settings is not None:
             replace(target, settings, mode)  # last: nothing to undo after it
     except BaseException:
-        shutil.rmtree(folder)
+        if not half:
+            shutil.rmtree(folder)
         if not known and os.path.exists(os.path.join(base, "path")):
             os.unlink(os.path.join(base, "path"))
         raise

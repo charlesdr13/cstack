@@ -88,7 +88,7 @@ def pieces(project):
         if not (isinstance(key, str) and ID.fullmatch(key)):
             continue
         if event == "piece" and isinstance(r.get("files"), list):
-            found[key] = dict(r, project=project, dropped=False, start=None, seated=False, tried=False)
+            found[key] = dict(r, project=project, dropped=False, start=None, seated=False, failed="", last=None)
         elif key in found:
             p = found[key]
             if event == "drop":
@@ -98,8 +98,22 @@ def pieces(project):
             elif event == "seated":
                 p["seated"] = True
             elif event == "failed":
-                p.update(start=None, tried=True, again=roster.text(p["start"] or {}, "sailor"))
+                p.update(start=None, last=p["start"], failed=str(r.get("at")))
     return found
+
+
+def since(record):
+    try:
+        return time.time() - calendar.timegm(time.strptime(record["at"], "%Y-%m-%dT%H:%M:%SZ"))
+    except (KeyError, ValueError, TypeError):
+        return float("inf")
+
+
+def age(path):
+    try:
+        return time.time() - os.stat(path).st_mtime
+    except OSError:
+        return float("inf")
 
 
 def one_line(value):
@@ -115,6 +129,10 @@ def literal(path):
 def check(new, known, sailors):
     if not isinstance(new, list) or not new or not all(isinstance(p, dict) for p in new):
         raise Refused("give a JSON list of pieces")
+    try:
+        json.dumps(new, ensure_ascii=False).encode()
+    except UnicodeEncodeError:
+        raise Refused("the text holds half a character")
     seen = set()
     for p in new:
         key = p.get("id")
@@ -225,7 +243,7 @@ def decide(s):
                else "8 sailors are at work" if at_work >= 8
                else "%d pieces wait for the captain" % p["captain"] if p["captain"] >= 2
                else "2 heavy pieces are at work" if piece["heavy"] and heavy >= 2
-               else "no sailor %s" % named if named and named not in p["sailors"]
+               else "no sailor %s with a C13 account" % named if named and named not in p["sailors"]
                else "no memory for a new sailor" if not sailor and room < 1
                else None)
         if why:
@@ -304,14 +322,14 @@ def changed(folder, default):
     return sorted({f for f in out.split("\0") if f and not f.startswith(".charles/")})
 
 
-def project_state(project, listed, busy):
+def project_state(project, listed, busy, names):
     """What a project with waiting pieces holds; adds its busy sailors to `busy`."""
     repo = maybe(os.path.join(roster.HOME, project, "path")).strip()
     state = {"blocked": None, "sailors": [], "captain": 0, "merged": [], "dropped": [], "held": []}
     if not os.path.isdir(repo):
         state["blocked"] = "no folder for this project"
         return state
-    state["sailors"] = roster.soldiers_of(project)
+    state["sailors"] = [n for n in roster.soldiers_of(project) if names is None or "soldier-" + n in names]
     try:
         fetched = run(["git", "-c", "core.hooksPath=/dev/null", "-C", repo, "fetch", "-q", "origin"], 60).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
@@ -369,7 +387,7 @@ def machine(trees_dir):
     fake = os.environ.get("WARCAMP_HANDOUT_LIMITS")  # "load free_gb mem_gb", for the selftest
     if fake:
         return [float(n) for n in fake.split()]
-    path = trees_dir if isinstance(trees_dir, str) and trees_dir else os.path.expanduser("~")
+    path = os.path.expanduser(trees_dir if isinstance(trees_dir, str) and trees_dir else "~")
     while not os.path.exists(path) and path != os.path.dirname(path):
         path = os.path.dirname(path)
     memory = re.search(r"^MemAvailable:\s*(\d+)", roster.read("/proc/meminfo"), re.M)
@@ -382,13 +400,16 @@ def snapshot(lists):
     taken = {n.removeprefix("soldier-") for n in names or ()}
     for project in roster.folders(roster.HOME):
         taken.update(roster.folders(os.path.join(roster.HOME, project)))
-    busy, turns = {}, set()
+    busy, turns, at_work = {}, set(), 0
     for path in sorted(glob.glob(os.path.join(glob.escape(roster.HOME), ".threads", "*", "turn"))):
+        # one a crash left behind: its worktree is gone, or it is older than `warcamp next` calls working
+        if not os.path.isdir(maybe(os.path.join(os.path.dirname(path), "worktree")).strip()) or age(path) > 7200:
+            continue
+        at_work += 1
         turn = next(records(path), {})
         sailor = roster.text(turn, "soldier")
         turns.add((sailor, roster.text(turn, "branch")))
         busy[sailor] = "a turn"
-    at_work = len(glob.glob(os.path.join(glob.escape(roster.HOME), ".threads", "*", "turn")))
     heavy, waiting, projects = 0, [], {}
     for project, listed in lists.items():
         try:
@@ -403,16 +424,17 @@ def snapshot(lists):
                 continue
             branch = roster.text(start, "branch")
             turning = (roster.text(start, "sailor"), branch) in turns
-            coming = not turning and not p["dropped"] and branch not in worked
+            # a chat that has not begun after 10 minutes is not at work
+            coming = not turning and not p["dropped"] and branch not in worked and since(start) < 600
             at_work += coming
             heavy += bool(p.get("heavy")) and (turning or coming)
     for project in sorted({p["project"] for p in waiting}):
-        projects[project] = project_state(project, lists[project], busy)
+        projects[project] = project_state(project, lists[project], busy, names)
     waiting.sort(key=lambda p: (str(p.get("at")), p["project"]))  # stable: file order breaks ties
     return {"load": load, "free_gb": free, "mem_gb": memory, "at_work": at_work, "heavy_at_work": heavy,
             "busy": busy, "taken": sorted(taken), "projects": projects,
             "pieces": [{"project": p["project"], "id": p["id"], "files": p["files"], "after": p.get("after", []),
-                        "sailor": p.get("sailor"), "again": p.get("again"), "heavy": bool(p.get("heavy"))} for p in waiting]}
+                        "sailor": p.get("sailor"), "again": roster.text(p["last"] or {}, "sailor"), "heavy": bool(p.get("heavy"))} for p in waiting]}
 
 
 # ---- starting a piece ------------------------------------------------------------------------------
@@ -478,6 +500,11 @@ def message(p):
         "Run only the tests for what you changed.", ""])
 
 
+def seated(p, start, thread):
+    add(p["project"], {"event": "seated", "id": p["id"], "thread": thread})
+    print("STARTED %s/%s %s %s" % (p["project"], p["id"], start.get("sailor"), start.get("branch")), flush=True)
+
+
 def seat(repo, p, start, lock, resumed=False):
     """Makes the chat of a written `start` and records it."""
     sailor = roster.text(start, "sailor")
@@ -487,26 +514,33 @@ def seat(repo, p, start, lock, resumed=False):
         raise Failed("cannot tell the default branch")
     until = time.time() + (30 if new else 0)  # C13 may not have read a new account yet
     while True:
-        try:
-            # the child holds the lock while it lives, so no other pass acts on a half-made chat
-            done = run([J5, "thread", "start", repo, "-", "--title", start["title"], "--provider", "soldier-" + sailor,
-                        "--model", MODEL, "--worktree", "origin/" + default, "--branch", start["branch"], "--json"],
-                       120, input=message(p), pass_fds=[lock])
-        except subprocess.TimeoutExpired:
-            raise Unsure("j5 did not answer")
-        except OSError as e:
-            raise Failed("cannot run j5: %s" % e.strerror)
+        with tempfile.TemporaryFile() as text:  # a file, not a pipe: a kill cannot cut the message short
+            text.write(message(p).encode("utf-8", "replace"))
+            text.seek(0)
+            try:
+                # the child holds the lock while it lives, so no other pass acts on a half-made chat
+                done = run([J5, "thread", "start", repo, "-", "--title", start["title"], "--provider", "soldier-" + sailor,
+                            "--model", MODEL, "--worktree", "origin/" + default, "--branch", start["branch"], "--json"],
+                           120, stdin=text, pass_fds=[lock])
+            except subprocess.TimeoutExpired:
+                add(p["project"], start)  # C13 may still be making it: the 30 s before the lookup count from here
+                raise Unsure("j5 did not answer")
+            except OSError as e:
+                raise Failed("cannot run j5: %s" % e.strerror)
         if done.returncode == 0:
             break
+        time.sleep(3)
+        thread = find_chat(repo, start["title"])  # j5 can fail after C13 made the chat
+        if thread:
+            return seated(p, start, thread)
         if time.time() >= until:
             raise Failed(clean(done.stderr.strip() or done.stdout.strip(), 200) or "j5 exited %d" % done.returncode)
-        time.sleep(3)
+        add(p["project"], start)
     try:
         thread = json.loads(done.stdout)["thread_id"]
     except (ValueError, KeyError, TypeError):
         raise Unsure("j5 gave no thread id")
-    add(p["project"], {"event": "seated", "id": p["id"], "thread": thread})
-    print("STARTED %s/%s %s %s" % (p["project"], p["id"], sailor, start["branch"]), flush=True)
+    seated(p, start, thread)
 
 
 def find_chat(repo, title):
@@ -525,24 +559,22 @@ def attempt(p, lock, start=None):
     try:
         if not os.path.isdir(repo):
             raise Unsure("no folder for this project")
+        earlier = p["start"] if resumed else p["last"]
+        if earlier:
+            time.sleep(min(30, max(0, 30 - since(earlier))))
+            thread = find_chat(repo, earlier.get("title"))
+            if thread:
+                if not resumed:
+                    add(p["project"], earlier)
+                return seated(p, earlier, thread)
         if resumed:
             start = p["start"]
-            try:
-                age = time.time() - calendar.timegm(time.strptime(start["at"], "%Y-%m-%dT%H:%M:%SZ"))
-            except (KeyError, ValueError, TypeError):
-                age = 30
-            time.sleep(min(30, max(0, 30 - age)))
-            thread = find_chat(repo, start.get("title"))
-            if thread:
-                add(p["project"], {"event": "seated", "id": p["id"], "thread": thread})
-                print("STARTED %s/%s %s %s" % (p["project"], p["id"], start.get("sailor"), start.get("branch")))
-                return None
         else:
             add(p["project"], start)
         seat(repo, p, start, lock, resumed)
     except Unsure as e:
         return "start not confirmed: %s" % e
-    except (Failed, OSError, KeyError) as e:
+    except (Failed, OSError, KeyError, ValueError) as e:
         why = "start failed: %s" % clean(str(e), 250)
         add(p["project"], {"event": "failed", "id": p["id"], "why": why})
         return why
@@ -565,15 +597,15 @@ def handout():
         lists = listed()
         state = snapshot(lists)
         decision = decide(state)
-        why.update({(w["project"], w["id"]): w["why"] for w in decision["waiting"]})
+        why = {**{(w["project"], w["id"]): w["why"] for w in decision["waiting"]}, **why}
         if decision["starts"] and not ended:
             with open(os.path.join(roster.HOME, "handout.jsonl"), "a", encoding="utf-8") as f:
                 f.write(json.dumps({"at": now(), "snapshot": state, "decision": decision}) + "\n")
-        # one that failed before goes last, so it cannot end every pass ahead of the others
-        for s in sorted(decision["starts"], key=lambda s: lists[s["project"]][s["id"]]["tried"]):
+        # one that failed goes last, the latest failure at the very end, so it cannot end every pass ahead of the others
+        for s in sorted(decision["starts"], key=lambda s: lists[s["project"]][s["id"]]["failed"]):
             p, key = lists[s["project"]][s["id"]], (s["project"], s["id"])
             if ended:
-                why[key] = "a start failed in this pass"
+                why.setdefault(key, "a start failed in this pass")
                 continue
             start = {"event": "start", "id": p["id"], "sailor": s["sailor"], "at": now(),
                      "branch": "s/%s-%s" % (s["sailor"], p["id"]), "title": "%s: %s" % (s["sailor"], p["id"])}

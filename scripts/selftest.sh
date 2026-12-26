@@ -9197,8 +9197,8 @@ ho_out="$ho_bad"; [ -z "$ho_bad" ] && [ "$(ho_snap)" = "$ho_before" ]; ho_t "que
 # R5, R6: the first start, then a busy sailor gets a deckhand
 ho_new; ho_add "$(ho_piece one app/one '{"brief":"mind the gap"}')"
 ho_has "queue adds and the pass starts it on its sailor" "QUEUED proj: one" "STARTED proj/one ann s/ann-one"
-[ "$(cat "$HO/bin/args")" = "thread start $ho_p - --title ann: one --provider soldier-ann --model claude-sonnet-5-6 --worktree origin/main --branch s/ann-one --json" ] \
-  && for t in "do one" "- app/one" "nothing else may change" "mind the gap" "true" "agent:j5:a2a:cap-1" "j5_send_message" "lessons.md" "only the tests"; do grep -qF -e "$t" "$HO/bin/msg" || exit 1; done
+ho_bad=""; for t in "do one" "- app/one" "nothing else may change" "mind the gap" "true" "agent:j5:a2a:cap-1" "j5_send_message" "lessons.md" "only the tests"; do grep -qF -e "$t" "$HO/bin/msg" || ho_bad="$ho_bad $t"; done
+[ -z "$ho_bad" ] && [ "$(cat "$HO/bin/args")" = "thread start $ho_p - --title ann: one --provider soldier-ann --model claude-sonnet-5-6 --worktree origin/main --branch s/ann-one --json" ]
 ho_t "handout: the thread command and the message" $?
 jq -se '[.[].event] == ["piece","start","seated"]' "$ho_q" >/dev/null && ! [ -s "$ho_wh/proj/waiting" ]; ho_t "handout: start before seated, nothing waits" $?
 : > "$HO/bin/once"; rm "$HO/bin/once"; J5_MODE=once ho_add "$(ho_piece two app/two)"
@@ -9249,12 +9249,65 @@ done
 ho_out="$ho_bad"; [ -z "$ho_bad" ]; ho_t "handout: killed at any step, a rerun gives one chat per piece" $?
 ho_new; J5_MODE=fail ho_add "$(ho_piece one app/one)" "$(ho_piece two app/two '{"sailor":null,"field":"f"}')"
 ho_has "handout: a failed start is recorded and ends the pass" "waiting: proj/one  start failed: no such account" "waiting: proj/two  a start failed in this pass"
-ho_out="$(ho_w handout)"; ho_has "handout: the next pass tries it again, after the others" "STARTED proj/two deckhand-1" "STARTED proj/one ann "
-ho_new; J5_MODE=fail ho_add "$(ho_piece one app/one '{"sailor":null,"field":"f"}')"; ho_out="$(ho_w handout)"
+ho_age; ho_out="$(ho_w handout)"; ho_has "handout: the next pass tries it again, after the others" "STARTED proj/two deckhand-1" "STARTED proj/one ann "
+ho_new; J5_MODE=fail ho_add "$(ho_piece one app/one '{"sailor":null,"field":"f"}')"; ho_age; ho_out="$(ho_w handout)"
 [[ "$ho_out" == *"STARTED proj/one deckhand-1 "* ]] && [ ! -e "$ho_wh/proj/deckhand-2" ]; ho_t "handout: a retry reuses the deckhand the failed start made" $?
 ho_new; J5_MODE=kill-before ho_add "$(ho_piece one app/one)"; ho_age
 ( J5_SLOW=1 ho_w handout >/dev/null ) & ho_w handout >/dev/null; wait; [ "$(ho_chats)" -eq 1 ]; ho_t "handout: two passes at once give one chat" $?
 ho_new; J5_SLOW=1 ho_add "$(ho_piece one app/one)" >/dev/null & sleep 0.1; ho_w handout >/dev/null; wait; [ "$(ho_chats)" -eq 1 ]; ho_t "handout: a pass waits for a queue in flight" $?
+
+# one bad piece, project, chat or crash never stops the rest
+ho_wrap() { mv "$HO/bin/j5" "$HO/bin/j5.real"; printf '#!/usr/bin/env bash\n%s\nexec "${0%%/*}/j5.real" "$@"\n' "$1" > "$HO/bin/j5"; chmod +x "$HO/bin/j5"; }
+ho_unwrap() { mv "$HO/bin/j5.real" "$HO/bin/j5"; rm -f "$HO"/bin/{up,seen}; }
+ho_new; mkdir -p "$ho_wh/old"; echo /gone/old > "$ho_wh/old/path"
+for ho_x in 1 2 3 4 5 6 7 8; do
+  jq -nc --arg i "p$ho_x" '{event:"piece",at:"t",id:$i,files:["f"]}, {event:"start",at:"t",id:$i,sailor:"x",branch:("s/x-"+$i)}, {event:"seated",at:"t",id:$i}' >> "$ho_wh/old/queue.jsonl"
+  mkdir -p "$ho_wh/.threads/$ho_x"; echo "/gone/$ho_x" > "$ho_wh/.threads/$ho_x/worktree"; echo '{"soldier":"x","branch":"b"}' > "$ho_wh/.threads/$ho_x/turn"
+done
+ho_add "$(ho_piece one app/one)"; ho_has "handout: a removed project and turns a crash left are not at work" "STARTED proj/one ann "
+ho_new; for ho_x in 1 2 3 4 5 6 7 8; do mkdir -p "$ho_wh/.threads/$ho_x"; echo "$ho_p" > "$ho_wh/.threads/$ho_x/worktree"; echo '{"soldier":"x","branch":"b"}' > "$ho_wh/.threads/$ho_x/turn"; done
+ho_add "$(ho_piece one app/one)"; ho_has "handout: eight live turns are" "waiting: proj/one  8 sailors are at work"
+touch -d '3 hours ago' "$ho_wh"/.threads/*/turn; ho_out="$(ho_w handout)"; ho_has "handout: a turn older than two hours is not" "STARTED proj/one ann "
+ho_new; ho_out="$(printf '[{"id":"bad","goal":"g","files":["app/x"],"prove":["true"],"field":"docs \\ud83d"}]' | ho_w queue "$ho_p" --file -)"; ho_x="$ho_out"
+ho_add "$(ho_piece two app/two)"; [[ "$ho_x" == "REFUSED: the text holds half a character"* && "$ho_out" == *"STARTED proj/two "* ]]; ho_t "queue refuses half a character" $?
+ho_new; ho_wrap '[ "$2" = list ] || { "${0%/*}/j5.real" "$@"; echo timeout >&2; exit 1; }'; ho_add "$(ho_piece one app/one)"; ho_unwrap
+[[ "$ho_out" == *"STARTED proj/one ann "* ]] && ho_w handout >/dev/null && [ "$(ho_chats)" -eq 1 ]; ho_t "handout: j5 fails after it made the chat, and the chat is taken" $?
+ho_new; J5_MODE=fail ho_add "$(ho_piece one app/one)"; ho_age; echo '{"threadId":"late","title":"ann: one"}' > "$HO/bin/chats"; ho_out="$(ho_w handout)"
+[ "$(ho_chats)" -eq 1 ] && jq -se '.[-1] | .event == "seated" and .thread == "late"' "$ho_q" >/dev/null; ho_t "handout: a chat that shows up after the failure is taken" $?
+ho_new; ho_wrap '[ "$2" = list ] || [ -e "${0%/*}/seen" ] || { : > "${0%/*}/seen"; kill -9 $PPID; sleep 0.3; }'
+jq -nc '[{id:"one",goal:"g",files:["app/one"],prove:["true"],sailor:"ann",brief:("x"*200000)}]' > "$HO/big"; ho_w queue "$ho_p" --file "$HO/big" >/dev/null; sleep 1; ho_unwrap
+grep -q j5_send_message "$HO/bin/msg"; ho_t "handout: a kill does not cut the message short" $?
+ho_new; ho_wrap 'case "$*" in *": one "*) echo bad >&2; exit 1;; *": two "*) [ -e "${0%/*}/up" ] || { echo down >&2; exit 1; };; esac'
+ho_add "$(ho_piece one app/one)" "$(ho_piece two app/two)"; ho_age; ho_w handout >/dev/null; : > "$HO/bin/up"; ho_age; ho_w handout >/dev/null; ho_age; ho_w handout >/dev/null; ho_unwrap
+[ "$(ho_chats)" -eq 1 ] && grep -q ': two' "$HO/bin/chats"; ho_t "handout: a piece that always fails does not hold back the others" $?
+ho_new; J5_MODE=kill-before ho_add "$(ho_piece one app/one)"; ho_age; ho_out="$(J5_MODE=fail ho_w handout)"; ho_has "handout: an unfinished start that fails says why" "waiting: proj/one  start failed: no such account"
+# a deckhand Charles took the account from is left alone; a half-made one keeps its rank, and its lessons when the repair fails
+ho_noacc() { jq --arg n "soldier-$1" 'del(.providerInstances[$n])' "$HO/settings.json" > "$HO/s" && cp "$HO/s" "$HO/settings.json"; }
+ho_new; ho_add "$(ho_piece one app/one)" "$(ho_piece two app/two)"; ho_w queue "$ho_p" --drop two >/dev/null; ho_noacc ann-2; ho_add "$(ho_piece three app/three)"
+ho_has "handout: a deckhand without an account gets no piece" "STARTED proj/three ann-3 "
+ho_new; J5_MODE=kill-before ho_add "$(ho_piece one app/one '{"sailor":null,"field":"f"}')"; ho_age; ho_noacc deckhand-1; ho_x="$ho_wh/proj/deckhand-1"
+echo '- hard won' > "$ho_x/lessons.md"; rm "$ho_x/rank"; mkdir "$ho_x/rank"; ho_out="$(ho_w handout)"
+[[ "$ho_out" == *"start failed: cannot recruit deckhand-1"* ]] && grep -q 'hard won' "$ho_x/lessons.md"; ho_t "handout: a repair that fails deletes nothing" $?
+ho_new; J5_MODE=kill-before ho_add "$(ho_piece one app/one '{"sailor":null,"field":"f"}')"; ho_age; ho_noacc deckhand-1; echo sergeant > "$ho_x/rank"; ho_out="$(ho_w handout)"
+[[ "$ho_out" == *"STARTED proj/one deckhand-1 "* ]] && [ "$(cat "$ho_x/rank")" = sergeant ]; ho_t "handout: a repair keeps the rank" $?
+# a chat j5 is still making when it is stopped: the wait before the lookup counts from the stop
+ho_out="$(WARCAMP_HOME="$HO/slow" python3 -I -B - "$WN_ROOT/scripts/warcamp-handout.py" 2>&1 <<'EOF2'
+import importlib.util, os, subprocess, sys
+spec = importlib.util.spec_from_file_location("h", sys.argv[1]); h = importlib.util.module_from_spec(spec); spec.loader.exec_module(h)
+os.makedirs(os.path.join(h.roster.HOME, "p"))
+def stopped(*a, **kw):
+    h.now = lambda: "2026-01-01T00:02:00Z"
+    raise subprocess.TimeoutExpired("j5", 120)
+h.run, h.default_branch, h.now = stopped, lambda repo: "main", lambda: "2026-01-01T00:00:00Z"
+p = {"project": "p", "id": "one", "goal": "g", "files": ["f"], "prove": ["true"], "sailor": "ann"}
+start = {"event": "start", "id": "one", "sailor": "ann", "title": "ann: one", "branch": "s/ann-one"}
+h.add("p", dict(p, event="piece"), start)
+try:
+    h.seat("/r", p, start, 0)
+except h.Unsure:
+    print(h.pieces("p")["one"]["start"]["at"])
+EOF2
+)"; [ "$ho_out" = 2026-01-01T00:02:00Z ]; ho_t "handout: the wait counts from when j5 was stopped" $?
 
 # R2, R4, R6: decide() itself
 ho_out="$(python3 -I -B - "$WN_ROOT/scripts/warcamp-handout.py" 2>&1 <<'EOF2'
