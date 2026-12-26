@@ -9155,6 +9155,7 @@ d="$(dirname "$0")"
 msg="$(cat)"; [ -z "${J5_SLOW:-}" ] || sleep "$J5_SLOW"
 [ "${J5_MODE:-}" != kill-before ] || { kill -9 $PPID; exit 1; }
 [ "${J5_MODE:-}" != fail ] || { echo "no such account" >&2; exit 1; }
+[[ " $* " == *" --reasoning "* ]] || { echo "needs a reasoning level" >&2; exit 1; } # as the real C13 does
 [ "${J5_MODE:-}" != once ] || [ -e "$d/once" ] || { : > "$d/once"; echo "not yet" >&2; exit 1; }
 t=""; prev=""; for a in "$@"; do [ "$prev" != --title ] || t="$a"; prev="$a"; done
 jq -nc --arg t "$t" '{threadId:("id-"+$t),title:$t}' >> "$d/chats"; printf '%s\n' "$*" >> "$d/args"; printf '%s\n' "$msg" > "$d/msg"
@@ -9198,7 +9199,7 @@ ho_out="$ho_bad"; [ -z "$ho_bad" ] && [ "$(ho_snap)" = "$ho_before" ]; ho_t "que
 ho_new; ho_add "$(ho_piece one app/one '{"brief":"mind the gap"}')"
 ho_has "queue adds and the pass starts it on its sailor" "QUEUED proj: one" "STARTED proj/one ann s/ann-one"
 ho_bad=""; for t in "do one" "- app/one" "nothing else may change" "mind the gap" "true" "agent:j5:a2a:cap-1" "j5_send_message" "lessons.md" "only the tests"; do grep -qF -e "$t" "$HO/bin/msg" || ho_bad="$ho_bad $t"; done
-[ -z "$ho_bad" ] && [ "$(cat "$HO/bin/args")" = "thread start $ho_p - --title ann: one --provider soldier-ann --model claude-sonnet-5-6 --worktree origin/main --branch s/ann-one --json" ]
+[ -z "$ho_bad" ] && [ "$(cat "$HO/bin/args")" = "thread start $ho_p - --title ann: one --provider soldier-ann --model claude-sonnet-5-6 --reasoning medium --worktree origin/main --branch s/ann-one --json" ]
 ho_t "handout: the thread command and the message" $?
 jq -se '[.[].event] == ["piece","start","seated"]' "$ho_q" >/dev/null && ! [ -s "$ho_wh/proj/waiting" ]; ho_t "handout: start before seated, nothing waits" $?
 : > "$HO/bin/once"; rm "$HO/bin/once"; J5_MODE=once ho_add "$(ho_piece two app/two)"
