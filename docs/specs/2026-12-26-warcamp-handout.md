@@ -37,7 +37,7 @@ empty when nothing waits. One lock for all projects, `~/.warcamp/.handout.lock`,
   nothing new when the load is 32 or more, or less than 5 GB is free where Code13 puts worktrees; and one new sailor per GB of available memory above 4 GB.
   Two kinds do not count, so a crash cannot fill the limit for good: a turn file whose worktree is gone or that is older than two hours
   (what `warcamp next` calls stopped), and a started piece with no turn after ten minutes.
-- [x] **R5** Starting a piece: `start` is written first, then `j5 thread start <repo> - --title "<sailor>: <id>" --provider soldier-<sailor> --model claude-sonnet-5-6
+- [x] **R5** Starting a piece: `start` is written first, then `j5 thread start <repo> - --title "<sailor>: <id>" --provider soldier-<sailor> --model claude-sonnet-5-6 --reasoning medium
   --worktree origin/<default> --branch s/<sailor>-<id> --json`, then `seated`. The message holds the goal, the files and that nothing else may change, the brief, the proof commands, the captain's id to report to with
   `j5_send_message`, and the two standing lines of `rules/commander.md` (lessons.md, only the tests for what changed). A stop at any point loses no piece and
   starts none twice: the `j5` child holds the lock while it lives; a `start` with neither `seated` nor `failed` is looked up by its title in `j5 thread list` (waiting until it is 30 s old), adopted when
