@@ -235,6 +235,9 @@ for ((i = 1; i <= n; i++)); do
   open=1
 done
 [ "$open" = 1 ] || echo "no open pieces"
+# what the last hand-out pass left waiting, as it wrote it; next starts nothing
+f="${WARCAMP_HOME:-$HOME/.warcamp}/${ROOT##*/}/waiting"
+if [ -f "$f" ] && waiting="$(LC_ALL=C grep -a '^waiting: ' "$f" | clean)"; then printf '%s\nnext: warcamp handout\n' "$waiting"; fi
 if read -r due < "$TMP/reflect" && [[ "$due" =~ ^[1-9][0-9]*$ ]]; then
   printf 'reflect: %s shipped, not reflected on yet\nnext: warcamp reflect %q\n' "$due" "${ROOT##*/}" | clean
 fi

@@ -360,6 +360,7 @@ phase)
     /^## Open items/ && !done { if (pr != "") printf "%s\n  ```\n%s\n  ```\n", p, pr; else print p; print ""; done=1 }
     { print }' "$d/RUN.md" > "$tmp" && mv "$tmp" "$d/RUN.md"
   echo "recorded phase: $phase"
+  charles_handout
   ;;
 
 defer)
@@ -684,6 +685,7 @@ close)
       bash "$ms" "$DIR" --run "$(basename "$d")" 2>/dev/null || true
     fi
   fi
+  charles_handout
   ;;
 
 show)

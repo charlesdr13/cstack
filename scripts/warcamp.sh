@@ -60,6 +60,7 @@ finish() { # finish ACTION REASON: log the try, say it, exit
   jq -nc --arg ts "$ts" --arg action "$1" --arg rank "$RANK" --arg head "$SHA" --arg branch "$BRANCH" --arg pr "$PR" --arg reason "${2:-}" \
     '{ts:$ts,event:"warcamp",action:$action,soldiers:$ARGS.positional,rank:$rank,head:$head,branch:$branch,pr:$pr,reason:$reason}' \
     --args ${SOLDIERS[@]+"${SOLDIERS[@]}"} | charles_append_receipt "$DIR" "$DIR/.charles/dispatches.jsonl" 2>/dev/null
+  [ "$1" != pushed ] || charles_handout
   exit "$rc"
 }
 refuse() { finish refused "$1"; }

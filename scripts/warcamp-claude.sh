@@ -162,9 +162,9 @@ for v in CLAUDE_CODE_ENTRYPOINT CLAUDE_AGENT_SDK_VERSION MCP_CONNECTION_NONBLOCK
   [ -z "${!v:-}" ] || BOX_ENV+=("$v=${!v}")
 done
 
-CFG="$(jq -nc --arg claude "$CLAUDE" --arg mode "$MODE" --arg wt "$CWD" --arg copy "$COPY" --arg root "$ROOT" --arg state "$STATE" \
+CFG="$(jq -nc --arg claude "$CLAUDE" --arg mode "$MODE" --arg wt "$CWD" --arg copy "$COPY" --arg root "$ROOT" --arg state "$STATE" --arg project "$PROJECT_DIR" \
   --arg tools "$TOOLS" --arg name "$NAME" --arg tmp "$CTMP" --arg dir "$SCRIPT_DIR" \
-  '{claude: $claude, mode: $mode, wt: $wt, copy: $copy, root: $root, state: $state, tools: $tools, name: $name, tmp: $tmp, dir: $dir,
+  '{claude: $claude, mode: $mode, wt: $wt, copy: $copy, root: $root, state: $state, tools: $tools, name: $name, tmp: $tmp, dir: $dir, project: $project,
     env: ([$ARGS.positional[] | capture("^(?<key>[^=]+)=(?<value>.*)$"; "m")] | from_entries)}' --args -- "${BOX_ENV[@]}")" \
   || die "cannot build the configuration"
 [ "$MODE" != soldier ] || cd "$COPY" || die "cannot enter $COPY"

@@ -9,6 +9,8 @@ export CHARLES_ORCHESTRATOR=claude
 unset CHARLES_FAST_MODE CHARLES_UNATTENDED FM_TASK_ID GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
 BOX="$(mktemp -d)"; trap 'rm -rf "$BOX"' EXIT
+# no test reaches the real ~/.warcamp, also not through the hand-out pass other commands start
+export WARCAMP_HOME="$BOX/warcamp-home"
 pass=0; fail=0
 mkdir -p "$BOX/plain"
 # Keep every test off the real grok CLI: luna/terra now fall back to it. Tests that
@@ -8158,6 +8160,27 @@ wt_hook="$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$WT_/out/settings.json
 [ "$(wt_ask cap-3)" = allow ] || wt_ok=1
 wt_t "the commander is taken once per worktree, only from C13's own block, delivered or not" "$wt_ok"
 
+# with no crew context, the captain of the newest start of this branch and soldier in the project's list
+wt_git -C "$WT_/proj" worktree add -q -b s/rex-new "$WT_/seatq"
+wt_q="$wt_wh/proj/queue.jsonl"
+wt_piece() { jq -nc --arg i "$1" --arg c "$2" '{event:"piece",at:"t",id:$i,captain:$c}'; }
+wt_started() { jq -nc --arg i "$1" --arg s "$2" --arg b "$3" '{event:"start",at:"t",id:$i,sailor:$s,branch:$b}'; }
+wt_pinned() { # wt_pinned WANT [TEXT]: a first message in seatq pins exactly WANT
+  local s; s="$(grep -lxF "$WT_/seatq" "$wt_wh"/.threads/*/worktree 2>/dev/null)" && rm -f "${s%/*}/commander"
+  { wt_user "${2:-do the piece}"; echo @result; } | wt_talk "$WT_/seatq"
+  s="$(grep -lxF "$WT_/seatq" "$wt_wh"/.threads/*/worktree)" && [ "$(cat "${s%/*}/commander")" = "$1" ]
+}
+{ echo 'not json'; echo '[1]'; wt_piece old agent:j5:a2a:th-old; wt_piece new agent:j5:a2a:th-new; wt_piece other agent:j5:a2a:th-other
+  wt_started old rex s/rex-new; wt_started new rex s/rex-new; wt_started other ann s/rex-new; wt_started other rex s/rex-else; } > "$wt_q"
+wt_pinned agent:j5:a2a:th-new; wt_t "a handed-out soldier's captain comes from the newest start of its branch and name" $?
+wt_pinned cap-7 "$(wt_spawn cap-7)"; wt_t "a crew context still names the captain, whatever the list says" $?
+wt_pinned '' "$(wt_spawn cap-7 | sed '/^captain_participant_id/d')"; wt_t "a crew context with no captain still means nobody" $?
+{ wt_piece new human:someone; wt_started new rex s/rex-new; } > "$wt_q"
+wt_pinned ''; wt_t "a captain that is not a C13 agent is nobody" $?
+{ wt_piece new agent:j5:a2a:th-new; wt_started new ann s/rex-new; } > "$wt_q"
+wt_pinned ''; wt_t "another soldier's start is nobody" $?
+rm "$wt_q"; wt_pinned ''; wt_t "with no list, nobody, as before" $?
+
 # R11: turns in the log
 rm -f "$S/.charles/dispatches.jsonl"; : > "$WT_/ctl/sync.log"; echo two > "$WT_/ctl/mode"
 mkdir -p "$WT_/proj/.charles/runs/other"; echo '# Run other' > "$WT_/proj/.charles/runs/other/RUN.md"  # another session's open run
@@ -8667,6 +8690,16 @@ wn_new badlog; chmod 000 "$W/proj/.charles/dispatches.jsonl"; wn_next
 [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"cannot list pieces: cannot read"* ]] && [[ "$wc_out" != *"no open pieces"* ]]; wc_t "next: an unreadable log is not no pieces" $?
 chmod 600 "$W/proj/.charles/dispatches.jsonl"
 
+# R8: what the last hand-out pass left waiting, cleaned, after the pieces
+wn_new waiting; printf 'waiting: a  rex is busy\nnot this\nwaiting: b  \033[31mred\n' > "$W/wh/proj/waiting"
+wn_w=$'\nwaiting: a  rex is busy\nwaiting: b  [31mred\nnext: warcamp handout'
+wn_snap_w() { find "$W/wh" -type f -printf '%p %T@ %s\n' | sort; }
+wn_before="$(wn_snap_w)"; wn_has "waiting pieces follow the pieces" "reviewed and not pushed" "$wn_w"
+[[ "$wc_out" != *"not this"* ]] && [ "$(wn_snap_w)" = "$wn_before" ]; wc_t "next: only waiting lines, and the list is left alone" $?
+wn_pr MERGED "$(wc_head)"; printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"
+wn_has "with no open piece it says both" "no open pieces$wn_w"
+: > "$W/wh/proj/waiting"; wn_next; [[ "$wc_out" != *"warcamp handout"* ]]; wc_t "next: an empty waiting file adds nothing" $?
+
 # the main checkout, a subfolder and no argument see the same, and nothing is written
 wn_new where; sl_git -C "$W/proj" worktree add -q -b idle "$W/idle"
 wn_snap() { find "$W/proj" "$W/wt" -type f -printf '%p %T@ %s\n' | sort; }
@@ -8675,6 +8708,42 @@ wn_next "$W/proj"; [ "$wc_out" = "$wn_a" ] && [[ "$wc_out" != *idle* ]]; wc_t "n
 [ "$(wn_snap)" = "$wn_before" ]; wc_t "next: writes nothing" $?
 wc_out="$(cd "$W/wt/src" && env PATH="$W/bin:$PATH" bash "$WCS" next 2>&1)"; wc_rc=$?; [ "$wc_out" = "$wn_a" ]; wc_t "next: with no argument, the current folder" $?
 wn_next "$BOX/plain"; [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"not a git repository"* ]]; wc_t "next: outside a repo says so" $?
+
+# --- hand-out triggers (ho_): a stub warcamp-handout.py that records how it was started -----------
+HO="$BOX/ho"; mkdir -p "$HO/repo"; cp -r "$WN_ROOT/scripts" "$HO/scripts"
+cat > "$HO/scripts/warcamp-handout.py" <<'EOF2'
+import os, sys
+def is_open(n):
+    try:
+        return os.get_inheritable(n)  # python's own handle on the script is not
+    except OSError:
+        return False
+quiet = all(os.readlink(f"/proc/self/fd/{n}") == "/dev/null" for n in (0, 1, 2))
+with open(os.path.join(os.path.dirname(__file__), "..", "ran"), "a") as f:
+    f.write(f"{sys.argv[1]} session={os.getsid(0) == os.getpid()} quiet={quiet} fds={[n for n in range(3, 256) if is_open(n)]}\n")
+EOF2
+ho_line="handout session=True quiet=True fds=[]"
+ho_ran() { # ho_ran N: N passes ran, each detached, silent and with no inherited fd
+  local i; for i in $(seq 50); do [ "$(wc -l < "$HO/ran" 2>/dev/null || echo 0)" -ge "$1" ] && break; sleep 0.1; done
+  sleep 0.3; [ "$(cat "$HO/ran" 2>/dev/null)" = "$(for i in $(seq "$1"); do echo "$ho_line"; done)" ]
+}
+ho_t() { if [ "$2" -eq 0 ]; then echo "  PASS  handout: $1"; pass=$((pass+1)); else echo "  FAIL  handout: $1: $(cat "$HO/ran" 2>/dev/null) ${3:-}"; fail=$((fail+1)); fi; }
+git -C "$HO/repo" init -q
+ho_state() { env WARCAMP_HOME="$HO/wh" CHARLES_NO_TASKS=1 bash "$HO/scripts/run-state.sh" "$@" 2>/dev/null; }
+ho_id="$(ho_state init "$HO/repo" fast-flow goal)"
+ho_a="$(ho_state phase "$HO/repo" plan)"; ho_arc=$?; sleep 0.5
+[ ! -e "$HO/ran" ]; ho_t "no list, no pass" $?
+mkdir -p "$HO/wh/proj"; : > "$HO/wh/proj/queue.jsonl"
+ho_b="$(ho_state phase "$HO/repo" plan)"; ho_brc=$?
+ho_ran 1 && [ "$ho_a" = "$ho_b" ] && [ "$ho_arc$ho_brc" = 00 ]; ho_t "a recorded phase starts one, with the same output and exit code" $? "$ho_a / $ho_b"
+ho_c="$(ho_state close "$HO/repo" done --run "$ho_id" --force)"; ho_crc=$?
+ho_ran 2 && [ "$ho_crc" -eq 0 ] && [[ "$ho_c" == *"closed run: $ho_id"* ]]; ho_t "closing a run starts one" $? "$ho_c"
+rm "$HO/ran"; ho_wcs="$WCS"; WCS="$HO/scripts/warcamp.sh"
+wc_new handout sergeant; : > "$W/wh/proj/queue.jsonl"; wc_commit src/api.txt; touch "$W/gh-fail"; wc_push; sleep 0.5
+[ "$wc_rc" -eq 1 ] && [ ! -e "$HO/ran" ]; ho_t "a push that failed starts none" $? "$wc_out"
+rm "$W/gh-fail"; wc_push
+ho_ran 1 && [ "$wc_rc" -eq 0 ] && [[ "$wc_out" == "PUSHED "* ]] && [ "$(wc -l <<<"$wc_out")" -eq 1 ]; ho_t "a push that pushed starts one" $? "$wc_out"
+WCS="$ho_wcs"
 
 # --- warcamp show, rank, recruit (wr_): temp WARCAMP_HOME and C13 settings, no network -------------
 WR_="$BOX/wr_"; wr_wh="$WR_/wh"; wr_set="$WR_/settings.json"; wr_p="$WR_/proj"; mkdir -p "$WR_" "$wr_p"
