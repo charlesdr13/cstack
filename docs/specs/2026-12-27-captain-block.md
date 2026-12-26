@@ -9,18 +9,32 @@ Goal (Charles): "Only plans, splits, decides and remembers. Sailors read, build,
 - Sailors are boxed, with no keys and no servers, so they cannot check anything live. A captain needs a helper that can.
 - `ship.sh` already updates a branch that is behind.
 
+## The pick: refuse the habits, not everything unknown
+An allow list strands a mission on whatever was forgotten (`git -C`, `bash $S/...`, a release command). A list of refused habits fails the safe way: what it misses stays a habit, and R7's replay counts it. "Checkout" below means a git work tree. "Own files" means, inside a checkout, `docs/specs/`, `.charles/`, `CLAUDE.md`, `AGENTS.md`, `README.md` and images; outside one, everything for reading, and only `/tmp` for writing.
+
 ## Requirements
-- [ ] **R1** `hooks/captain-block.sh` (PreToolUse on Bash, Edit, Write, NotebookEdit, Read, Grep, Glob, Agent, Task) hands the call to `scripts/warcamp-block.py` only when `T3CODE_THREAD_ID` is set and the call has no `agent_id`. The script judges it only when that chat's `personaId` is `commander` and its project's block is on. In every other case, a database it cannot read included, it prints nothing and exits 0.
-- [ ] **R2** Bash is an allow list. The command is split at `;`, `&&`, `||`, `|`, `&` and new lines, `$( )` is judged the same way, and every part must pass. Allowed: `warcamp` (not `block`, `rank`, `recruit`), `wiki`, `tlog`, `j5 thread`; cstack's `run-state.sh`, `ship.sh`, `destructive.sh`, `verify-receipt.sh`, `flow-status.sh`; `gh pr view|checks|list|edit|ready`, `gh run view|list|rerun`, `gh issue view|list`; `git status|log|fetch|branch|rev-parse|rev-list|merge-base|merge-tree|add|commit`, `git diff|show` with `--stat`, `--name-only` or `--name-status`, `git merge` of an `origin/` branch or `--abort`, `git reset -- <paths>`, `git worktree list|add|remove`; `cd`, `pwd`, `echo`, `printf`, `date`, `df`, `uptime`, `true`, `test`, `[`, `exit`, `export`, `command -v`, `dirname`, `readlink`, `basename`; and `head`, `tail`, `grep`, `cut`, `wc`, `sort`, `uniq`, `tr`, `jq`, `cat`, `ls` on piped input or on files R3 lets a captain read. Refused: loops, `sleep`, here-documents, a redirect to anything but `/dev/null` or another stream, and anything that cannot be parsed.
-- [ ] **R3** Read is refused for a file inside a git checkout, except `docs/specs/`, `.charles/`, `CLAUDE.md`, `AGENTS.md`, `README.md` and images; Grep and Glob follow the same rule. Everything outside a checkout may be read. Edit and Write reach only `docs/specs/*.md`, `.charles/missions/*`, and `*.md`, `*.json` or `*.txt` under `/tmp`. Agent may start only `claude-checker`, `claude-reviewer` and `claude-explorer`.
-- [ ] **R4** A refusal is one line: what was refused, and the way to do it. Reading, building, testing or a live check: `cstack:claude-checker`. A change: `warcamp queue`. Waiting: end the turn, background work wakes you. A new file: the Write tool.
-- [ ] **R5** `warcamp block <project> on|off` switches it, off when never set, and `warcamp show` prints it. A captain's own chat is refused that command even while the block is off. No project is switched on by installing this.
-- [ ] **R6** `agents/claude-checker.md`: Sonnet, with Read, Grep, Glob and Bash. It reads code and diffs, runs proof commands and a review's `Repro:` lines, and looks at live servers. It never edits, commits, pushes or deploys, and reports in at most 20 lines, each claim with the command that showed it.
-- [ ] **R7** `rules/commander.md` sends every read, proof and live check to the checker, and is shorter than its 1,330 words today. Every command it prints passes R2.
-- [ ] **R8** `warcamp-block.py --replay` reads calls as JSON lines and prints the verdict and reason for each, without the database. The selftest covers each line of R1 to R5, and that every command in `rules/commander.md` passes. `doctor.sh` says whether Code13's chat records can be read, so a silent "off" is seen.
+- [ ] **R1** `hooks/captain-block.sh` (PreToolUse on Bash, Monitor, Edit, Write, NotebookEdit, Read, Grep, Glob, Agent, Task) hands the call to `scripts/warcamp-block.py` only when `T3CODE_THREAD_ID` is set and the call has no `agent_id`. The script judges it only when that chat's `personaId` is `commander` and the block of its project is on. The project is the folder in `~/.warcamp` whose `path` file names the chat's project folder (`projection_projects.workspace_root`). In every other case, a database it cannot read included, it prints nothing and exits 0.
+- [ ] **R2** A shell command is split into its simple commands with quotes respected: `;`, `&&`, `||`, `|`, `&`, new lines, `( )`, `{ }`, and the bodies of loops and `if`. Assignments, `env`, `timeout`, `time`, `nohup`, `nice` and `command` in front are skipped, `bash -c` is judged by its text, and `$( )` and backticks are judged too, except in the arguments of `warcamp`, `tlog`, `j5`, `wiki`, `gh` and cstack's own scripts, which are never looked into. One refused part refuses the call. Refused:
+  1. waiting in the foreground: `sleep`, `--watch`, `gh run watch` (fine with `run_in_background`, or in Monitor);
+  2. building, testing and own programs: `cargo`, `bun`, `bunx`, `npm`, `npx`, `pnpm`, `yarn`, `node`, `deno`, `tsc`, `vitest`, `pytest`, `go`, `make`, `python`, `python3`, `perl`, `ruby`, `green.sh`, `selftest.sh`, and `bash` or `sh` of a script that is not cstack's;
+  3. live servers: `ssh`, `scp`, `rsync`, `curl`, `wget`, `lg run`, `psql`, `kubectl`, `flux`, `docker`, `wrangler`, `railway`, `systemctl`, `tmux`, `agent-browser`;
+  4. reading code: `cat`, `head`, `tail`, `sed`, `awk`, `less`, `grep`, `rg`, `find`, `diff`, `jq`, `wc`, `xxd` on a path in a checkout that is not an own file (`rg`, `find` and `grep -r` without a path mean the current folder; `cd` in the same command is followed); `git grep`, `git blame`, `git log -p`, `gh pr diff`, and `git diff` or `git show` without `--stat`, `--shortstat`, `--numstat`, `--name-only`, `--name-status` or `--quiet`;
+  5. changing files: `sed -i`, `tee`, `cp`, `mv`, `rm`, `mkdir`, `touch`, `ln`, `patch`, `git apply`, and a redirect, when they write a file that is not an own file;
+  6. going around the crew's scripts: `git push`, `gh pr merge`, `gh pr create`, `warcamp block`.
+  Anything else, and anything it cannot parse, passes.
+- [ ] **R3** Read, Grep and Glob are refused on a checkout path that is not an own file. Edit, Write and NotebookEdit are refused outside own files. Agent and Task may start only `claude-checker`, `claude-reviewer` and `claude-explorer`.
+- [ ] **R4** A refusal is one line: the part refused, and the way to do it. 1: run it in the background. 2, 3, 4: the Agent tool with `cstack:claude-checker`. 5: `warcamp queue`, or the Write tool for a plan or a `/tmp` file. 6: `warcamp push`, `ship.sh`, or Charles for the block itself.
+- [ ] **R5** `warcamp block <project> on|off` switches it, off when never set, and `warcamp show` prints it when on. A captain's chat is refused `warcamp block` even while the block is off. Installing this switches no project on.
+- [ ] **R6** `agents/claude-checker.md`: Sonnet, with Read, Grep, Glob and Bash. It reads code and diffs, runs proof commands and a review's `Repro:` lines, and looks at live servers. It never edits, commits, pushes or deploys, runs one heavy build at a time, and reports in at most 20 lines, each claim with the command that showed it.
+- [ ] **R7** `warcamp-block.py --replay` reads calls as JSON lines (`tool`, `input`, `cwd`, `background`) and prints each verdict and reason, without the database. Replayed on the 4,088 past commands it refuses at least 95% of those that built, slept in the foreground, changed files, read code or used a live server, and every refusal among the crew-tool commands is explained by another part of the same command.
+- [ ] **R8** `rules/commander.md` sends every read, proof and live check to the checker, says to wait in the background, and is shorter than its 1,330 words today. `warcamp-next.sh` no longer tells a captain to run a plain `git diff`. Every command in the rules, and every command `warcamp next` prints, passes R2 (`<words>` in brackets replaced by a plain word).
+- [ ] **R9** The selftest drives the hook itself with a made-up chat database: a captain with the block on, off and never set, a helper's call, a chat that is not a captain, an unknown project, no database; and one refused and one passing case for each numbered line of R2 and for R3. `doctor.sh` says whether Code13's chat records can be read, so a silent "off" is seen.
+
+## Switching on
+Only between missions, `legion-contacts` first, with a new turn after the plugin update so the chat has the checker. Before that, the block is shown to fire in a real captain's chat of a throwaway project.
 
 ## Out of scope
-- A security wall. A captain has full access; this stops a habit. A script named `ship.sh` elsewhere would pass.
+- A security wall. A captain has full access; this stops a habit. `warcamp golive --deploy "<anything>"` and a stray script named `ship.sh` pass.
 - Counting. Code13 already stores every command and refusal; `data/warcamp/baseline.py` reads them.
 - The one-page project memory. Next piece.
 
@@ -32,3 +46,11 @@ Conventions to copy: `hooks/claude-review-box.sh` (deny shape), `scripts/warcamp
 Undo: `warcamp block <project> off`, or revert the merge.
 
 merge: normal cstack path.
+
+## Grill verdict — 2026-12-27
+
+- Rounds: 1 (self) + 0 (user)
+- Attacks raised: 15 — resolved from source: 0, changed the plan: 11, accepted: 4, escalated: 0
+- Plan changes: refuse habits instead of allowing a list (1, 3, 12, 13, 15); prefixes, quotes and substitutions spelled out (6); background waiting allowed (4); Monitor covered (9); project lookup defined and tested with a made-up database (8); what `warcamp next` prints is tested and its `git diff` lines change (2); brackets in rules replaced before the test (7)
+- Accepted risks: `golive` strings are not looked into (5); the checker is held by its instructions, not by the block, but has no edit tools and `warcamp push` refuses a folder with uncommitted changes (10); switching on mid-mission is prevented by who switches it, not by code (11); a checker's summary replaces the captain's own look at the diff, watched through first-review passes, which must not fall below 13 of 36 (14)
+- Unresolved: whether an already open captain chat gets the new helper after a plugin update. Settled by the live check before the first switch.
