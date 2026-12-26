@@ -47,7 +47,7 @@ Must keep working: `bash scripts/selftest.sh`.
   `before` and `after` are `[found, chances]` for the old and the new file; `past` is `after` when kept. A failed reflection ends as `done` with
   the reason in `note` and `failed: true`, also when it is stopped. A `running` record older than 30 minutes is not shown as running.
 - [ ] **R8** `warcamp show --json`: a mission gets `first_clean` (true when the first review proved nothing and left nothing open, false when it proved
-  something, null when it cannot be told), a soldier gets `reflections`, newest first, at most 5, with the fields of R7 but `old`, `new`, `note` and `failed`. A broken or
+  something, null when it cannot be told), a soldier gets `reflections`, newest first, at most 5, with the fields of R7 but `old`, `new` and `note` (so `failed` is there: a failure must never read as "nothing to learn"). A broken or
   missing journal gives `[]` and never hides a soldier. Up to 40 missions per soldier in the JSON; the text list stays at 10.
 - [ ] **R9** `warcamp next` ends with `reflect: <n> shipped, not reflected on yet` and, on the next line, `next: ` with the command to run in the background, when R1's list
   is not empty; it never changes a piece's lines or the exit code, and a failure of that lookup prints nothing. `rules/commander.md`: after closing a run, start
