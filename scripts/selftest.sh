@@ -8897,6 +8897,9 @@ rf_w --undo zzproj/quill; [ "$rf_rc" -eq 1 ] && [[ "$rf_out" == *"nothing to und
 rf_reset; rf_w zzproj r2; sed -i 's/FLOCK/flock/' "$rf_l"; cp "$rf_l" "$RF/changed"; rf_w --undo zzproj/quill
 [ "$rf_rc" -eq 1 ] && [[ "$rf_out" == *"has changed"* ]] && cmp -s "$rf_l" "$RF/changed"; rf_t "reflect: --undo leaves a line that changed since" $?
 
+rf_reset; sed -i 's/$/\r/' "$rf_l"; cp "$rf_l" "$RF/crlf"; rf_w zzproj r2; [[ "$rf_out" == "KEPT "* ]] && ! cmp -s "$rf_l" "$RF/crlf" && rf_w --undo zzproj/quill && cmp -s "$rf_l" "$RF/crlf"
+rf_t "reflect: keep and undo leave Windows line ends byte for byte" $?
+
 rf_reset '.mark = "NOWHERE"'; rf_w zzproj r2
 [ "$rf_rc" -eq 0 ] && [[ "$rf_out" == "NO CHANGE zzproj/quill: it does not find 5% more (0 of 12, was 0)"* ]] && rf_same && rf_last '.kept == null and .tossed == ($n[2:]) and .past == null and .after == [0,12]'
 rf_t "reflect: a line that is no better is thrown away and the file is byte for byte the same" $?
@@ -8927,7 +8930,7 @@ rf_reset; printf '%s\n' "$rf_old" >> "$rf_l"; cp "$rf_l" "$RF/changed"; rf_w zzp
 rf_out="$rf_bad"; [ -z "$rf_bad" ]; rf_t "reflect: a longer line, two lines, a URL, a missing old line and the rest are refused" $?
 
 rf_bad=""
-for q in 'how does zzproj lock' 'how does Quill lock' 'zzrepo locks' 'what is in app/x' 'see www.e.test' 'mail a@b.test' 'error 500 handling' "$(printf 'w%.0s' {1..201})" 'why zzfinding lock stays'; do
+for q in 'how does zzproj lock' 'how does Quill lock' 'zzrepo locks' 'what is in app/x' 'see www.e.test' 'why does run-state.sh hang' 'is dash.e.test up' 'mail a@b.test' 'error 500 handling' "$(printf 'w%.0s' {1..201})" 'why zzfinding lock stays'; do
   rf_reset; rf_conf ".question = \"$q\" | .mark = \"NOWHERE\""; rf_w zzproj r2
   { [ "$(rf_n read)" -eq 0 ] && [ "$(rf_n edit)" -eq 1 ] && rf_last '(.note | contains("question not sent")) and .read == [] and .tossed != null'; } || rf_bad="$rf_bad [$q]"
 done
@@ -8943,6 +8946,9 @@ rf_t "reflect: a call that fails twice keeps nothing and ends the record" $?
 : > "$rf_h/calls.jsonl"; rf_conf; rf_w zzproj
 [ "$rf_rc" -eq 0 ] && rf_same && [ "$(rf_n '')" -eq 0 ] && [ "$(jq -sr 'map(select(.run == "r2")) | length' "$rf_j")" -eq 2 ]
 rf_t "reflect: without a run a failed one is not tried again" $?
+rf_reset '.fail = "cause"'; rf_w zzproj; rf_w zzproj
+[ "$rf_rc" -eq 0 ] && [ "$rf_out" = "NOT FINISHED zzproj/quill: name run r2 to try it again" ]; rf_t "reflect: a failed one is named, not called nothing to learn" $?
+rf_conf
 mkdir -p "$rf_wh/zzproj/bram"; printf 'Field: docs.\n## Yours\n- `docs/**`\n' > "$rf_wh/zzproj/bram/agent.md"
 jq -c 'if (.run // "") == "r2-i" then ., (.soldier = "bram") else . end' "$RF/log" > "$rf_p/.charles/dispatches.jsonl"
 : > "$rf_h/calls.jsonl"; rf_w zzproj
@@ -8954,6 +8960,9 @@ rf_t "reflect: naming the run tries a failed one again" $?
 rf_reset; jq -c 'if .flow_run_id == "r2" then del(.review) else . end' "$RF/log" > "$rf_p/.charles/dispatches.jsonl"
 rf_w zzproj r2; [ "$rf_rc" -eq 1 ] && [ "$(rf_n '')" -eq 0 ] && rf_last '.failed == true and (.note | contains("cannot be read"))'
 rf_t "reflect: findings that cannot be read end as failed" $?
+rf_reset; jq -c 'if .flow_run_id == "r2" then .review.findings |= map(select(.severity == "Nit")) else . end' "$RF/log" > "$rf_p/.charles/dispatches.jsonl"
+rf_w zzproj r2; [ "$rf_rc" -eq 1 ] && rf_last '.failed == true and (.note | contains("cannot be read"))'
+rf_t "reflect: a proven finding the log does not hold is not called nothing" $?
 cp "$RF/log" "$rf_p/.charles/dispatches.jsonl"
 
 rf_reset '.hang = "cause"'; rf_t0=$SECONDS; WARCAMP_REFLECT_TIMEOUT=1 rf_w zzproj r2
@@ -8985,14 +8994,17 @@ rf_reset; rf_w zzproj r2
 [[ "$rf_out" == "KEPT "*"(6 of 6, was 0)"* ]]; rf_t "reflect: with one mission of its own it adds the other soldiers' missions" $?
 jq -c 'if .flow_run_id == "r2" then .review.findings[0].file = "docs/x.md" else . end | if (.run // "") == "r2-i" then ., (.soldier = "bram") else . end' "$RF/log" > "$rf_log"
 rf_reset; rf_w zzproj r2
-[[ "$rf_out" == *"NOTHING TO LEARN zzproj/quill"* && "$rf_out" != *"NOTHING TO LEARN zzproj/bram"* ]]; rf_t "reflect: a finding goes to the soldier whose paths hold its file" $?
+[[ "$rf_out" == *"NOTHING TO LEARN zzproj/quill: no finding is in this soldier's files"* && "$rf_out" != *"NOTHING TO LEARN zzproj/bram"* ]]; rf_t "reflect: a finding goes to the soldier whose paths hold its file" $?
 rm -rf "$rf_wh/zzproj/bram"; cp "$RF/log" "$rf_log"
-rf_head="$(jq -r 'select(.flow_run_id == "r1") | .head' "$RF/log")"
-sl_git -C "$rf_p" checkout -q -b big b-r1; head -c 100000 /dev/zero | tr '\0' a > "$rf_p/app/big"; sl_git -C "$rf_p" add app; sl_git -C "$rf_p" commit -qm big
+rf_head="$(jq -r 'select(.flow_run_id == "r2") | .head' "$RF/log")"
+sl_git -C "$rf_p" checkout -q -b big b-r2; head -c 100000 /dev/zero | tr '\0' a > "$rf_p/app/big"; sl_git -C "$rf_p" add app; sl_git -C "$rf_p" commit -qm big
 sed -i "s/$rf_head/$(sl_git -C "$rf_p" rev-parse HEAD)/" "$rf_log"; sl_git -C "$rf_p" checkout -q main
 rf_reset; rf_w zzproj r2
-jq -se 'map(select(.kind == "replay")) | length > 0 and all(.[]; .in | contains("+change r1") | not)' "$rf_h/calls.jsonl" >/dev/null; rf_t "reflect: a diff over 90,000 characters is skipped" $?
+jq -se 'map(select(.kind == "replay")) | length > 0 and all(.[]; .in | contains("+change r2") | not)' "$rf_h/calls.jsonl" >/dev/null; rf_t "reflect: a diff over 90,000 characters is skipped" $?
 cp "$RF/log" "$rf_log"
+rf_main="$(sl_git -C "$rf_p" rev-parse main)"; sl_git -C "$rf_p" merge -q --no-ff -m "merge r2" b-r2; sl_git -C "$rf_p" commit -q --allow-empty -m later; sl_git -C "$rf_p" update-ref refs/remotes/origin/main main
+rf_reset; rf_w zzproj r2; sl_git -C "$rf_p" reset -q --hard "$rf_main"; sl_git -C "$rf_p" update-ref refs/remotes/origin/main main
+jq -se 'any(.[]; .kind == "replay" and (.in | contains("+change r2")))' "$rf_h/calls.jsonl" >/dev/null; rf_t "reflect: a branch merged with a merge commit still has its diff" $?
 
 rf_reset; rf_w zzproj
 [ "$rf_rc" -eq 0 ] && [ "$(jq -sr 'map(.run) | join(",")' "$rf_j")" = r2,r2,rclean,rclean ]
