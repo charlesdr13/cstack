@@ -30,8 +30,22 @@ REFUSED.update(dict.fromkeys("ssh scp rsync curl wget psql kubectl flux docker w
 # reading program -> its short flags that take a value
 READERS = {"cat": "", "head": "nc", "tail": "nc", "sed": "efl", "awk": "Fvf", "less": "", "grep": "efmABCdD",
            "rg": "efgtTmABCMj", "find": "", "diff": "UCxIX", "jq": "fL", "wc": "", "xxd": "lscgo"}
-LONG = {"--lines": 1, "--bytes": 1, "--glob": 1, "--type": 1, "--arg": 2, "--argjson": 2, "--slurpfile": 2,
-        "--rawfile": 2, "--max-count": 1, "--context": 1}
+# reading program (and gh) -> its long flags whose value may be a separate word, which is then no path
+LONG = {prog: dict.fromkeys(flags.split(), 1) for prog, flags in {
+    "head": "--lines --bytes",
+    "tail": "--lines --bytes --pid --sleep-interval --max-unchanged-stats",
+    "grep": "--regexp --file --after-context --before-context --context --max-count --include --exclude --exclude-dir "
+            "--exclude-from --label --binary-files --devices --directories --group-separator",
+    "rg": "--regexp --file --after-context --before-context --context --max-count --glob --iglob --type --type-not "
+          "--type-add --type-clear --max-depth --maxdepth --max-columns --max-filesize --threads --replace --sort "
+          "--sortr --color --colors --encoding --engine --context-separator --field-context-separator "
+          "--field-match-separator --path-separator --pre --pre-glob --ignore-file --dfa-size-limit --regex-size-limit",
+    "jq": "--indent --from-file",
+    "diff": "--label --exclude --exclude-from --starting-file --ignore-matching-lines --show-function-line --width "
+            "--tabsize --horizon-lines",
+    "gh": "--repo",
+}.items()}
+LONG["jq"].update(dict.fromkeys("--arg --argjson --slurpfile --rawfile --argfile".split(), 2))
 QUIET = {"warcamp", "warcamp.sh", "tlog", "j5", "wiki", "gh"}  # their arguments are text, never looked into
 CSTACK = {n for n in os.listdir(SCRIPTS) if n.endswith(".sh")} - {"green.sh", "selftest.sh"} | {"codex-run", "warcamp"}  # its PATH links
 AGENTS = {p + a for p in ("", "cstack:") for a in ("claude-checker", "claude-reviewer", "claude-explorer")}
@@ -43,6 +57,7 @@ WRAPPERS = {"env": ("-u", "-C"), "timeout": ("-k", "-s"), "nice": ("-n",), "time
             "xargs": ("-n", "-P", "-I", "-L", "-d", "-s", "-a")}
 LEAD = {"{", "}", "!", "if", "then", "elif", "else", "do", "while", "until", "done", "fi", "esac"}
 ASSIGN = re.compile(r"([A-Za-z_]\w*)\+?=(.*)", re.S)
+LIMIT = 10000  # a longer value is taken as unknown, so no command can keep the judge busy
 REDIRECT = re.compile(r"&>>|&>|<<<|<<-|<<|>>|>&|<&|>\||<>|>|<")
 
 
@@ -113,6 +128,8 @@ def scan(s, i=0, closer=False):
                 if s[i] == "\\" and s[i + 1:i + 2] in ('"', "\\", "$", "`", "\n"):
                     word += s[i + 1].strip("\n")
                     i += 2
+                elif s.startswith("$((", i):
+                    i, word = s.index("))", i) + 2, word + "0"  # arithmetic
                 elif s.startswith("$(", i):
                     i, word = sub(i + 2), word + "$()"
                 elif s[i] == "`":
@@ -188,6 +205,8 @@ def resolve(path, cwd):
 
 
 def checkout(path):
+    if MEMORY.match(path):  # not part of a repo, even as a link into one
+        return None
     while True:
         if os.path.exists(os.path.join(path, ".git")):
             return path
@@ -217,7 +236,7 @@ def writable(path):
 
 # ---- judging ------------------------------------------------------------------------------------------
 
-def positional(args, short):
+def positional(args, short, prog=""):
     found, skip = [], 0
     for n, a in enumerate(args):
         if skip:
@@ -227,7 +246,7 @@ def positional(args, short):
         elif a.startswith("--"):
             if a in ("--args", "--jsonargs"):
                 break
-            skip = LONG.get(a, 0)
+            skip = LONG.get(prog, {}).get(a, 0)
         elif len(a) > 1 and a.startswith("-"):
             at = next((k for k in range(1, len(a)) if a[k] in short), None)
             skip = int(at == len(a) - 1)
@@ -243,7 +262,7 @@ def has(args, letters, *long):
 
 def reads(prog, args, redirs, piped):
     """The paths a reading program looks at."""
-    paths = positional(args, READERS[prog])
+    paths = positional(args, READERS[prog], prog)
     if prog == "find":
         paths = []
         for a in args:
@@ -254,7 +273,7 @@ def reads(prog, args, redirs, piped):
     elif prog in ("sed", "awk", "jq", "grep", "rg"):
         if not has(args, "f" if prog == "jq" else "ef", "--regexp", "--file", "--from-file", "--files", "--expression"):
             paths = paths[1:]  # the program or pattern
-    paths = [p for p in paths if not re.fullmatch(r"\+?\d+|[A-Za-z_]\w*=.*", p)]
+    paths = [p for p in paths if not re.fullmatch(r"-|\+?\d+|[A-Za-z_]\w*=.*", p)]  # "-" is stdin
     stdin = [t for op, t in redirs if op == "<"]
     if not paths and not stdin and (prog == "find" or not piped and not any(op.startswith("<<") for op, _ in redirs)
                                     and (prog == "rg" or prog == "grep" and has(args, "rR", "--recursive"))):
@@ -296,6 +315,8 @@ def git(args, cwd):
         return "read"
     if sub == "log" and any(a in ("-p", "-u", "--patch") or re.match(r"-U\d", a) for a in rest):
         return "read"
+    if sub == "show" and {"-s", "--no-patch"} & set(rest):
+        return None
     if sub in ("diff", "show") and not any(a.startswith(("--stat", "--shortstat", "--numstat", "--name-only",
                                                          "--name-status", "--quiet")) for a in rest):
         return "read"
@@ -310,6 +331,7 @@ class Judge:
         self.background, self.only_block = background, only_block
         self.vars = {"HOME": os.path.expanduser("~"), "PWD": self.cwd or "$PWD"}
         self.reason = None
+        self.scripts = 0
 
     def refuse(self, rule, part):
         if not self.reason and (not self.only_block or part.startswith("warcamp")):
@@ -318,6 +340,9 @@ class Judge:
             self.reason = "captain block: `%s` refused: %s" % (part, WAYS[rule])
 
     def text(self, script):
+        self.scripts += 1
+        if self.scripts > 50:  # scripts in variables can call each other for ever
+            return
         try:
             self.run(scan(script)[0])
         except (ValueError, IndexError, RecursionError):
@@ -343,10 +368,17 @@ class Judge:
             self.run(items)
             self.cwd, self.vars = kept
 
+    def store(self, name, value):
+        value = self.expand(value)
+        if len(value) > LIMIT or re.search(r"\$\{?%s\b" % re.escape(name), value):
+            self.vars.pop(name, None)  # holds itself, or grows without end: unknown
+        else:
+            self.vars[name] = value
+
     def assign(self, word):
         found = ASSIGN.match(word)
         if found:
-            self.vars[found[1]] = self.expand(found[2])
+            self.store(found[1], found[2])
         return found
 
     def command(self, words, redirs, subs, piped):
@@ -355,16 +387,18 @@ class Judge:
             del words[0]
         if words and words[0] in ("for", "case", "select", "function"):
             if words[2:3] == ["in"] and words[3:]:
-                self.vars[words[1]] = self.expand(words[3])  # the first round stands for all
+                self.store(words[1], words[3])  # the first round stands for all
             return self.subshells(subs)
         if words and words[0] in ("export", "local", "declare", "readonly"):
             del words[0]
         while words and self.assign(words[0]):
             del words[0]
         # wrappers: the program is what they run
+        spliced = 0  # variables can name each other in a circle
         while words:
             first = self.expand(words[0])
-            if words[0].startswith("$") and " " in first and "$()" not in first:
+            if words[0].startswith("$") and " " in first and "$()" not in first and spliced < 10 and len(first) <= LIMIT:
+                spliced += 1
                 words[:1] = first.split()  # B="timeout 9 bun"; $B test
             name = os.path.basename(self.expand(words[0]))
             if name not in WRAPPERS:
@@ -373,11 +407,15 @@ class Judge:
                 words = []
                 break
             del words[0]
+            appends = name == "xargs"  # xargs adds the paths itself, unless told where they go
             while words and (words[0].startswith("-") or name == "env" and self.assign(words[0])):
-                del words[:2 if words[0] in WRAPPERS[name] else 1]
+                takes = words[0] in WRAPPERS[name]
+                if name == "xargs" and (words[0].startswith(("-i", "--replace")) or re.match(r"-[0rtpx]*I", words[0])):
+                    appends, takes = False, takes or bool(re.fullmatch(r"-[0rtpx]*I", words[0]))
+                del words[:2 if takes else 1]
             if name == "timeout":
                 del words[:1]  # the duration
-            if name == "xargs":
+            if appends:
                 words.append(".")  # its paths come from the pipe: taken as the current folder
         prog, args, path = "", [], None
         if words:
@@ -388,7 +426,7 @@ class Judge:
         if prog in ("bash", "sh", "zsh"):
             flags = 0
             while flags < len(args) and args[flags].startswith(("-", "+")):
-                flags += 1
+                flags += 2 if re.fullmatch(r"[-+][A-Za-z]*[oO]|--rcfile|--init-file", args[flags]) else 1
             if has(args[:flags], "c") and flags < len(args):
                 self.text(args[flags])
             elif flags < len(args):
@@ -402,7 +440,7 @@ class Judge:
         if prog not in QUIET and prog not in CSTACK and script not in CSTACK:
             self.subshells(subs)
 
-        gh = positional(args, "R") if prog == "gh" else []
+        gh = positional(args, "R", "gh") if prog == "gh" else []
         if not self.background and (prog == "sleep" or any(a.split("=")[0] == "--watch" for a in args)
                                     or gh[:2] == ["run", "watch"]):
             self.refuse("wait", shown)
@@ -450,8 +488,8 @@ def judge(tool, given, cwd, background, only_block=False):
         pass
     elif tool in ("Read", "Grep", "Glob"):
         path = value("file_path") or value("path") or ("." if tool != "Read" else "")
-        if tool == "Glob" and os.path.isabs(value("pattern")):
-            path = value("pattern")
+        if tool == "Glob":  # judged by the part of the pattern before its first wildcard
+            path = os.path.join(value("path"), re.split(r"[*?\[{]", value("pattern"))[0]) or "."
         if not readable(resolve(path, j.cwd)):
             j.refuse("read", "%s %s" % (tool, path))
     elif tool in ("Edit", "Write", "NotebookEdit"):
@@ -546,7 +584,7 @@ def main(argv):
         for line in sys.stdin:
             call = json.loads(line)
             reason = judge(call.get("tool"), call.get("input"), call.get("cwd"), call.get("background") is True)
-            print("refuse\t" + reason if reason else "pass", flush=False)
+            print("refuse\t" + reason if reason else "pass")
         return 0
     if len(argv) == 3 and argv[0] == "block" and argv[2] in ("on", "off"):
         return switch(argv[1], argv[2])

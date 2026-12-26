@@ -34,7 +34,7 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
 - Never edit the wiki, or a soldier's agent.md or lessons.md. Never put secrets, client, lead or member data in a message, commit or pull request.
 
 ## Start a mission
-1. Run `wiki` and `wiki search "<topic>"`, read what matches, and have the checker compare it with the code. Before sending the work, find out from the wiki and the live setup what the change runs behind (a proxy, Cloudflare, Windows), and have the checker run one proof command through the same thing.
+1. Run `wiki` and `wiki search "<topic>"`, read what matches, and have the checker compare it with the code. Before sending the work, find out from the wiki and the live setup what the change runs behind (a proxy, Cloudflare, Windows): one command in the piece's `prove` must go through the same thing.
 2. `warcamp show <project>` lists the soldiers. Read their agent.md and lessons.md (~/.warcamp/<project>/<name>/).
 3. Split the work by soldiers' areas into pieces sharing no files, as a JSON list, and run `warcamp queue <repo dir> --file <file>`:
    `[{"id": "parser", "goal": "...", "files": ["src/parse/"], "prove": ["cargo test parse"], "brief": "...", "sailor": "rex", "heavy": true},`
