@@ -6,6 +6,7 @@
 #   warcamp rules                       (rules/commander.md)
 #   warcamp golive ...                  (warcamp-golive.sh)
 #   warcamp show | rank | recruit ...   (warcamp-roster.py)
+#   warcamp reflect ...                 (warcamp-reflect.py)
 #
 # Prints `PUSHED <sha> <pr>` and exits 0, or `REFUSED: <reason>` / `FAILED: <step>` and exits 1.
 # Exit 2 is a usage error. Needs git, gh and jq. Every try, allowed or not, is logged to the
@@ -17,9 +18,10 @@ set -uo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
 . "$SCRIPT_DIR/run-common.sh"
 
-usage() { echo "usage: warcamp push <dir> --title T --body-file F | next [<dir>] | rules | golive ... | show | rank | recruit" >&2; exit 2; }
+usage() { echo "usage: warcamp push <dir> --title T --body-file F | next [<dir>] | rules | golive ... | show | rank | recruit | reflect <project> [<run>] | reflect --undo <project>/<soldier>" >&2; exit 2; }
 case "${1:-}" in
   show|rank|recruit) exec python3 -I "$SCRIPT_DIR/warcamp-roster.py" "$@" ;;
+  reflect) shift; exec python3 -I "$SCRIPT_DIR/warcamp-reflect.py" "$@" ;;
   next|golive) sub="$1"; shift; exec bash "$SCRIPT_DIR/warcamp-$sub.sh" "$@" ;;
   rules)
     [ $# -eq 1 ] || usage
