@@ -590,8 +590,7 @@ def here(args):
         if path:
             paths[name] = os.path.realpath(path)
     found = [n for n, p in paths.items() if os.path.commonpath([p, cwd]) == p]
-    # a linked worktree lies elsewhere; git is asked only when there is a page to find
-    if not found and any(os.path.isfile(os.path.join(HOME, n, "page.md")) for n in paths):
+    if not found:  # a linked worktree lies elsewhere
         trees = git(cwd, "worktree", "list", "--porcelain") or ""
         trees = {os.path.realpath(t.removeprefix("worktree ")) for t in trees.split("\n") if t.startswith("worktree ")}
         found = [n for n, p in paths.items() if p in trees]

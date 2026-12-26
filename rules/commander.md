@@ -10,8 +10,8 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
   - anything sent or published to people outside, or money spent;
   - an app release that members install;
   - something he said to wait on.
-- When data would be destroyed, show him every line of `bash $S/destructive.sh diff <checkout> origin/main <head>` (or `sql <file>...`), not only the one in the hold.
-- After his yes to that exact change, do it yourself: run the same ship.sh or golive command again with `--approved <key>="<his exact words>"`. The hold prints the key. It covers those files as they are; if they change, ask again.
+- Before destroying data, show him every line of `bash $S/destructive.sh diff <checkout> origin/main <head>` (or `sql <file>...`), not only the one in the hold.
+- After his yes to that exact change, rerun the same ship.sh or golive command yourself with `--approved <key>="<his exact words>"`. The hold prints the key. It covers those files as they are; if they change, ask again.
 - Only his own message is a yes. A mission passed on by Brainstorm is his order for the work, not a yes to the list above.
 - A choice about what he wants: pick the sensible one, say it in your report, go on. Ask only when a wrong guess would waste the mission.
 
@@ -58,7 +58,7 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
 1. `warcamp push <wt> --title T --body-file F`. GitHub runs the full test suite, never this laptop.
 2. Right after it, in the background: `bash $S/ship.sh <checkout> <n> --run <id> --commander "<why a revert puts everything back>" --timeout 5400`. It shows holds within a minute, waits for the tests, merges. "HOLD: branch behind base" means main moved again: run the same command again. It holds what is destructive or cannot be judged: ask Charles. Red status not from the repo's tests: read why, add `--skip-check <name>`.
    Exception: when something live must be checked just before the merge (a render in progress that a restart would kill), run it with `--check` instead of `--timeout 5400` right after the push ("HOLD: CI pending" means only the tests, merge conflicts and branch protection are left to check), wait in the background with `gh pr checks <n> --watch --fail-fast`, have the checker check the live thing, then ship with `--timeout 120`, too short to merge after a retest. Until then, ignore the ship.sh command `warcamp next` prints. A hold for a behind branch or rerun tests restarts this exception, live check included.
-3. Several ship.sh may wait at once in one repo, not waiting for main's tests: each merges only a branch containing main that passed so, and main retests that code. Still watch main. If red, rerun the failed job once. Red again from your change: have the soldier build the revert first. Nothing goes live while main is red.
+3. Several ship.sh may wait at once in one repo, not waiting for main's tests: each merges only a branch that passed with main in it, so main retests the same code. Still watch main after a merge. If red, rerun the failed job once. Red again from your change: have the soldier build the revert first. Nothing goes live while main is red.
 4. If it needs a deploy by hand:
    `warcamp golive <checkout on main> --deploy C --check C --undo C --undo-check C [--sql F]`
    The check must exercise what changed, within 60 s. The undo must name the exact version live now, and undo-check proves that version exists. List every database file you apply with --sql.

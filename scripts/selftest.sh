@@ -9840,11 +9840,12 @@ pg_with() { PG_CWD="$1" pg_is 0 "$2" rules; pg_t "$3" $?; }
 pg_with "$pg_p" "$pg_rules"$'\n\n'"$pg_page" "rules in the project folder end with its page"
 pg_with "$pg_p/sub" "$pg_rules"$'\n\n'"$pg_page" "rules in a subfolder end with the page"
 pg_with "$PG/linked/deep" "$pg_rules"$'\n\n'"$pg_page" "rules in a linked worktree end with the page"
+mkdir -p "$pg_wh/inner" "$pg_p/inner"; echo "$pg_p/inner" > "$pg_wh/inner/path"; echo 'The inner one.' > "$pg_wh/inner/page.md"
+pg_with "$pg_p/inner" "$pg_rules"$'\n\n'"$(pg_w page inner)" "rules in a project inside another print the inner page"
+pg_with "$pg_p" "$pg_rules"$'\n\n'"$pg_page" "rules in the outer of two projects print its page"
 printf '\377\n' > "$pg_wh/proj/page.md"; pg_with "$pg_p" "$pg_rules" "rules with an unreadable page: only the rules, exit 0"
-rm "$pg_wh/proj/page.md"; pg_with "$pg_p" "$pg_rules"$'\n\n'"$pg_none" "rules of a project with no page say so"
-mkdir "$PG/bin"; printf '#!/usr/bin/env bash\n: > "%s"\nexit 1\n' "$PG/git-ran" > "$PG/bin/git"; chmod +x "$PG/bin/git"
-PATH="$PG/bin:$PATH" pg_with "$PG/out" "$pg_rules" "rules elsewhere, with no page anywhere"
-[ ! -e "$PG/git-ran" ]; pg_t "rules start no git when there is no page" $?
+rm "$pg_wh/proj/page.md" "$pg_wh/inner/page.md"; pg_with "$pg_p" "$pg_rules"$'\n\n'"$pg_none" "rules of a project with no page say so"
+pg_with "$PG/linked/deep" "$pg_rules"$'\n\n'"$pg_none" "rules in a linked worktree of a project with no page say so"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
