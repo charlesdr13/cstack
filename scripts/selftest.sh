@@ -5622,6 +5622,19 @@ else
   echo "  FAIL  valid --base must dispatch a non-empty committed-work diff"; fail=$((fail+1))
 fi
 
+# A branch behind its base: what landed on the base later is not a removal by the branch. Six real
+# reviews raised "removes merged work" because the diff was taken against the tip.
+( cd "$RB" && git stash -q && git checkout -q -b moved "$base_ref" && printf 'landed\n' > landed.ts && git add landed.ts \
+  && git commit -qm landed && git checkout -q - && git stash pop -q ) >/dev/null 2>&1
+rm -f "$BOX/base-captured.diff"
+PATH="$RBBIN:$PATH" CHARLES_STATE_DIR="$RB" bash "$RUN_SH" --lane review --dir "$RB" --plan "$RB/docs/p.md" --base moved --timeout 5 "t" >/dev/null 2>&1
+if git -C "$RB" cat-file -e moved:landed.ts 2>/dev/null && ! grep -q 'landed' "$BOX/base-captured.diff" \
+  && grep -q '^+committed$' "$BOX/base-captured.diff" && grep -q '^+working$' "$BOX/base-captured.diff"; then
+  echo "  PASS  --base on a branch that is behind shows only the branch's own changes"; pass=$((pass+1))
+else
+  echo "  FAIL  --base must not show the base's newer work as removed"; fail=$((fail+1))
+fi
+
 base_out="$(PATH="$RBBIN:$PATH" CHARLES_STATE_DIR="$RB" bash "$RUN_SH" --lane review --dir "$RB" --plan "$RB/docs/p.md" --base does-not-exist --timeout 5 "t" 2>&1)"; base_rc=$?
 if [ "$base_rc" -eq 2 ] && grep -q "invalid --base ref 'does-not-exist'" <<<"$base_out"; then
   echo "  PASS  nonexistent --base ref exits 2"; pass=$((pass+1))
