@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """warcamp-roster.py show [<project>] [--json] | rank <project>/<soldier> <rank> --reason T
-   | recruit <repo dir> <name> --agent-file F [--rank R]      (run as `warcamp ...`)
+   | recruit <repo dir> <name> --agent-file F [--rank R]
+   | page <project> [--file F]                                (run as `warcamp ...`)
 
 Points are worked out from each project's records on every `show` and never stored.
 """
@@ -21,6 +22,14 @@ HOME = os.path.abspath(os.environ.get("WARCAMP_HOME") or os.path.expanduser("~/.
 SETTINGS = os.environ.get("WARCAMP_C13_SETTINGS") or os.path.expanduser("~/.j5code/userdata/settings.json")
 PROOF = re.compile(r"(?:^|\D)(\d+) proven, \d+ dropped; open: (\d+)\s*$")
 OPEN = re.compile(r"(?:^|; )open: (\d+)\s*$")
+PAGE_WORDS = 800
+# shortcut: known shapes only, it will not catch a bare random string
+SECRET = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY"
+                    r"|(?<![A-Za-z0-9])(?:sk-|ghp_|gho_|github_pat_|xox[a-z]-)[A-Za-z0-9_-]{8,}"
+                    r"|AKIA[0-9A-Z]{16}"
+                    r"|eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\."
+                    r"|(?i:password|token)[ \t]*=[ \t]*[\"']?[^\s\"'`]"
+                    r"|://[^\s/@:]*:[^\s/@]+@")
 
 
 def read(path):
@@ -506,6 +515,90 @@ def recruit(args):
     return 1
 
 
+# ---- page --------------------------------------------------------------------------------------------
+
+def page_text(project):
+    """What `page <project>` prints."""
+    try:
+        with open(os.path.join(HOME, project, "page.md"), "rb") as f:
+            body, written = f.read().decode(), os.fstat(f.fileno()).st_mtime
+    except FileNotFoundError:
+        return "No page yet for %s: write one with warcamp page %s --file F" % (project, project)
+    return "Page of %s, written %s\n%s" % (project, time.strftime("%Y-%m-%d", time.gmtime(written)), body.rstrip("\n"))
+
+
+def store(project, source):
+    try:
+        with open(source, "rb") as f:
+            data = f.read()
+    except OSError:
+        raise Refused("cannot read %s" % source)
+    try:
+        body = data.decode()
+    except UnicodeDecodeError:
+        raise Refused("the page is not UTF-8 text")
+    words = len(body.split())
+    if not words:
+        raise Refused("the page is empty")
+    if words > PAGE_WORDS:
+        raise Refused("the page has %d words, the limit is %d" % (words, PAGE_WORDS))
+    for number, line in enumerate(body.split("\n"), 1):
+        if SECRET.search(line):
+            raise Refused("line %d looks like a secret" % number)
+    path = os.path.join(HOME, project, "page.md")
+    try:
+        with open(path, "rb") as f:
+            if f.read() == data:
+                print("%s: page unchanged" % project)
+                return
+    except FileNotFoundError:
+        pass
+    record = {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "words": words, "text": body}
+    with open(os.path.join(HOME, project, "page.jsonl"), "a", encoding="utf-8") as f:  # history first
+        f.write(json.dumps(record) + "\n")
+    replace(path, data, 0o644)
+    print("%s: page stored, %d words" % (project, words))
+
+
+def page(args):
+    name = args.project
+    if not name or name.startswith(".") or "/" in name or not os.path.isdir(os.path.join(HOME, name)):
+        print("warcamp: unknown project %s" % name, file=sys.stderr)
+        return 2
+    try:
+        if args.file is None:
+            print(page_text(name))
+        else:
+            store(name, args.file)
+        return 0
+    except Refused as e:
+        print("REFUSED: %s" % e)
+    except UnicodeDecodeError:
+        print("FAILED: page.md of %s is not UTF-8 text" % name)
+    except OSError as e:
+        print("FAILED: %s: %s" % (e.strerror, e.filename))
+    return 1
+
+
+def here(args):
+    """For `warcamp rules`: the page of the project the current folder belongs to, or nothing."""
+    cwd = os.path.realpath(os.getcwd())
+    paths = {}
+    for name in folders(HOME):
+        path = maybe(os.path.join(HOME, name, "path")).strip()
+        if path:
+            paths[name] = os.path.realpath(path)
+    found = [n for n, p in paths.items() if os.path.commonpath([p, cwd]) == p]
+    if not found:  # a linked worktree lies elsewhere
+        trees = git(cwd, "worktree", "list", "--porcelain") or ""
+        trees = {os.path.realpath(t.removeprefix("worktree ")) for t in trees.split("\n") if t.startswith("worktree ")}
+        found = [n for n, p in paths.items() if p in trees]
+    if found:
+        print("\n" + page_text(max(found, key=lambda n: len(paths[n]))))
+    return 0
+
+
 def main():
     sys.stdout.reconfigure(errors="replace")
     top = argparse.ArgumentParser(prog="warcamp")
@@ -519,6 +612,11 @@ def main():
     p.add_argument("rank", choices=RANKS)
     p.add_argument("--reason", required=True)
     p.set_defaults(run=rank)
+    p = sub.add_parser("page")
+    p.add_argument("project")
+    p.add_argument("--file")
+    p.set_defaults(run=page)
+    sub.add_parser("here").set_defaults(run=here)
     p = sub.add_parser("recruit")
     p.add_argument("repo")
     p.add_argument("name")

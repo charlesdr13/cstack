@@ -3,9 +3,9 @@
 #
 #   warcamp push <dir> --title T --body-file F
 #   warcamp next [<dir>]                (warcamp-next.sh)
-#   warcamp rules                       (rules/commander.md)
+#   warcamp rules                       (rules/commander.md, then the page of this folder's project)
 #   warcamp golive ...                  (warcamp-golive.sh)
-#   warcamp show | rank | recruit ...   (warcamp-roster.py)
+#   warcamp show | rank | recruit | page ... (warcamp-roster.py)
 #   warcamp reflect ...                 (warcamp-reflect.py)
 #   warcamp block <project> on|off      (warcamp-block.py)
 #   warcamp queue | handout ...         (warcamp-handout.py)
@@ -20,9 +20,9 @@ set -uo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
 . "$SCRIPT_DIR/run-common.sh"
 
-usage() { echo "usage: warcamp push <dir> --title T --body-file F | next [<dir>] | rules | golive ... | show | rank | recruit | reflect <project> [<run>] | reflect --undo <project>/<soldier> | queue <dir> --file F|--drop <id> | handout [--replay] | block <project> on|off" >&2; exit 2; }
+usage() { echo "usage: warcamp push <dir> --title T --body-file F | next [<dir>] | rules | golive ... | show | rank | recruit | page <project> [--file F] | reflect <project> [<run>] | reflect --undo <project>/<soldier> | queue <dir> --file F|--drop <id> | handout [--replay] | block <project> on|off" >&2; exit 2; }
 case "${1:-}" in
-  show|rank|recruit) exec python3 -I "$SCRIPT_DIR/warcamp-roster.py" "$@" ;;
+  show|rank|recruit|page) exec python3 -I "$SCRIPT_DIR/warcamp-roster.py" "$@" ;;
   reflect) shift; exec python3 -I "$SCRIPT_DIR/warcamp-reflect.py" "$@" ;;
   block) exec python3 -I "$SCRIPT_DIR/warcamp-block.py" "$@" ;;
   queue|handout) exec python3 -I "$SCRIPT_DIR/warcamp-handout.py" "$@" ;;
@@ -33,7 +33,8 @@ case "${1:-}" in
     v="$(jq -r .version "$SCRIPT_DIR/../.claude-plugin/plugin.json" 2>/dev/null)" && [ -r "$f" ] \
       || { echo "Rules unreadable: no $f or plugin version"; exit 1; }
     sha="$(sha256sum < "$f")"
-    printf 'Rules %s %s\n' "$v" "${sha:0:8}"; exec cat "$f" ;;
+    printf 'Rules %s %s\n' "$v" "${sha:0:8}"; cat "$f" || exit 1
+    python3 -I "$SCRIPT_DIR/warcamp-roster.py" here 2>/dev/null; exit 0 ;;
 esac
 [ "${1:-}" = push ] || usage; shift
 DIR=""; TITLE=""; BODYF=""

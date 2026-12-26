@@ -676,12 +676,17 @@ warcamp queue <repo dir> --file F          # put pieces of work on the project's
 warcamp queue <repo dir> --drop <id>       # take a piece off
 warcamp handout [--replay]                 # start every listed piece that can run now
 warcamp next [<dir>]   # every open piece of the project and the next command for each
-warcamp rules          # rules/commander.md of this install, under its version and hash
+warcamp rules          # rules/commander.md of this install, under its version and hash, then the project's page
+warcamp page <project> [--file F]          # print or replace what the project does and why
 warcamp golive ...     # put merged code live (warcamp-golive.sh)
 warcamp reflect <project> [<run>]          # learn from what the first review proved
 warcamp reflect --undo <project>/<soldier> # put the last replaced line back
 warcamp block <project> on|off             # stop its commander doing the work itself (off until switched on)
 ```
+
+The page is at most 800 words in `~/.warcamp/<project>/page.md`, for a commander that starts fresh. `--file`
+refuses a longer one and a line shaped like a secret, and keeps every version in `page.jsonl`. `warcamp rules`
+prints it when run in the project's folder or one of its git worktrees.
 
 `queue` takes a JSON list of pieces (`id`, `goal`, `files`, `prove`, `sailor` or `field`, and optional
 `brief`, `after`, `heavy`), all or none, from a C13 thread, which becomes their captain. `handout` starts
