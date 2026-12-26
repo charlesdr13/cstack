@@ -9178,7 +9178,7 @@ ho_piece() { jq -nc --arg i "$1" --arg f "$2" --argjson x "${3:-null}" '{id:$i,g
 ho_add() { ho_out="$(jq -sc . <<<"$*" | ho_w queue "$ho_p" --file -)"; }
 ho_chats() { wc -l < "$HO/bin/chats" 2>/dev/null || echo 0; }
 ho_snap() { { find "$ho_wh" -type f ! -name .handout.lock -exec sha256sum {} + | sort; } 2>/dev/null; }
-ho_age() { sed -i -E '/"event": "start"/s/"at": "[^"]*"/"at": "2026-01-01T00:00:00Z"/g' "$ho_q"; }
+ho_age() { sed -i -E '/"event": "(start|failed)"/s/"at": "20[0-9]{2}/"at": "2001/g' "$ho_q"; } # the year only: the order stays
 
 # R1
 ho_new; ho_before="$(ho_snap)"; ho_bad=""
@@ -9237,7 +9237,7 @@ ho_new; mkdir -p "$ho_p/.charles/dispatches.jsonl"; ho_add "$(ho_piece one app/o
 ho_bad=""
 for ho_mode in kill-before kill-after; do
   ho_new; J5_MODE=$ho_mode ho_add "$(ho_piece one app/one '{"sailor":null,"field":"f"}')"; ho_age; ho_out="$(ho_w handout)"; ho_w handout >/dev/null
-  [ "$(ho_chats)" -eq 1 ] && jq -se '.[-1].event == "seated" and ([.[] | select(.event == "start")] | length) == 1' "$ho_q" >/dev/null && [ -d "$ho_wh/proj/deckhand-1" ] && [ ! -e "$ho_wh/proj/deckhand-2" ] || ho_bad="$ho_bad $ho_mode:$ho_out"
+  [ "$(ho_chats)" -eq 1 ] && jq -se '.[-1].event == "seated"' "$ho_q" >/dev/null && [ -d "$ho_wh/proj/deckhand-1" ] && [ ! -e "$ho_wh/proj/deckhand-2" ] || ho_bad="$ho_bad $ho_mode:$ho_out"
 done
 # killed between the record and the recruit, and halfway through the recruit
 for ho_mode in record half; do
@@ -9290,6 +9290,33 @@ echo '- hard won' > "$ho_x/lessons.md"; rm "$ho_x/rank"; mkdir "$ho_x/rank"; ho_
 [[ "$ho_out" == *"start failed: cannot recruit deckhand-1"* ]] && grep -q 'hard won' "$ho_x/lessons.md"; ho_t "handout: a repair that fails deletes nothing" $?
 ho_new; J5_MODE=kill-before ho_add "$(ho_piece one app/one '{"sailor":null,"field":"f"}')"; ho_age; ho_noacc deckhand-1; echo sergeant > "$ho_x/rank"; ho_out="$(ho_w handout)"
 [[ "$ho_out" == *"STARTED proj/one deckhand-1 "* ]] && [ "$(cat "$ho_x/rank")" = sergeant ]; ho_t "handout: a repair keeps the rank" $?
+# C13 finishes the chat 10 s after j5 failed slowly, or after a second stop: still one chat
+for ho_x in slow stopped; do
+  rm -rf "$HO/late"; mkdir -p "$HO/late/p"; echo "$HO" > "$HO/late/p/path"
+  ho_out="$(WARCAMP_HOME="$HO/late" python3 -I -B - "$WN_ROOT/scripts/warcamp-handout.py" $ho_x 2>&1 <<'EOF2'
+import importlib.util, subprocess, sys, time
+spec = importlib.util.spec_from_file_location("h", sys.argv[1]); h = importlib.util.module_from_spec(spec); spec.loader.exec_module(h)
+slow, clock, made = sys.argv[2] == "slow", [1.8e9], []
+def pause(s):
+    clock[0] += s
+def j5(*a, **kw):
+    pause(40 if slow else 2)
+    made.append(clock[0] + 10 if slow or made else 1e12)  # the first stopped one never made a chat
+    return subprocess.CompletedProcess(a, int(slow), "", "timeout")
+time.time, time.sleep, h.run, h.default_branch = lambda: clock[0], pause, j5, lambda repo: "main"
+h.now = lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(clock[0]))
+h.find_chat = lambda repo, title: "late" if any(clock[0] >= t for t in made) else ""
+h.add("p", {"event": "piece", "id": "one", "goal": "g", "files": ["f"], "prove": ["true"], "sailor": "ann"})
+start = {"event": "start", "id": "one", "sailor": "ann", "at": h.now(), "title": "ann: one", "branch": "s/ann-one"}
+h.attempt(h.pieces("p")["one"], 0, start)
+if slow:
+    h.attempt(h.pieces("p")["one"], 0, start)
+else:
+    pause(60); h.attempt(h.pieces("p")["one"], 0); h.attempt(h.pieces("p")["one"], 0)
+print(len(made) - (not slow), h.pieces("p")["one"]["seated"])
+EOF2
+)"; [ "${ho_out##*$'\n'}" = "1 True" ]; ho_t "handout: a chat finished late is taken ($ho_x)" $?
+done
 # a chat j5 is still making when it is stopped: the wait before the lookup counts from the stop
 ho_out="$(WARCAMP_HOME="$HO/slow" python3 -I -B - "$WN_ROOT/scripts/warcamp-handout.py" 2>&1 <<'EOF2'
 import importlib.util, os, subprocess, sys

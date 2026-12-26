@@ -512,7 +512,7 @@ def seat(repo, p, start, lock, resumed=False):
     default = default_branch(repo)
     if not default:
         raise Failed("cannot tell the default branch")
-    until = time.time() + (30 if new else 0)  # C13 may not have read a new account yet
+    tries = 2 if new else 1  # C13 may not have read a new account yet
     while True:
         with tempfile.TemporaryFile() as text:  # a file, not a pipe: a kill cannot cut the message short
             text.write(message(p).encode("utf-8", "replace"))
@@ -529,11 +529,12 @@ def seat(repo, p, start, lock, resumed=False):
                 raise Failed("cannot run j5: %s" % e.strerror)
         if done.returncode == 0:
             break
-        time.sleep(3)
+        tries -= 1
+        time.sleep(30 if tries else 3)
         thread = find_chat(repo, start["title"])  # j5 can fail after C13 made the chat
         if thread:
             return seated(p, start, thread)
-        if time.time() >= until:
+        if not tries:
             raise Failed(clean(done.stderr.strip() or done.stdout.strip(), 200) or "j5 exited %d" % done.returncode)
         add(p["project"], start)
     try:
@@ -561,16 +562,14 @@ def attempt(p, lock, start=None):
             raise Unsure("no folder for this project")
         earlier = p["start"] if resumed else p["last"]
         if earlier:
-            time.sleep(min(30, max(0, 30 - since(earlier))))
+            time.sleep(min(30, max(0, 30 - since(earlier if resumed else {"at": p["failed"]}))))
             thread = find_chat(repo, earlier.get("title"))
             if thread:
                 if not resumed:
                     add(p["project"], earlier)
                 return seated(p, earlier, thread)
-        if resumed:
-            start = p["start"]
-        else:
-            add(p["project"], start)
+        start = p["start"] if resumed else start
+        add(p["project"], start)  # again for a resumed one: a second stop is looked up 30 s after this
         seat(repo, p, start, lock, resumed)
     except Unsure as e:
         return "start not confirmed: %s" % e
