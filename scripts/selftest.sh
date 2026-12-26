@@ -8739,7 +8739,7 @@ wn_seen() { # as codex-run logs it: the commit each review started from, where a
   local f="$W/proj/.charles/dispatches.jsonl"
   jq -c --arg h "$(wc_head)" 'if .event == "start" and .lane == "review" then .head //= $h else . end' "$f" > "$W/seen" 2>/dev/null && ! cmp -s "$W/seen" "$f" && cat "$W/seen" > "$f"
 }
-wn_next() { wn_seen; wc_out="$(env WARCAMP_HOME="$W/wh" WARCAMP_GH_TIMEOUT=2 PATH="$W/bin:$PATH" bash "$WCS" next "${1-$W/wt}" 2>&1)"; wc_rc=$?; }
+wn_next() { wn_seen; wc_out="$(env WARCAMP_HOME="$W/wh" WARCAMP_GH_TIMEOUT=2 PATH="$W/bin:$PATH" bash "$WCS" next "${1-$W/wt}" 2>&1)"; wc_rc=$?; grep '^next: ' <<<"$wc_out" >> "$WC/next-lines"; }
 wn_has() { # wn_has LABEL TEXT...: next succeeds and prints every TEXT
   local label="$1" t rc=0; shift; wn_next
   [ "$wc_rc" -eq 0 ] || rc=1; for t in "$@"; do [[ "$wc_out" == *"$t"* ]] || rc=1; done; wc_t "next: $label" "$rc"
@@ -8758,6 +8758,13 @@ wn_ver="$(jq -r .version "$WN_ROOT/.claude-plugin/plugin.json")"; wn_sha="$(sha2
 wc_out="$(bash "$WCS" rules 2>&1)"; wc_rc=$?
 { [ "$wc_rc" -eq 0 ] && [ "$(head -n 1 <<<"$wc_out")" = "Rules $wn_ver $wn_sha" ] && [ "$(tail -n +2 <<<"$wc_out")" = "$(cat "$WN_ROOT/rules/commander.md")" ]; }
 wc_t "rules prints this install's commander rules under their version and hash" $?
+# captain block R2: nothing the rules or `warcamp next` tell a captain to run is refused
+cb_passes() { # LABEL, one command per line on stdin
+  wc_out="$(sed 's/<[^<>]*>/word/g' | jq -Rc '{tool:"Bash",input:{command:.},cwd:"/tmp",background:true}' | python3 -I "$WN_ROOT/scripts/warcamp-block.py" --replay 2>&1)"; wc_rc=$?
+  [ "$wc_rc" -eq 0 ] && [ -n "$wc_out" ] && ! grep -qv '^ok' <<<"$wc_out"; wc_t "$1" $?
+}
+cb_passes "captain block passes every command in the commander rules" < <(grep -o '`[^`]*`' "$WN_ROOT/rules/commander.md" | tr -d '`')
+: > "$WC/next-lines"
 mkdir -p "$WC/golive"; cp "$WN_ROOT"/scripts/{warcamp.sh,run-common.sh} "$WC/golive/"
 printf '#!/usr/bin/env bash\nprintf "[%%s]" "$@"; exit 7\n' > "$WC/golive/warcamp-golive.sh"
 wc_out="$(bash "$WC/golive/warcamp.sh" golive /d --deploy 'a b' 2>&1)"; wc_rc=$?
@@ -8854,6 +8861,8 @@ wn_next "$W/proj"; [ "$wc_out" = "$wn_a" ] && [[ "$wc_out" != *idle* ]]; wc_t "n
 [ "$(wn_snap)" = "$wn_before" ]; wc_t "next: writes nothing" $?
 wc_out="$(cd "$W/wt/src" && env PATH="$W/bin:$PATH" bash "$WCS" next 2>&1)"; wc_rc=$?; [ "$wc_out" = "$wn_a" ]; wc_t "next: with no argument, the current folder" $?
 wn_next "$BOX/plain"; [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"not a git repository"* ]]; wc_t "next: outside a repo says so" $?
+# the prose in front of each command goes, so the command itself is judged
+cb_passes "captain block passes every command warcamp next printed" < <(sed 's/^next: //; s/.*own tests: //; s/\(check it\|then\): /; /g' "$WC/next-lines" | sort -u)
 
 # --- hand-out triggers (ho_): a stub warcamp-handout.py that records how it was started -----------
 HO="$BOX/ho"; mkdir -p "$HO/repo"; cp -r "$WN_ROOT/scripts" "$HO/scripts"
