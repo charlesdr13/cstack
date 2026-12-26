@@ -40,6 +40,64 @@ def text(record, key):
     return value if isinstance(value, str) else ""
 
 
+def printable(value, limit):
+    """Records and model output are untrusted: printable characters only."""
+    if not isinstance(value, str):
+        return ""
+    return "".join(c if c.isprintable() else " " for c in value)[:limit].strip()
+
+
+def journal(folder):
+    """run -> its newest reflection record, in the order those were written."""
+    latest = {}
+    for line in maybe(os.path.join(folder, "reflections.jsonl")).split("\n"):
+        try:
+            r = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(r, dict) and isinstance(r.get("run"), str) and r.get("state") in ("running", "done"):
+            latest.pop(r["run"], None)
+            latest[r["run"]] = r
+    return latest
+
+
+def reflections(folder):
+    """The newest five for `show --json`: only known fields, each of its own type or null."""
+    def string(value, limit):
+        return printable(value, limit) if isinstance(value, str) else None
+
+    def score(value):
+        return value if isinstance(value, list) and len(value) == 2 and all(type(n) is int for n in value) else None
+
+    def linked(item):
+        url = item.get("url") if isinstance(item, dict) else None
+        return (isinstance(url, str) and url.startswith("https://") and url.isprintable() and " " not in url
+                and len(url) <= 2000)
+
+    try:
+        latest = journal(folder)
+    except OSError:
+        return []
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 1800))
+    found = []
+    for r in reversed(list(latest.values())):
+        at = string(r.get("at"), 40)
+        # a running record this old was left behind by a process that died
+        if r["state"] == "running" and not (re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", at or "") and at >= since):
+            continue
+        read = r.get("read")
+        found.append({
+            "run": printable(r["run"], 200), "at": at, "state": r["state"], "wrong": string(r.get("wrong"), 90),
+            "read": [{"title": string(i.get("title"), 200), "url": i["url"]} for i in read if linked(i)][:3]
+                    if isinstance(read, list) else None,
+            "check": string(r.get("check"), 300), "kept": string(r.get("kept"), 500),
+            "tossed": string(r.get("tossed"), 500), "past": score(r.get("past")), "before": score(r.get("before")),
+            "after": score(r.get("after")), "failed": r["failed"] if isinstance(r.get("failed"), bool) else None})
+        if len(found) == 5:
+            break
+    return found
+
+
 def git(repo, *args):
     env = {k: v for k, v in os.environ.items()
            if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}
@@ -207,7 +265,9 @@ def missions_of(repo):
         found.append((sorted({text(r, "soldier") for r in lanes}), {
             "run": run_id, "goal": run["goal"], "branch": branches[0] if branches else None,
             "at": run["closed"] or run["started"] or None, "state": run["state"], "reviews": len(run["reviews"]),
-            "proven": proven[-1] if proven else None, "points": points, "why": why, "pr": pr,
+            "proven": proven[-1] if proven else None,
+            "first_clean": False if proven and proven[0] else True if proven[:1] == [0] and clean[0] else None,
+            "points": points, "why": why, "pr": pr,
             "merged": bool(commits), "refused": sum(text(p, "action") == "refused" for p in mine)}))
     found.sort(key=lambda m: (m[1]["at"] or "", m[1]["run"]), reverse=True)
     return found
@@ -261,7 +321,8 @@ def collect(only):
             above = RANKS.index(rank) + 1
             ready = RANKS[above] if above < len(RANKS) and points >= NEEDS[above] else None
             entry["soldiers"].append({"name": name, "field": field, "rank": rank, "points": points,
-                                      "ready_for": ready, "lessons": lessons, "missions": mine[:10]})
+                                      "ready_for": ready, "lessons": lessons, "missions": mine[:40],
+                                      "reflections": reflections(folder)})
         projects.append(entry)
     return {"projects": projects, "problems": problems}
 
@@ -277,7 +338,7 @@ def show(args):
         for s in p["soldiers"]:
             lines.append("  %s  %s  %d points%s  %s" % (s["name"], s["rank"], s["points"],
                          "  ready for " + s["ready_for"] if s["ready_for"] else "", s["field"] or ""))
-            lines += ["    %+d  %s  %s  %s" % (m["points"], m["run"], m["state"], m["goal"] or "") for m in s["missions"]]
+            lines += ["    %+d  %s  %s  %s" % (m["points"], m["run"], m["state"], m["goal"] or "") for m in s["missions"][:10]]
     lines += ["problem: " + p for p in out["problems"]]
     for line in lines or ["no soldiers"]:
         # records are untrusted: no terminal escapes

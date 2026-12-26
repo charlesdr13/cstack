@@ -673,7 +673,19 @@ A commander (a thread that runs soldiers) uses three more:
 warcamp next [<dir>]   # every open piece of the project and the next command for each
 warcamp rules          # rules/commander.md of this install, under its version and hash
 warcamp golive ...     # put merged code live (warcamp-golive.sh)
+warcamp reflect <project> [<run>]          # learn from what the first review proved
+warcamp reflect --undo <project>/<soldier> # put the last replaced line back
 ```
+
+`reflect` runs after a run is merged and closed (without a run: those of the last 24 hours not yet
+reflected on; `next` says when there are any). For each soldier it names the cause of what the first
+review proved, reads about it online with a question that carries no finding, file or name, and
+proposes one replacement line for `lessons.md`. It never adds a line and the new one is no longer
+than the old, so the file never grows. The line is kept only if a replay of the soldier's own past
+first diffs, 3 tries with the old file and 3 with the new, shows the new one finds more of what
+reviews proved, without doing worse on the other missions or raising much more noise. Every try is
+logged in the soldier's `reflections.jsonl`; `--undo` puts the old line back. A reflection that
+failed is tried again only when you name its run.
 
 `next` reads only the disk and GitHub, so it is right after a commander's memory is gone. A piece is a
 worktree where a soldier lane ran and whose work is not both merged and closed. It says what it cannot read
@@ -720,7 +732,8 @@ file (the main checkout) and, if C13's settings file exists (`~/.j5code/userdata
 least one backticked path under `## Yours`. It refuses a name already in use, a sixth soldier in a
 project, and a soldier whose files are 70% or more already another's.
 
-`show` lists every soldier with its rank, points and last 10 missions. It reads only local records and
+`show` lists every soldier with its rank, points and last 10 missions (`--json` has up to 40, and the
+last 5 reflections). It reads only local records and
 the local `origin/<default>`, so fetch first to see recent merges. A project with no `path` file shows no
 missions. A mission is a run whose review graded a folder the soldier worked in. Points are worked out
 on each `show`, and only closed runs earn them:

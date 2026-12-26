@@ -23,6 +23,7 @@ _spec = importlib.util.spec_from_file_location(
     "roster", os.path.join(os.path.dirname(os.path.realpath(__file__)), "warcamp-roster.py"))
 roster = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(roster)
+clean, journal = roster.printable, roster.journal
 
 TIMEOUT = int(os.environ.get("WARCAMP_REFLECT_TIMEOUT") or 900)  # seconds for one model call
 TRIES, REPLAY, MAX_DIFF = 3, 4, 90_000
@@ -80,13 +81,6 @@ def stop(number, _frame):
 
 def say(*what):
     print(clean(" ".join(what), 500), file=sys.stderr, flush=True)
-
-
-def clean(value, limit):
-    """Records and model output are untrusted: printable characters only."""
-    if not isinstance(value, str):
-        return ""
-    return "".join(c if c.isprintable() else " " for c in value)[:limit].strip()
 
 
 def now(delta=0):
@@ -288,20 +282,6 @@ def diff_of(repo, review):
     return None
 
 
-def journal(folder):
-    """run -> its newest record, in the order those were written."""
-    latest = {}
-    for line in roster.maybe(os.path.join(folder, "reflections.jsonl")).split("\n"):
-        try:
-            r = json.loads(line)
-        except (ValueError, RecursionError):
-            continue
-        if isinstance(r, dict) and isinstance(r.get("run"), str):
-            latest.pop(r["run"], None)
-            latest[r["run"]] = r
-    return latest
-
-
 def record(folder, entry, state):
     entry.update(state=state, at=now())
     with open(os.path.join(folder, "reflections.jsonl"), "a", encoding="utf-8") as f:
@@ -473,24 +453,29 @@ def learn(entry, project, soldier, repo, runs, reviews, run, findings):
     return edit
 
 
-def reflect_one(project, soldier, repo, runs, reviews, run, who):
+def reflect_one(project, soldier, repo, runs, reviews, run, who, named):
     """Prints the summary; returns the exit code."""
     name = "%s/%s" % (project, soldier)
     folder = os.path.join(roster.HOME, project, soldier)
     with lock(folder):
-        if journal(folder).get(run, {}).get("state") == "done":
-            print("NO CHANGE %s: already reflected on run %s" % (name, run))
-            return 0
+        prior = journal(folder).get(run)
+        if prior:
+            finished = prior["state"] == "done" and prior.get("failed") is not True
+            # only naming the run tries again what ended on an error, a stop or a kill
+            if finished or not named:
+                print("NO CHANGE %s: %s run %s" % (name, "already reflected on" if finished
+                      else "not finished, name it to try again:", run))
+                return 0
         entry = dict.fromkeys(("wrong", "check", "old", "new", "kept", "tossed", "past", "before", "after", "note"))
-        entry.update(run=run, read=[])
+        entry.update(run=run, read=[], failed=False)
         record(folder, entry, "running")
-        findings, failed, nothing = None, False, False
+        findings, nothing = None, False
         try:
             try:
                 findings = findings_of(repo, run, reviews.get(run))
                 mine = share(project, soldier, who, findings or [])
                 if findings is None:
-                    failed, entry["note"] = True, "the first review's findings cannot be read"
+                    entry.update(failed=True, note="the first review's findings cannot be read")
                 elif not mine:
                     nothing, entry["note"] = True, "the first review proved nothing"
                 else:
@@ -507,7 +492,7 @@ def reflect_one(project, soldier, repo, runs, reviews, run, who):
                         finally:
                             signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
             except BaseException as e:
-                failed, entry["note"] = True, clean(str(e) or type(e).__name__, 300)
+                entry.update(failed=True, note=clean(str(e) or type(e).__name__, 300))
                 if not isinstance(e, Exception):
                     raise
         finally:
@@ -523,7 +508,7 @@ def reflect_one(project, soldier, repo, runs, reviews, run, who):
         print("NO CHANGE %s: %s%s" % (name, entry["note"], score))
     if entry["check"]:
         print("check: %s" % entry["check"])
-    return 1 if failed else 0
+    return 1 if entry["failed"] else 0
 
 
 # ---- commands ----------------------------------------------------------------------------------------
@@ -539,6 +524,15 @@ def pending(project, runs):
     return [(who, m) for who, m in reversed(runs)
             if m["state"] == "closed" and m["merged"] and (m["at"] or "") >= since
             and any(m["run"] not in journal(os.path.join(roster.HOME, project, n)) for n in soldiers & set(who))]
+
+
+def count(root):
+    """`warcamp next` asks how many runs of this checkout `reflect` would take."""
+    project = os.path.basename(root.rstrip("/"))
+    repo = roster.maybe(os.path.join(roster.HOME, project, "path")).strip() if plain(project) else ""
+    if repo and os.path.realpath(repo) == os.path.realpath(root):
+        print(len(pending(project, roster.missions_of(repo))))
+    return 0
 
 
 def reflect(project, run):
@@ -569,7 +563,7 @@ def reflect(project, run):
             raise Refused("no soldier of %s worked on run %s" % (project, mission["run"]))
         for soldier in mine:
             try:
-                code |= reflect_one(project, soldier, repo, runs, reviews, mission["run"], who)
+                code |= reflect_one(project, soldier, repo, runs, reviews, mission["run"], who, run is not None)
             except Refused as e:
                 print("REFUSED: %s/%s: %s" % (project, soldier, e))
                 code = 1
@@ -602,7 +596,10 @@ def main():
     top.add_argument("project", nargs="?")
     top.add_argument("run", nargs="?")
     top.add_argument("--undo", metavar="project/soldier")
+    top.add_argument("--pending", help=argparse.SUPPRESS)
     args = top.parse_args()
+    if args.pending:
+        return count(args.pending)
     if bool(args.undo) == bool(args.project):
         top.error("give a project, or --undo project/soldier")
     for s in SIGNALS:
