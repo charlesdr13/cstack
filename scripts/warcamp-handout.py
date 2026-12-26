@@ -1,0 +1,631 @@
+#!/usr/bin/env python3
+"""warcamp-handout.py queue <repo dir> (--file F | --drop ID) | handout [--replay]   (run as `warcamp ...`)
+
+The captain lists pieces of work once; a pass starts each one the moment it can run, on its sailor or a
+new deckhand. A sailor is what the code calls a soldier, the captain what it calls the commander.
+"""
+import argparse
+import calendar
+import contextlib
+import fcntl
+import glob
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.dont_write_bytecode = True
+_here = os.path.dirname(os.path.realpath(__file__))
+_spec = importlib.util.spec_from_file_location("roster", os.path.join(_here, "warcamp-roster.py"))
+roster = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(roster)
+clean, maybe, Refused = roster.printable, roster.maybe, roster.Refused
+
+J5 = os.environ.get("WARCAMP_J5") or os.path.expanduser("~/.local/bin/j5")
+MODEL = "claude-sonnet-5-6"
+ID = re.compile(r"[a-z][a-z0-9-]{0,39}")
+KEYS = {"id", "goal", "files", "prove", "brief", "after", "sailor", "field", "heavy"}
+HEADER = re.compile(r"^(\(detached \w+\)|\S+)  (\S+)  (.+?)  \(review rounds: [^)]*\)$")
+# states of `warcamp next` in which a piece waits for the captain
+CAPTAIN = re.compile(r"uncommitted work|never reviewed|soldier work after|.* changed after the last review|cannot tell what the "
+                     r"last review|a finished review is not recorded|reviewed and not pushed|soldier stopped")
+CALLED = "(only what people call you on screen; work and write as usual)"
+NAMES = """Ferdinand Magellan,James Cook,Zheng He,Ibn Battuta,Vasco da Gama,Leif Erikson,Roald Amundsen,Ernest Shackleton,
+Gudrid Thorbjarnardottir,Jeanne Baret,Abel Tasman,Bartolomeu Dias,John Cabot,Francis Drake,Willem Barents,Henry Hudson,
+Vitus Bering,Louis de Bougainville,Matthew Flinders,George Vancouver,Fridtjof Nansen,Robert Peary,Matthew Henson,Tupaia,
+Ahmad ibn Majid,Pytheas,Hanno,Xu Fu,Rabban Bar Sauma,Juan Sebastian Elcano,Jacques Cartier,Samuel de Champlain,
+Pedro Alvares Cabral,Amerigo Vespucci,Mary Kingsley,Isabella Bird,Freya Stark,Gertrude Bell,Ellen MacArthur,Joshua Slocum,
+Robin Knox-Johnston,Naomi James,Tim Severin,Thor Heyerdahl,Jacques Cousteau,Sylvia Earle""".replace("\n", "").split(",")
+
+
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+# ---- the list --------------------------------------------------------------------------------------
+
+@contextlib.contextmanager
+def locked():
+    """One lock for all projects; a second writer waits. Yields the fd so a j5 child can keep holding it."""
+    os.makedirs(roster.HOME, exist_ok=True)
+    fd = os.open(os.path.join(roster.HOME, ".handout.lock"), os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def records(path):
+    for line in maybe(path).split("\n"):
+        try:
+            r = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(r, dict):
+            yield r
+
+
+def add(project, *new):
+    """Rewritten whole, so a kill leaves all of it or none."""
+    path = os.path.join(roster.HOME, project, "queue.jsonl")
+    old = maybe(path)
+    lines = "".join(json.dumps(dict(r, at=now())) + "\n" for r in new)
+    roster.replace(path, (old + ("\n" if old and not old.endswith("\n") else "") + lines).encode("utf-8", "replace"), 0o644)
+
+
+def pieces(project):
+    """id -> piece with what happened to it, in the order listed."""
+    found = {}
+    for r in records(os.path.join(roster.HOME, project, "queue.jsonl")):
+        event, key = r.get("event"), r.get("id")
+        if not (isinstance(key, str) and ID.fullmatch(key)):
+            continue
+        if event == "piece" and isinstance(r.get("files"), list):
+            found[key] = dict(r, project=project, dropped=False, start=None, seated=False, tried=False)
+        elif key in found:
+            p = found[key]
+            if event == "drop":
+                p["dropped"] = True
+            elif event == "start":
+                p.update(start=r, seated=False)
+            elif event == "seated":
+                p["seated"] = True
+            elif event == "failed":
+                p.update(start=None, tried=True, again=roster.text(p["start"] or {}, "sailor"))
+    return found
+
+
+def one_line(value):
+    return isinstance(value, str) and value.strip() and len(value.splitlines()) == 1
+
+
+def literal(path):
+    if not (one_line(path) and path.isprintable()) or re.search(r"[*?\[\]{}\\]", path) or path.startswith("/"):
+        return False
+    return not {"", ".", "..", ".git"} & set(path.removesuffix("/").split("/"))
+
+
+def check(new, known, sailors):
+    if not isinstance(new, list) or not new or not all(isinstance(p, dict) for p in new):
+        raise Refused("give a JSON list of pieces")
+    seen = set()
+    for p in new:
+        key = p.get("id")
+        if not (isinstance(key, str) and ID.fullmatch(key)):
+            raise Refused("bad id: use [a-z][a-z0-9-]{0,39}")
+        if key in known or key in seen:
+            raise Refused("%s: the id is already used" % key)
+        seen.add(key)
+
+        def need(ok, what):
+            if not ok:
+                raise Refused("%s: %s" % (key, what))
+
+        need(not set(p) - KEYS, "unknown key %s" % clean(", ".join(sorted(set(p) - KEYS)), 100))
+        need(one_line(p.get("goal")), "goal must be one line")
+        need(isinstance(p.get("files"), list) and p["files"] and all(map(literal, p["files"])),
+             "files must list literal repo paths, or folders ending in /")
+        need(isinstance(p.get("prove"), list) and p["prove"]
+             and all(isinstance(c, str) and c.strip() for c in p["prove"]), "prove needs at least one command")
+        if "sailor" in p:
+            need(p["sailor"] in sailors, "no such sailor")
+        else:
+            need(one_line(p.get("field")), "without a sailor, field must say in one line what a new one is for")
+        need("field" not in p or one_line(p["field"]), "field must be one line")
+        need(isinstance(p.get("brief", ""), str), "brief must be text")
+        need(isinstance(p.get("heavy", False), bool), "heavy must be true or false")
+        need(isinstance(p.get("after", []), list) and all(isinstance(a, str) for a in p.get("after", [])),
+             "after must list ids")
+    for p in new:
+        for a in p.get("after", []):
+            if a not in known and a not in seen:
+                raise Refused("%s: after %s, which is not on the list" % (p["id"], clean(a, 50)))
+    left = {p["id"]: set(p.get("after", [])) & seen for p in new}
+    while left:
+        free = [k for k, after in left.items() if not after & set(left)]
+        if not free:
+            raise Refused("after makes a cycle: %s" % ", ".join(left))
+        for k in free:
+            del left[k]
+
+
+def queue(args):
+    trees = roster.git(args.repo, "worktree", "list", "--porcelain")
+    if not trees:
+        raise Refused("%s is not a git repository" % args.repo)
+    main = trees.split("\n", 1)[0].removeprefix("worktree ")
+    project = os.path.basename(main)
+    base = os.path.join(roster.HOME, project)
+    thread = os.environ.get("T3CODE_THREAD_ID", "")
+    new = None
+    if args.drop is None:
+        if not re.fullmatch(r"\S+", thread):
+            raise Refused("T3CODE_THREAD_ID is not set: run this from the captain's chat")
+        try:
+            new = json.loads(sys.stdin.read() if args.file == "-" else roster.read(args.file))
+        except (OSError, ValueError, RecursionError):
+            raise Refused("cannot read JSON from %s" % args.file)
+    with locked():
+        path = maybe(os.path.join(base, "path")).strip()
+        if path and os.path.realpath(path) != os.path.realpath(main):
+            raise Refused("project %s already belongs to %s" % (project, path))
+        known = pieces(project)
+        if new is None:
+            if args.drop not in known:
+                raise Refused("%s is not on the list of %s" % (clean(args.drop, 50), project))
+            add(project, {"event": "drop", "id": args.drop})
+            print("DROPPED %s/%s" % (project, args.drop))
+        else:
+            check(new, known, roster.soldiers_of(project) if os.path.isdir(base) else [])
+            os.makedirs(base, exist_ok=True)
+            roster.replace(os.path.join(base, "path"), (main + "\n").encode(), 0o644)
+            add(project, *[dict(p, event="piece", captain="agent:j5:a2a:" + thread) for p in new])
+            print("QUEUED %s: %s" % (project, ", ".join(p["id"] for p in new)))
+    sys.stdout.flush()
+    handout()
+    return 0
+
+
+# ---- the decision ----------------------------------------------------------------------------------
+
+def overlap(a, b):
+    a, b = a.rstrip("/"), b.rstrip("/")
+    return a == b or a.startswith(b + "/") or b.startswith(a + "/")
+
+
+def decide(s):
+    """Pure: the same snapshot gives the same starts and reasons."""
+    busy, taken = dict(s["busy"]), set(s["taken"])
+    at_work, heavy, room = s["at_work"], s["heavy_at_work"], max(0, int(s["mem_gb"] - 4))
+    held = {name: list(p["held"]) for name, p in s["projects"].items()}
+    starts, waiting = [], []
+    for piece in s["pieces"]:
+        project, key, named = piece["project"], piece["id"], piece["sailor"]
+        p = s["projects"][project]
+        unmet = [a for a in piece["after"] if a not in p["merged"]]
+        clash = next(([f, who] for f in piece["files"] for g, who in held[project] if overlap(f, g)), None)
+        sailor, new = None, False
+        if named:
+            mates = sorted((int(n[len(named) + 1:]), n) for n in p["sailors"] if re.fullmatch(re.escape(named) + r"-\d+", n))
+            sailor = next((n for n in [named] + [n for _, n in mates] if n in p["sailors"] and n not in busy), None)
+        elif piece.get("again") in p["sailors"] and piece["again"] not in busy:
+            sailor = piece["again"]  # the deckhand its failed start made
+        why = (p["blocked"] if p["blocked"]
+               else "after %s, which %s" % (unmet[0], "was dropped" if unmet[0] in p["dropped"] else "is not merged") if unmet
+               else "shares %s with %s" % tuple(clash) if clash
+               else "the load is 32 or more" if s["load"] >= 32
+               else "less than 5 GB free for worktrees" if s["free_gb"] < 5
+               else "8 sailors are at work" if at_work >= 8
+               else "%d pieces wait for the captain" % p["captain"] if p["captain"] >= 2
+               else "2 heavy pieces are at work" if piece["heavy"] and heavy >= 2
+               else "no sailor %s" % named if named and named not in p["sailors"]
+               else "no memory for a new sailor" if not sailor and room < 1
+               else None)
+        if why:
+            waiting.append({"project": project, "id": key, "why": why})
+            continue
+        if not sailor:
+            n = 2 if named else 1
+            while "%s-%d" % (named or "deckhand", n) in taken:
+                n += 1
+            sailor, new = "%s-%d" % (named or "deckhand", n), True
+            taken.add(sailor)
+            room -= 1
+        busy[sailor] = "%s/%s" % (project, key)
+        held[project] += [[f, key] for f in piece["files"]]
+        at_work += 1
+        heavy += piece["heavy"]
+        starts.append({"project": project, "id": key, "sailor": sailor, "new": new})
+    return {"starts": starts, "waiting": waiting}
+
+
+# ---- the snapshot ----------------------------------------------------------------------------------
+
+def run(args, timeout, **kw):
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}
+    return subprocess.run(args, env=dict(env, GIT_TERMINAL_PROMPT="0"), capture_output=True, encoding="utf-8",
+                          errors="replace", timeout=timeout, **kw)
+
+
+def default_branch(repo):
+    ref = (roster.git(repo, "symbolic-ref", "-q", "refs/remotes/origin/HEAD") or "").strip()
+    names = [ref.removeprefix("refs/remotes/origin/")] if ref else ["main", "master"]
+    return next((n for n in names if roster.git(repo, "rev-parse", "-q", "--verify", "refs/remotes/origin/" + n)), None)
+
+
+def log_of(repo):
+    """(branch -> folders a sailor worked in, branch -> pull request number of its push)"""
+    worked, pushed = {}, {}
+    for r in records(os.path.join(repo, ".charles", "dispatches.jsonl")):
+        branch = roster.text(r, "branch")
+        if r.get("event") == "start" and r.get("lane") == "implement" and roster.text(r, "soldier"):
+            worked.setdefault(branch, []).append(roster.text(r, "dir"))
+        elif r.get("event") == "warcamp" and r.get("action") == "pushed":
+            number = re.search(r"/pull/(\d+)", roster.text(r, "pr"))
+            if number:
+                pushed[branch] = number.group(1)
+    return worked, pushed
+
+
+def next_lines(repo):
+    """[(branch, sailors, state)] from `warcamp next`, or None when it cannot list them all."""
+    try:
+        done = run(["bash", os.path.join(_here, "warcamp-next.sh"), repo], 90)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode or re.search(r"^cannot list pieces: |  cannot read it: ", done.stdout, re.M):
+        return None
+    return [(m.group(1), m.group(2).split(","), m.group(3)) for m in map(HEADER.match, done.stdout.split("\n")) if m]
+
+
+def worktrees(repo):
+    """branch as `warcamp next` names it -> folder"""
+    found = {}
+    for block in (roster.git(repo, "worktree", "list", "--porcelain") or "").split("\n\n"):
+        row = dict(line.partition(" ")[::2] for line in block.split("\n"))
+        if "worktree" in row:
+            name = row.get("branch", "").removeprefix("refs/heads/") or "(detached %s)" % row.get("HEAD", "")[:12]
+            found[name] = row["worktree"]
+    return found
+
+
+def changed(folder, default):
+    base = (roster.git(folder, "merge-base", "origin/" + default, "HEAD") or "").strip()
+    out = (roster.git(folder, "diff", "--name-only", "--no-renames", "-z", base or "HEAD") or "") \
+        + (roster.git(folder, "ls-files", "--others", "--exclude-standard", "-z") or "")
+    return sorted({f for f in out.split("\0") if f and not f.startswith(".charles/")})
+
+
+def project_state(project, listed, busy):
+    """What a project with waiting pieces holds; adds its busy sailors to `busy`."""
+    repo = maybe(os.path.join(roster.HOME, project, "path")).strip()
+    state = {"blocked": None, "sailors": [], "captain": 0, "merged": [], "dropped": [], "held": []}
+    if not os.path.isdir(repo):
+        state["blocked"] = "no folder for this project"
+        return state
+    state["sailors"] = roster.soldiers_of(project)
+    try:
+        fetched = run(["git", "-c", "core.hooksPath=/dev/null", "-C", repo, "fetch", "-q", "origin"], 60).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        fetched = False
+    default = default_branch(repo) if fetched else None
+    if not default:
+        state["blocked"] = "cannot fetch origin" if not fetched else "cannot tell the default branch"
+        return state
+    lines = next_lines(repo)
+    if lines is None:
+        state["blocked"] = "warcamp next cannot list pieces"
+        return state
+    landed = roster.merges(repo)[0]
+    worked, pushed = log_of(repo)
+    trees, over, open_ = worktrees(repo), set(), {}
+    for key, p in listed.items():
+        start = p["start"] or {}
+        branch = roster.text(start, "branch")
+        if branch and pushed.get(branch) in landed:
+            state["merged"].append(key)
+        elif p["dropped"] or branch in worked and not any(map(os.path.isdir, worked[branch])):
+            state["dropped"].append(key)
+        elif branch:
+            open_[branch] = p
+            continue
+        else:
+            continue
+        over.add(branch)
+    holds = {branch: (p["id"], [roster.text(p["start"], "sailor")], list(p["files"])) for branch, p in open_.items()}
+    for branch, sailors, what in lines:
+        if branch in over or what.startswith("merged"):
+            continue
+        state["captain"] += bool(CAPTAIN.match(what))
+        label, who, files = holds.get(branch, (branch, [], []))
+        holds[branch] = (label, who + sailors, files)
+    for branch, (label, sailors, files) in holds.items():
+        if branch in trees:
+            files = files + changed(trees[branch], default)
+        state["held"] += [[f, label] for f in files]
+        for sailor in sailors:
+            busy[sailor] = "%s/%s" % (project, label)
+    return state
+
+
+def accounts():
+    """The names of C13's accounts, never the rest of the file: it can hold keys."""
+    try:
+        data = json.loads(roster.read(roster.SETTINGS))
+        return set(data.get("providerInstances", {})), data.get("worktreesDirectory")
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
+        return None, None
+
+
+def machine(trees_dir):
+    fake = os.environ.get("WARCAMP_HANDOUT_LIMITS")  # "load free_gb mem_gb", for the selftest
+    if fake:
+        return [float(n) for n in fake.split()]
+    path = trees_dir if isinstance(trees_dir, str) and trees_dir else os.path.expanduser("~")
+    while not os.path.exists(path) and path != os.path.dirname(path):
+        path = os.path.dirname(path)
+    memory = re.search(r"^MemAvailable:\s*(\d+)", roster.read("/proc/meminfo"), re.M)
+    return [os.getloadavg()[0], shutil.disk_usage(path).free / 2 ** 30, int(memory.group(1)) / 2 ** 20]
+
+
+def snapshot(lists):
+    names, trees_dir = accounts()
+    load, free, memory = machine(trees_dir)
+    taken = {n.removeprefix("soldier-") for n in names or ()}
+    for project in roster.folders(roster.HOME):
+        taken.update(roster.folders(os.path.join(roster.HOME, project)))
+    busy, turns = {}, set()
+    for path in sorted(glob.glob(os.path.join(glob.escape(roster.HOME), ".threads", "*", "turn"))):
+        turn = next(records(path), {})
+        sailor = roster.text(turn, "soldier")
+        turns.add((sailor, roster.text(turn, "branch")))
+        busy[sailor] = "a turn"
+    at_work = len(glob.glob(os.path.join(glob.escape(roster.HOME), ".threads", "*", "turn")))
+    heavy, waiting, projects = 0, [], {}
+    for project, listed in lists.items():
+        try:
+            worked = log_of(maybe(os.path.join(roster.HOME, project, "path")).strip())[0]
+        except OSError:  # project_state says why the project starts nothing
+            worked = {}
+        for p in listed.values():
+            start = p["start"]
+            if not start:
+                if not p["dropped"]:
+                    waiting.append(p)
+                continue
+            branch = roster.text(start, "branch")
+            turning = (roster.text(start, "sailor"), branch) in turns
+            coming = not turning and not p["dropped"] and branch not in worked
+            at_work += coming
+            heavy += bool(p.get("heavy")) and (turning or coming)
+    for project in sorted({p["project"] for p in waiting}):
+        projects[project] = project_state(project, lists[project], busy)
+    waiting.sort(key=lambda p: (str(p.get("at")), p["project"]))  # stable: file order breaks ties
+    return {"load": load, "free_gb": free, "mem_gb": memory, "at_work": at_work, "heavy_at_work": heavy,
+            "busy": busy, "taken": sorted(taken), "projects": projects,
+            "pieces": [{"project": p["project"], "id": p["id"], "files": p["files"], "after": p.get("after", []),
+                        "sailor": p.get("sailor"), "again": p.get("again"), "heavy": bool(p.get("heavy"))} for p in waiting]}
+
+
+# ---- starting a piece ------------------------------------------------------------------------------
+
+class Failed(Exception):
+    pass
+
+
+class Unsure(Exception):
+    """A chat may or may not exist: nothing is recorded, the next pass looks it up."""
+
+
+def make_sailor(repo, p, sailor):
+    """Enlists the deckhand a start names; does nothing for a sailor that is whole."""
+    project, named = p["project"], p.get("sailor")
+    folder = os.path.join(roster.HOME, project, sailor)
+    if sailor == named:
+        return False
+    agent_path, names = os.path.join(folder, "agent.md"), accounts()[0]
+    source = os.path.join(roster.HOME, project, named) if named else None
+    made = not os.path.isfile(agent_path) or names is not None and "soldier-" + sailor not in names
+    if made:
+        used = set()
+        for other in glob.glob(os.path.join(glob.escape(roster.HOME), "*", "*", "agent.md")):
+            found = re.search(r"^Name:[ \t]*([^(\n]*)", maybe(other), re.M)
+            if found:
+                used.add(found.group(1).strip())
+        name = next((n for n in NAMES if n not in used), sailor)
+        if os.path.isfile(agent_path):  # half made: keep what was written
+            agent = maybe(agent_path)
+        elif source:
+            agent = maybe(os.path.join(source, "agent.md"))
+            old = re.search(r"^Name:[^(\n]*(\(.*)?$", agent, re.M)
+            line = "Name: %s %s" % (name, old and old.group(1) or CALLED)
+            agent = agent[:old.start()] + line + agent[old.end():] if old else line + "\n\n" + agent
+        else:
+            agent = "# %s\n\nName: %s %s\n\nField: %s\n\n## Yours\n%s\n## Test\n```sh\n%s\n```\n" % (
+                sailor, name, CALLED, p.get("field"), "".join("- `%s`\n" % f for f in p["files"]), "\n".join(p["prove"]))
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8") as f:
+            f.write(agent)
+            f.flush()
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    roster.enlist(argparse.Namespace(repo=repo, name=sailor, agent_file=f.name, rank="rookie",
+                                                     deckhand=True))
+            except (Refused, OSError) as e:
+                raise Failed("cannot recruit %s: %s" % (sailor, e))
+    lessons = os.path.join(folder, "lessons.md")
+    if source and not os.path.exists(lessons) and os.path.isfile(os.path.join(source, "lessons.md")):
+        roster.replace(lessons, maybe(os.path.join(source, "lessons.md")).encode(), 0o644)
+    return made
+
+
+def message(p):
+    return "\n".join([
+        "Goal: " + p["goal"], "",
+        "Change only these files (a path ending in / is a folder); nothing else may change:",
+        *["- " + f for f in p["files"]], "",
+        *([p["brief"], ""] if p.get("brief") else []),
+        "Prove it with:", *p["prove"], "",
+        "Report to your captain, %s, with j5_send_message." % p.get("captain"),
+        "Read your lessons.md and check each line against your diff before you report.",
+        "Run only the tests for what you changed.", ""])
+
+
+def seat(repo, p, start, lock, resumed=False):
+    """Makes the chat of a written `start` and records it."""
+    sailor = roster.text(start, "sailor")
+    new = make_sailor(repo, p, sailor) or resumed and sailor != p.get("sailor")
+    default = default_branch(repo)
+    if not default:
+        raise Failed("cannot tell the default branch")
+    until = time.time() + (30 if new else 0)  # C13 may not have read a new account yet
+    while True:
+        try:
+            # the child holds the lock while it lives, so no other pass acts on a half-made chat
+            done = run([J5, "thread", "start", repo, "-", "--title", start["title"], "--provider", "soldier-" + sailor,
+                        "--model", MODEL, "--worktree", "origin/" + default, "--branch", start["branch"], "--json"],
+                       120, input=message(p), pass_fds=[lock])
+        except subprocess.TimeoutExpired:
+            raise Unsure("j5 did not answer")
+        except OSError as e:
+            raise Failed("cannot run j5: %s" % e.strerror)
+        if done.returncode == 0:
+            break
+        if time.time() >= until:
+            raise Failed(clean(done.stderr.strip() or done.stdout.strip(), 200) or "j5 exited %d" % done.returncode)
+        time.sleep(3)
+    try:
+        thread = json.loads(done.stdout)["thread_id"]
+    except (ValueError, KeyError, TypeError):
+        raise Unsure("j5 gave no thread id")
+    add(p["project"], {"event": "seated", "id": p["id"], "thread": thread})
+    print("STARTED %s/%s %s %s" % (p["project"], p["id"], sailor, start["branch"]), flush=True)
+
+
+def find_chat(repo, title):
+    try:
+        done = run([J5, "thread", "list", "--project", repo, "--json"], 60)
+        chats = json.loads(done.stdout) if done.returncode == 0 else None
+        return next((c["threadId"] for c in chats if c.get("title") == title), "")
+    except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError, AttributeError):
+        raise Unsure("cannot list the chats")
+
+
+def attempt(p, lock, start=None):
+    """One start, new or left unfinished. Returns why the piece still waits, or None."""
+    repo = maybe(os.path.join(roster.HOME, p["project"], "path")).strip()
+    resumed = start is None
+    try:
+        if not os.path.isdir(repo):
+            raise Unsure("no folder for this project")
+        if resumed:
+            start = p["start"]
+            try:
+                age = time.time() - calendar.timegm(time.strptime(start["at"], "%Y-%m-%dT%H:%M:%SZ"))
+            except (KeyError, ValueError, TypeError):
+                age = 30
+            time.sleep(min(30, max(0, 30 - age)))
+            thread = find_chat(repo, start.get("title"))
+            if thread:
+                add(p["project"], {"event": "seated", "id": p["id"], "thread": thread})
+                print("STARTED %s/%s %s %s" % (p["project"], p["id"], start.get("sailor"), start.get("branch")))
+                return None
+        else:
+            add(p["project"], start)
+        seat(repo, p, start, lock, resumed)
+    except Unsure as e:
+        return "start not confirmed: %s" % e
+    except (Failed, OSError, KeyError) as e:
+        why = "start failed: %s" % clean(str(e), 250)
+        add(p["project"], {"event": "failed", "id": p["id"], "why": why})
+        return why
+    return None
+
+
+def handout():
+    with locked() as lock:
+        def listed():
+            return {n: pieces(n) for n in roster.folders(roster.HOME)
+                    if os.path.isfile(os.path.join(roster.HOME, n, "queue.jsonl"))}
+
+        lists, why, ended = listed(), {}, False
+        for p in [p for found in lists.values() for p in found.values()]:
+            if p["start"] and not p["seated"] and not p["dropped"]:
+                problem = "a start failed in this pass" if ended else attempt(p, lock)
+                if problem:
+                    # only a failed start ends the pass: a chat that cannot be looked up must not stop every project
+                    why[p["project"], p["id"]], ended = problem, ended or problem.startswith("start failed")
+        lists = listed()
+        state = snapshot(lists)
+        decision = decide(state)
+        why.update({(w["project"], w["id"]): w["why"] for w in decision["waiting"]})
+        if decision["starts"] and not ended:
+            with open(os.path.join(roster.HOME, "handout.jsonl"), "a", encoding="utf-8") as f:
+                f.write(json.dumps({"at": now(), "snapshot": state, "decision": decision}) + "\n")
+        # one that failed before goes last, so it cannot end every pass ahead of the others
+        for s in sorted(decision["starts"], key=lambda s: lists[s["project"]][s["id"]]["tried"]):
+            p, key = lists[s["project"]][s["id"]], (s["project"], s["id"])
+            if ended:
+                why[key] = "a start failed in this pass"
+                continue
+            start = {"event": "start", "id": p["id"], "sailor": s["sailor"], "at": now(),
+                     "branch": "s/%s-%s" % (s["sailor"], p["id"]), "title": "%s: %s" % (s["sailor"], p["id"])}
+            problem = attempt(p, lock, start)
+            if problem:
+                why[key], ended = problem, problem.startswith("start failed")
+        for project, found in lists.items():
+            mine = [(key, clean(why[project, key], 300)) for key in found if (project, key) in why]
+            roster.replace(os.path.join(roster.HOME, project, "waiting"),
+                           "".join("waiting: %s  %s\n" % w for w in mine).encode("utf-8", "replace"), 0o644)
+            for w in mine:
+                print("waiting: %s/%s  %s" % ((project,) + w))
+    return 0
+
+
+def replay():
+    total = different = 0
+    for line in maybe(os.path.join(roster.HOME, "handout.jsonl")).split("\n"):
+        if not line:
+            continue
+        total += 1
+        try:
+            r = json.loads(line)
+            different += decide(r["snapshot"]) != r["decision"]
+        except Exception:  # a record that cannot be decided again is a difference
+            different += 1
+    print("%d decisions, %d differences" % (total, different))
+    return 1 if different else 0
+
+
+def main():
+    sys.stdout.reconfigure(errors="replace")
+    top = argparse.ArgumentParser(prog="warcamp")
+    sub = top.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("queue")
+    p.add_argument("repo")
+    what = p.add_mutually_exclusive_group(required=True)
+    what.add_argument("--file")
+    what.add_argument("--drop")
+    p = sub.add_parser("handout")
+    p.add_argument("--replay", action="store_true")
+    args = top.parse_args()
+    try:
+        if args.cmd == "queue":
+            return queue(args)
+        return replay() if args.replay else handout()
+    except Refused as e:
+        print("REFUSED: %s" % clean(str(e), 300))
+    except OSError as e:
+        print("FAILED: %s: %s" % (e.strerror, e.filename))
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
