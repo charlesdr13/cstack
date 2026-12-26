@@ -1,5 +1,5 @@
 {
-  "description": "cstack: warn on unclosed runs with failed lanes, abandon stale runs at session start, isolate claude-reviewer to its review box and log claude-lane receipts. Active only in repos with a .charles.toml.",
+  "description": "cstack: warn on unclosed runs with failed lanes, abandon stale runs at session start, isolate claude-reviewer to its review box and log claude-lane receipts. Active only in repos with a .charles.toml, except the captain block, which acts only in a Code13 captain's chat of a project switched on with `warcamp block`.",
   "hooks": {
     "PreToolUse": [
       {
@@ -9,6 +9,16 @@
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/hooks/claude-lane-dispatch.sh",
             "timeout": 60
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Monitor|Edit|Write|NotebookEdit|Read|Grep|Glob|Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/captain-block.sh",
+            "timeout": 10
           }
         ]
       },
