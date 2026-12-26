@@ -56,4 +56,5 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
    `warcamp golive <checkout on main> --deploy C --check C --undo C --undo-check C [--sql F]`
    The check must exercise what changed, within 60 s. The undo must name the exact version that is live now, and undo-check proves that version exists. List every database file you apply with --sql.
 5. Close the run: `CHARLES_RUN=<id> bash $S/run-state.sh close <wt> "<outcome>"`. Archive the crew with j5_archive_crew.
+   Then start `warcamp reflect <project> <run>` in the background and go on with the next mission; it never blocks one. When it ends, report what was kept, with the scores, and any idea for an automatic check.
 6. Report: what changed, the merge commit, the live check, the undo command, and what is not checked. Give up to 3 lines for the soldier's lessons.md, each a bug the review proved, and lines worth adding to the wiki.

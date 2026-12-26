@@ -203,6 +203,8 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
 
 # ---- all pieces at once ------------------------------------------------------------------------------
 n=0; W=""; BRANCH=""; HEAD=""; pids=(); names=()
+# what `warcamp reflect` would take now, by its own rule; read beside the pieces
+timeout -k 1 10 python3 -I "$SCRIPT_DIR/warcamp-reflect.py" --pending "$ROOT" >"$TMP/reflect" 2>/dev/null &
 while IFS= read -r line; do
   case "$line" in
     "worktree "*) W="${line#worktree }"; BRANCH=""; HEAD="" ;;
@@ -233,3 +235,7 @@ for ((i = 1; i <= n; i++)); do
   open=1
 done
 [ "$open" = 1 ] || echo "no open pieces"
+if read -r due < "$TMP/reflect" && [[ "$due" =~ ^[1-9][0-9]*$ ]]; then
+  printf 'reflect: %s shipped, not reflected on yet\nnext: warcamp reflect %q\n' "$due" "${ROOT##*/}" | clean
+fi
+exit 0

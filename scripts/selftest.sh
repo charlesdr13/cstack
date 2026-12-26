@@ -8778,14 +8778,16 @@ wr_q '[.projects[].project] == ["gone", "proj"] and (.problems | length == 1 and
   and [.projects[0].soldiers[].name] == ["zed"] and [.projects[1].soldiers[].name] == ["ann", "bob", "cy"]'
 wr_t "an unreadable project is named in problems and the others still show" $?
 wr_q '.projects[1].soldiers[0] | .field == "the ann." and .rank == "private" and .lessons == ["check the lock"] and .points == 26 and .ready_for == null
-  and (.missions | length == 10 and .[0].run == "r12" and .[-1].run == "r03")'
-wr_t "points count every mission, the newest ten are listed, and soldiers are linked by graded folder" $?
+  and (.missions | length == 13 and .[0].run == "r12" and .[-2].run == "r01" and .[-1].run == "junk") and .reflections == []'
+wr_t "points count every mission, the JSON lists them, and soldiers are linked by graded folder" $?
+[ "$(wr_w show proj | grep -cE '^ +[+-][0-9]+ +r[0-9]+ ')" -eq "$(jq '[.projects[1].soldiers[].missions[:10] | length] | add' <<<"$wr_out")" ]
+wr_t "show without --json still lists the newest ten" $?
 wr_q '.projects[1].soldiers[1] | .rank == "rookie" and .points == 3 and .ready_for == null and [.missions[].run] == ["r05"]'
 wr_t "a shared mission pays each soldier the same, and a lane started after the close does not count" $?
 wr_q '.projects[1].soldiers[2].missions | length == 1 and (.[0] | .run == "r13" and .branch == "feat13" and .pr == null and .why == ["+3 clean first review"])'
 wr_t "a reused folder pays only the soldier whose turn that run's review was the first to grade" $?
 wr_q '.projects[1].soldiers[0].missions | (map({(.run): .}) | add) as $m
-  | $m.r05 == {run: "r05", goal: "goal 5", branch: "feat05", at: "2026-01-05T00:20:00Z", state: "closed", reviews: 1, proven: 0, points: 3,
+  | $m.r05 == {run: "r05", goal: "goal 5", branch: "feat05", at: "2026-01-05T00:20:00Z", state: "closed", reviews: 1, proven: 0, first_clean: true, points: 3,
       why: ["+3 clean first review"], pr: "https://x/o/r/pull/4", merged: true, refused: 2}
   and $m.r03.points == 0 and $m.r03.state == "open" and $m.r03.why == [] and $m.r04.state == "abandoned" and $m.r04.points == 0'
 wr_t "a mission carries its record; open and abandoned runs earn nothing" $?
@@ -8808,6 +8810,270 @@ wr_out="$(wr_w show proj --json)"
 wr_q '.projects[0].soldiers[0].missions | map({(.run): [.points, ([.why[] | select(. == "+2 green")] | length)]}) | add
   | [.r06, .r07, .r08, .r09, .r10] == [[5, 1], [5, 1], [5, 1], [3, 0], [3, 0]]'
 wr_t "a ship phase with head and merge commit earns the green points once; an incomplete one earns nothing" $?
+
+# --- warcamp reflect (rf_): temp WARCAMP_HOME, a fake claude, no network ------------------------------
+RF="$BOX/rf_"; rf_wh="$RF/wh"; rf_p="$RF/zzrepo"; rf_h="$RF/home"; mkdir -p "$RF/bin" "$rf_p" "$rf_h" "$rf_wh/zzproj/quill"
+# the fake finds its script in HOME: reflect passes almost nothing else of the environment
+cat > "$RF/bin/claude" <<'EOF2'
+#!/usr/bin/env python3
+import json, os, sys, time
+h = os.path.expanduser("~"); a = sys.argv[1:]; q = sys.stdin.read()
+c = json.load(open(h + "/conf.json")); system = a[a.index("--append-system-prompt") + 1]
+kind = ("read" if "Look the question up" in system else "cause" if "Name the one cause" in system else
+        "edit" if "replace at most ONE line" in system else "grade" if "compare two lists" in system else "replay")
+with open(h + "/calls.jsonl", "a") as f:
+    f.write(json.dumps({"kind": kind, "args": a, "in": q, "env": sorted(os.environ), "cwd": os.listdir("."), "pid": os.getpid()}) + "\n")
+if c.get("hang") == kind: time.sleep(60)
+if c.get("touch") == kind: open(c["file"], "w").write("# rewritten meanwhile\n")
+if c.get("fail") == kind: sys.exit(3)
+def out(x): print(json.dumps({"type": "result", "result": x if isinstance(x, str) else "```json\n%s\n```" % json.dumps(x)}))
+if kind == "cause": out({"cause": "no guard\x1b[31m " + "x" * 200, "question": c.get("question", "How should a lock be released when a process dies?"), "check": "grep for open locks"})
+elif kind == "read":
+    def use(i, u): print(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": i, "name": "WebFetch", "input": {"url": u}}]}}))
+    def res(i, e): print(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": i, "is_error": e}]}}))
+    urls = ["https://ex.test/a", "https://ex.test/failed", "http://ex.test/plain", "https://ex.test/untitled", "https://ex.test/b", "https://ex.test/c", "https://ex.test/d"]
+    for i, u in enumerate(urls): use("t%d" % i, u); res("t%d" % i, "failed" in u)
+    out({"answer": "Use flock.", "sources": [{"url": u, "title": "T " + u.rsplit("/", 1)[1]} for u in urls + ["https://ex.test/never"] if "untitled" not in u]})
+elif kind == "edit": out(c["edit"])
+elif kind == "replay":
+    arm = 1 if c.get("mark", "FLOCK") in q else 0
+    hit, extra = arm, 0
+    if "found" in c:
+        run = q.split("\n+change ")[1].split("\n")[0]
+        hit = c["found"].get(run, [0, 0])["FLOCK" in q]; extra = c.get("extra", [0, 0])["FLOCK" in q]
+    out([{"title": "lock", "file": "f", "why": "w"}] * hit + [{"title": "other", "file": "g", "why": "w"}] * extra)
+else:
+    n = q.split("RAISED:")[1].count(". lock (")
+    out([{"proven": i, "raised": i} for i in range(n)] + [{"proven": 99, "raised": 0}])
+EOF2
+chmod +x "$RF/bin/claude"
+sl_git init -q -b main "$rf_p"; mkdir -p "$rf_p/app" "$rf_p/.charles"; echo base > "$rf_p/app/base"; sl_git -C "$rf_p" add app; sl_git -C "$rf_p" commit -qm base
+rf_base="$(sl_git -C "$rf_p" rev-parse HEAD)"
+rf_run() { # rf_run ID PR-NUMBER STATE PROVEN MERGED [CLOSED-AT]
+  local r="$1" head d="/rf/$1" at="${6:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" e
+  sl_git -C "$rf_p" checkout -q -b "b-$r" "$rf_base"; echo "change $r" > "$rf_p/app/$r"; sl_git -C "$rf_p" add app; sl_git -C "$rf_p" commit -qm "$r"
+  head="$(sl_git -C "$rf_p" rev-parse HEAD)"; sl_git -C "$rf_p" checkout -q main
+  [ "$5" = 0 ] || sl_git -C "$rf_p" commit -q --allow-empty -m "$r (#$2)"
+  { for e in start end; do printf '{"ts":"2026-01-01T00:0%s:00Z","event":"%s","lane":"implement","run":"%s-i","dir":"%s","branch":"b-%s","soldier":"quill"}\n' "$2" "$e" "$r" "$d" "$r"; done
+    printf '{"ts":"2026-01-01T00:0%s:30Z","event":"end","lane":"review","rc":0,"dir":"%s","branch":"b-%s","flow_run_id":"%s","head":"%s","review":{"findings":[{"severity":"Required","title":"zzfinding lock stays","file":"%s/app/%s:4","repro":"ZZREPRO"},{"severity":"Nit","title":"zznit","file":"x","repro":"y"}]}}\n' "$2" "$d" "$r" "$r" "$head" "$d" "$r"
+    printf '{"ts":"2026-01-01T00:0%s:40Z","event":"warcamp","action":"pushed","branch":"b-%s","soldiers":["quill"],"pr":"https://x/o/r/pull/%s"}\n' "$2" "$r" "$2"
+  } >> "$rf_p/.charles/dispatches.jsonl"
+  mkdir -p "$rf_p/.charles/runs/$r"
+  { printf '# Run\n\n- goal: goal %s\n\n## Phases\n\n- [00:01Z] review\n  ```\n%s proven, 0 dropped; open: 0\n  ```\n\n## Open items\n' "$r" "$4"
+    case "$3" in closed) printf '\n## Outcome\n\ndone\n\nclosed: %s\n' "$at" ;; abandoned) printf '\n## Outcome\n\n## Abandoned\n' ;; esac
+  } > "$rf_p/.charles/runs/$r/RUN.md"
+}
+rf_run r1 1 closed 1 1 2026-01-01T01:00:00Z; rf_run r2 2 closed 1 1; rf_run rclean 3 closed 0 1; rf_run ropen 4 open 1 1; rf_run rgone 5 abandoned 1 1; rf_run runmerged 6 closed 1 0
+sl_git -C "$rf_p" update-ref refs/remotes/origin/main main
+echo "$rf_p" > "$rf_wh/zzproj/path"
+printf '# quill\n\nField: locks.\n\n## Yours\n- `app/**`\n' > "$rf_wh/zzproj/quill/agent.md"
+rf_l="$rf_wh/zzproj/quill/lessons.md"; rf_j="$rf_wh/zzproj/quill/reflections.jsonl"
+rf_old='- check that every lock is released on each error path'; rf_new='- release each lock with FLOCK so a dead one frees it'
+printf '# Lessons\n%s\n- second line\n' "$rf_old" > "$RF/lessons.orig"
+rf_conf() { jq -nc --arg o "$rf_old" --arg n "$rf_new" '{edit: {old: $o, new: $n}}' | jq -c "${1:-.}" > "$rf_h/conf.json"; }
+rf_reset() { cp "$RF/lessons.orig" "$rf_l"; rm -f "$rf_j"; : > "$rf_h/calls.jsonl"; rf_conf "${1:-.}"; }
+rf_env() { env HOME="$rf_h" PATH="$RF/bin:$PATH" WARCAMP_HOME="$rf_wh" ANTHROPIC_API_KEY=zzkey RF_OTHER=1 "$@"; }
+rf_w() { rf_out="$(rf_env timeout 60 bash "$WCS" reflect "$@" 2>"$RF/err")"; rf_rc=$?; }
+rf_t() { if [ "$2" -eq 0 ]; then echo "  PASS  $1"; pass=$((pass+1)); else echo "  FAIL  $1: rc=${rf_rc:-} ${rf_out:-} $(tail -n 3 "$RF/err" 2>/dev/null) $(tail -n 1 "$rf_j" 2>/dev/null)"; fail=$((fail+1)); fi; }
+rf_n() { jq -s --arg k "$1" 'map(select($k == "" or .kind == $k)) | length' "$rf_h/calls.jsonl"; }
+rf_last() { tail -n 1 "$rf_j" | jq -e --arg n "$rf_new" --arg o "$rf_old" "$1" >/dev/null 2>&1; }
+rf_same() { cmp -s "$RF/lessons.orig" "$rf_l"; }
+rf_repo() { { sl_git -C "$rf_p" for-each-ref; sl_git -C "$rf_p" status --porcelain; find "$rf_p" -type f -not -path '*/.git/*' -exec sha256sum {} +; } | sha256sum; }
+
+cp "$rf_p/.charles/dispatches.jsonl" "$RF/log"
+rf_reset; rf_w zzproj rclean
+[ "$rf_rc" -eq 0 ] && [[ "$rf_out" == "NOTHING TO LEARN zzproj/quill:"* ]] && [ "$(rf_n '')" -eq 0 ] && rf_same && rf_last '.state == "done" and (.note | contains("proved nothing")) and .kept == null and .failed == false'
+rf_t "reflect: a clean first review is recorded and calls no model" $?
+
+rf_bad=0; rm -f "$rf_j"
+for a in "ropen is open" "rgone is abandoned" "runmerged not merged" "nope unknown run"; do
+  rf_w zzproj "${a%% *}"; { [ "$rf_rc" -eq 1 ] && [[ "$rf_out" == "REFUSED: "*"${a#* }"* ]]; } || rf_bad=1
+done
+[ "$rf_bad" -eq 0 ] && [ ! -e "$rf_j" ] && [ "$(rf_n '')" -eq 0 ] && rf_same; rf_t "reflect: an open, abandoned, unmerged or unknown run is refused and writes nothing" $?
+
+rf_reset; rf_before="$(rf_repo)"; rf_w zzproj r2
+[ "$rf_rc" -eq 0 ] && [[ "$rf_out" == "KEPT zzproj/quill: ${rf_new#- } (12 of 12, was 0)"$'\n'"check: grep for open locks" ]] \
+  && [ "$(cat "$rf_l")" = "$(printf '# Lessons\n%s\n- second line' "$rf_new")" ] && [ "$(rf_n replay)" -eq 24 ] && [ "$(rf_n grade)" -eq 12 ] \
+  && rf_last '.run == "r2" and .state == "done" and .failed == false and .kept == ($n[2:]) and .tossed == null and .before == [0,12] and .after == [12,12] and .past == [12,12] and .old == $o and (.wrong | length <= 90 and startswith("no guard"))' \
+  && [ "$(jq -sr 'map(.state) | join(",")' "$rf_j")" = running,done ] && [ "$(rf_repo)" = "$rf_before" ] && [ "$(ls -A "$rf_wh/zzproj/quill" | tr '\n' ' ')" = "agent.md lessons.md reflections.jsonl " ]
+rf_t "reflect: a better line is kept, scored, and only the journal and lessons.md are written" $?
+[ "$(tail -n 1 "$rf_j" | jq -c .read)" = '[{"title":"T a","url":"https://ex.test/a"},{"title":"T b","url":"https://ex.test/b"},{"title":"T c","url":"https://ex.test/c"}]' ]
+rf_t "reflect: only pages really fetched, https and titled, at most three, are recorded" $?
+jq -se 'map(select(.kind == "read")) | length == 1 and (.[0] | .in == "How should a lock be released when a process dies?"
+  and ([.args[] | select(test("zzfinding|zzproj|zzrepo|quill|app/|ZZREPRO"; "i"))] == [])
+  and .args[(.args | index("--tools")) + 1] == "WebSearch,WebFetch" and .args[(.args | index("--allowedTools")) + 1] == "WebSearch,WebFetch")' "$rf_h/calls.jsonl" >/dev/null
+rf_t "reflect: the web call gets the question and nothing else" $?
+jq -se 'all(.[]; (.env - ["HOME","PATH","LANG","TERM","CLAUDE_CONFIG_DIR","CLAUDE_CODE_OAUTH_TOKEN","LC_CTYPE"]) == [] and .cwd == []
+    and (.args as $a | ($a | index("--strict-mcp-config")) != null and $a[($a | index("--setting-sources")) + 1] == "" and $a[($a | index("--model")) + 1] == "sonnet"
+      and (.kind == "read" or $a[($a | index("--tools")) + 1] == "")) and (.in | (contains("ZZREPRO") or contains("zznit")) | not))' "$rf_h/calls.jsonl" >/dev/null
+rf_t "reflect: every call has a bare environment (no API key), an empty folder, no tools and no repro" $?
+rf_w zzproj r2; [ "$rf_rc" -eq 0 ] && [[ "$rf_out" == *"already reflected"* ]] && [ "$(wc -l < "$rf_j")" -eq 2 ]; rf_t "reflect: a finished run is skipped and said so" $?
+
+rf_w --undo zzproj/quill; [ "$rf_rc" -eq 0 ] && rf_same && rf_last '.run == "r2" and .kept == null and .note == "undone" and .past == [0,12]'
+rf_t "reflect: --undo puts the old line back and records it" $?
+rf_w --undo zzproj/quill; [ "$rf_rc" -eq 1 ] && [[ "$rf_out" == *"nothing to undo"* ]] && rf_same; rf_t "reflect: --undo says when there is nothing to undo" $?
+rf_reset; rf_w zzproj r2; sed -i 's/FLOCK/flock/' "$rf_l"; cp "$rf_l" "$RF/changed"; rf_w --undo zzproj/quill
+[ "$rf_rc" -eq 1 ] && [[ "$rf_out" == *"has changed"* ]] && cmp -s "$rf_l" "$RF/changed"; rf_t "reflect: --undo leaves a line that changed since" $?
+
+rf_reset; sed -i 's/$/\r/' "$rf_l"; cp "$rf_l" "$RF/crlf"; rf_w zzproj r2; [[ "$rf_out" == "KEPT "* ]] && ! cmp -s "$rf_l" "$RF/crlf" && rf_w --undo zzproj/quill && cmp -s "$rf_l" "$RF/crlf"
+rf_t "reflect: keep and undo leave Windows line ends byte for byte" $?
+
+rf_reset '.mark = "NOWHERE"'; rf_w zzproj r2
+[ "$rf_rc" -eq 0 ] && [[ "$rf_out" == "NO CHANGE zzproj/quill: it does not find 5% more (0 of 12, was 0)"* ]] && rf_same && rf_last '.kept == null and .tossed == ($n[2:]) and .past == null and .after == [0,12]'
+rf_t "reflect: a line that is no better is thrown away and the file is byte for byte the same" $?
+
+rf_case() { # rf_case LABEL NOTE CONF
+  rf_reset "$3"; rf_w zzproj r2; [ "$rf_rc" -eq 0 ] && rf_same && rf_last ".kept == null and .note == \"$2\""; rf_t "reflect: $1" $?; }
+rf_log="$rf_p/.charles/dispatches.jsonl"
+rf_three() { jq -c --arg r "$1" 'if .flow_run_id == $r then .review.findings |= [.[0], .[0], .[0]] else . end' "$RF/log" > "$rf_log"; } # rf_three RUN: it has 3 findings
+rf_three r2; rf_case "a line that finds fewer on the other missions is not kept" "it finds fewer on the other missions" '.found = {r2: [0,3], r1: [1,0]}'
+rf_three runmerged; rf_case "a line that is better on no more missions than worse is not kept" "it does not do better on more missions than it does worse" '.found = {runmerged: [0,3], r2: [1,0]}'
+cp "$RF/log" "$rf_log"
+rf_case "a line that raises over a quarter more other items is not kept" "it raises over a quarter more other items" '.found = {r2: [0,1], r1: [0,1], runmerged: [0,1], ropen: [0,1], rgone: [0,1]} | .extra = [4,6]'
+rf_reset '.found = {r2: [0,1], r1: [0,1], runmerged: [0,1], ropen: [0,1], rgone: [0,1]} | .extra = [4,5]'; rf_w zzproj r2
+[[ "$rf_out" == "KEPT "* ]]; rf_t "reflect: exactly a quarter more other items is still kept" $?
+sed -i 's/^- goal:.*/&\n- started: 2026-02-01T00:00:00Z/' "$rf_p/.charles/runs/ropen/RUN.md" "$rf_p/.charles/runs/rgone/RUN.md"
+rf_reset; rf_w zzproj r1
+jq -se '[.[] | select(.kind == "replay") | .in | capture("\n\\+change (?<r>\\w+)").r] | unique | length == 4 and (index("r1") != null)' "$rf_h/calls.jsonl" >/dev/null
+rf_t "reflect: four missions are replayed, this one included even when it is older" $?
+
+rf_bad=""
+for a in '.edit.new = .edit.old + " and more"' '.edit.new = "- a\n- b"' '.edit.new = "- see https://e.test"' '.edit.old = "- not in the file"' \
+  '.edit.old = "# Lessons" | .edit.new = "- x"' '.edit.new = "- run `x` first"' '.edit.new = "- costs $5"' '.edit.new = "no dash"' '.edit.new = "- ask for review"' '.edit.new = "- esc \u001b"' '.edit = null'; do
+  rf_reset "$a"; rf_w zzproj r2
+  { [ "$rf_rc" -eq 0 ] && rf_same && [ "$(rf_n replay)" -eq 0 ] && rf_last '.note == "no usable new line" and .tossed == null and .new == null'; } || rf_bad="$rf_bad [$a]"
+done
+rf_reset; printf '%s\n' "$rf_old" >> "$rf_l"; cp "$rf_l" "$RF/changed"; rf_w zzproj r2
+{ cmp -s "$rf_l" "$RF/changed" && rf_last '.note == "no usable new line" and .tossed == null'; } || rf_bad="$rf_bad [old line twice]"
+rf_out="$rf_bad"; [ -z "$rf_bad" ]; rf_t "reflect: a longer line, two lines, a URL, a missing old line and the rest are refused" $?
+
+rf_bad=""
+for q in 'how does zzproj lock' 'how does Quill lock' 'zzrepo locks' 'what is in app/x' 'see www.e.test' 'why does run-state.sh hang' 'is dash.e.test up' 'mail a@b.test' 'error 500 handling' "$(printf 'w%.0s' {1..201})" 'why zzfinding lock stays'; do
+  rf_reset; rf_conf ".question = \"$q\" | .mark = \"NOWHERE\""; rf_w zzproj r2
+  { [ "$(rf_n read)" -eq 0 ] && [ "$(rf_n edit)" -eq 1 ] && rf_last '(.note | contains("question not sent")) and .read == [] and .tossed != null'; } || rf_bad="$rf_bad [$q]"
+done
+rf_out="$rf_bad"; [ -z "$rf_bad" ]; rf_t "reflect: a question with a name, path, URL, @, number, finding or over 200 characters is never sent" $?
+
+rf_reset; rm "$rf_l"; rf_w zzproj r2
+[ "$rf_rc" -eq 0 ] && [ ! -e "$rf_l" ] && [ "$(rf_n '')" -eq 1 ] && rf_last '.note == "no lessons.md" and (.wrong | length > 0)'
+rf_t "reflect: with no lessons.md the cause is recorded and no file is made" $?
+
+rf_reset '.fail = "replay"'; rf_w zzproj r2
+[ "$rf_rc" -eq 1 ] && rf_same && rf_last '.state == "done" and .failed == true and .kept == null and (.note | contains("exited 3")) and .tossed != null'
+rf_t "reflect: a call that fails twice keeps nothing and ends the record" $?
+: > "$rf_h/calls.jsonl"; rf_conf; rf_w zzproj
+[ "$rf_rc" -eq 0 ] && rf_same && [ "$(rf_n '')" -eq 0 ] && [ "$(jq -sr 'map(select(.run == "r2")) | length' "$rf_j")" -eq 2 ]
+rf_t "reflect: without a run a failed one is not tried again" $?
+rf_reset '.fail = "cause"'; rf_w zzproj; rf_w zzproj
+[ "$rf_rc" -eq 0 ] && [ "$rf_out" = "NOT FINISHED zzproj/quill: name run r2 to try it again" ]; rf_t "reflect: a failed one is named, not called nothing to learn" $?
+rf_conf
+mkdir -p "$rf_wh/zzproj/bram"; printf 'Field: docs.\n## Yours\n- `docs/**`\n' > "$rf_wh/zzproj/bram/agent.md"
+jq -c 'if (.run // "") == "r2-i" then ., (.soldier = "bram") else . end' "$RF/log" > "$rf_p/.charles/dispatches.jsonl"
+: > "$rf_h/calls.jsonl"; rf_w zzproj
+[[ "$rf_out" == *"zzproj/quill: not finished"* ]] && [ "$(jq -sr 'map(select(.run == "r2")) | length' "$rf_j")" -eq 2 ] && [ -e "$rf_wh/zzproj/bram/reflections.jsonl" ]
+rf_t "reflect: without a run, a run another soldier still needs does not retry the failed one" $?
+rm -rf "$rf_wh/zzproj/bram"; cp "$RF/log" "$rf_p/.charles/dispatches.jsonl"
+rf_w zzproj r2; [ "$rf_rc" -eq 0 ] && [[ "$rf_out" == "KEPT "* ]] && rf_last '.failed == false'
+rf_t "reflect: naming the run tries a failed one again" $?
+rf_reset; jq -c 'if .flow_run_id == "r2" then del(.review) else . end' "$RF/log" > "$rf_p/.charles/dispatches.jsonl"
+rf_w zzproj r2; [ "$rf_rc" -eq 1 ] && [ "$(rf_n '')" -eq 0 ] && rf_last '.failed == true and (.note | contains("cannot be read"))'
+rf_t "reflect: findings that cannot be read end as failed" $?
+rf_reset; jq -c 'if .flow_run_id == "r2" then .review.findings |= map(select(.severity == "Nit")) else . end' "$RF/log" > "$rf_p/.charles/dispatches.jsonl"
+rf_w zzproj r2; [ "$rf_rc" -eq 1 ] && rf_last '.failed == true and (.note | contains("cannot be read"))'
+rf_t "reflect: a proven finding the log does not hold is not called nothing" $?
+cp "$RF/log" "$rf_p/.charles/dispatches.jsonl"
+
+rf_reset '.hang = "cause"'; rf_t0=$SECONDS; WARCAMP_REFLECT_TIMEOUT=1 rf_w zzproj r2
+[ "$rf_rc" -eq 1 ] && [ $((SECONDS - rf_t0)) -lt 30 ] && rf_last '.state == "done" and .failed == true and (.note | contains("ran over"))'; rf_t "reflect: each call has a time limit" $?
+
+rf_start() { rf_reset '.hang = "cause"'
+  rf_env bash "$WCS" reflect zzproj r2 > "$RF/out" 2>"$RF/err" & rf_bg=$!
+  for _ in {1..200}; do [ -s "$rf_h/calls.jsonl" ] && break; sleep 0.05; done
+  rf_child="$(jq -r .pid "$rf_h/calls.jsonl")"
+  rf_py="$(ps -o ppid= -p "$rf_child" | tr -d ' ')"; }
+rf_start
+rf_w zzproj r2; [ "$rf_rc" -eq 1 ] && [[ "$rf_out" == "REFUSED: zzproj/quill: "*"already running"* ]] && [ "$(wc -l < "$rf_j")" -eq 1 ]
+rf_t "reflect: a second one for the same soldier is refused and writes nothing" $?
+kill -TERM "$rf_py"; wait "$rf_bg"; rf_rc=$?; rf_out="$(cat "$RF/out")"
+[ "$rf_rc" -eq 1 ] && rf_last '.state == "done" and .failed == true and .note == "stopped by SIGTERM"' && ! kill -0 "$rf_child" 2>/dev/null
+rf_t "reflect: a stop signal leaves a done record and no child" $?
+rf_start; kill -KILL "$rf_py"; wait "$rf_bg" 2>/dev/null; kill -KILL "$rf_child" 2>/dev/null
+rf_conf; rf_w zzproj r2; [ "$rf_rc" -eq 0 ] && [[ "$rf_out" == "KEPT "* ]]; rf_t "reflect: the lock of a dead process does not hold" $?
+
+rf_reset ".touch = \"replay\" | .file = \"$rf_l\""; rf_w zzproj r2
+[ "$(cat "$rf_l")" = "# rewritten meanwhile" ] && rf_last '.kept == null and .note == "lessons.md changed meanwhile"'; rf_t "reflect: a lessons.md changed during the replay is left alone" $?
+
+jq -c 'select(.flow_run_id == "r2" or (.run // "") == "r2-i" or .branch == "b-r2")' "$RF/log" > "$rf_log"
+rf_reset; rf_w zzproj r2
+[ "$rf_rc" -eq 0 ] && rf_same && [ "$(rf_n replay)" -eq 0 ] && rf_last '.note == "fewer than 2 missions to replay" and .tossed != null'; rf_t "reflect: with fewer than 2 missions to replay nothing is kept" $?
+mkdir -p "$rf_wh/zzproj/bram"; printf 'Field: docs.\n## Yours\n- `docs/**`\n' > "$rf_wh/zzproj/bram/agent.md"
+{ cat "$rf_log"; jq -c 'select(.flow_run_id == "r1" or (.run // "") == "r1-i" or .branch == "b-r1") | if .soldier then .soldier = "bram" else . end' "$RF/log"; } > "$RF/two"; cp "$RF/two" "$rf_log"
+rf_reset; rf_w zzproj r2
+[[ "$rf_out" == "KEPT "*"(6 of 6, was 0)"* ]]; rf_t "reflect: with one mission of its own it adds the other soldiers' missions" $?
+jq -c 'if .flow_run_id == "r2" then .review.findings[0].file = "docs/x.md" else . end | if (.run // "") == "r2-i" then ., (.soldier = "bram") else . end' "$RF/log" > "$rf_log"
+rf_reset; rf_w zzproj r2
+[[ "$rf_out" == *"NOTHING TO LEARN zzproj/quill: no finding is in this soldier's files"* && "$rf_out" != *"NOTHING TO LEARN zzproj/bram"* ]]; rf_t "reflect: a finding goes to the soldier whose paths hold its file" $?
+rm -rf "$rf_wh/zzproj/bram"; cp "$RF/log" "$rf_log"
+rf_head="$(jq -r 'select(.flow_run_id == "r2") | .head' "$RF/log")"
+sl_git -C "$rf_p" checkout -q -b big b-r2; head -c 100000 /dev/zero | tr '\0' a > "$rf_p/app/big"; sl_git -C "$rf_p" add app; sl_git -C "$rf_p" commit -qm big
+sed -i "s/$rf_head/$(sl_git -C "$rf_p" rev-parse HEAD)/" "$rf_log"; sl_git -C "$rf_p" checkout -q main
+rf_reset; rf_w zzproj r2
+jq -se 'map(select(.kind == "replay")) | length > 0 and all(.[]; .in | contains("+change r2") | not)' "$rf_h/calls.jsonl" >/dev/null; rf_t "reflect: a diff over 90,000 characters is skipped" $?
+cp "$RF/log" "$rf_log"
+rf_main="$(sl_git -C "$rf_p" rev-parse main)"; sl_git -C "$rf_p" merge -q --no-ff -m "merge r2" b-r2; sl_git -C "$rf_p" commit -q --allow-empty -m later; sl_git -C "$rf_p" update-ref refs/remotes/origin/main main
+rf_reset; rf_w zzproj r2; sl_git -C "$rf_p" reset -q --hard "$rf_main"; sl_git -C "$rf_p" update-ref refs/remotes/origin/main main
+jq -se 'any(.[]; .kind == "replay" and (.in | contains("+change r2")))' "$rf_h/calls.jsonl" >/dev/null; rf_t "reflect: a branch merged with a merge commit still has its diff" $?
+
+rf_reset; rf_w zzproj
+[ "$rf_rc" -eq 0 ] && [ "$(jq -sr 'map(.run) | join(",")' "$rf_j")" = r2,r2,rclean,rclean ]
+rf_t "reflect: without a run it takes the merged runs of the last day, oldest first" $?
+rf_w zzproj; [ "$rf_rc" -eq 0 ] && [[ "$rf_out" == "NOTHING TO LEARN zzproj:"* ]]; rf_t "reflect: nothing left says so" $?
+
+# show --json: first_clean and reflections; the journal is untrusted text
+rf_show() { rf_out="$(rf_env bash "$WCS" show zzproj --json 2>"$RF/err")"; rf_rc=$?; }
+rf_q() { [ "$rf_rc" -eq 0 ] && jq -e ".projects[0].soldiers[0] | $1" <<<"$rf_out" >/dev/null 2>&1; }
+sed -i '/proven, 0 dropped/d' "$rf_p/.charles/runs/rgone/RUN.md"
+rf_show; rf_q '.missions | (map({(.run): .first_clean}) | add) | .r2 == false and .rclean == true and .rgone == null'
+rf_t "show: first_clean is false, true, or null when it cannot be told" $?
+rf_jr() { jq -nc --arg r "$1" --arg s "$2" --arg at "${3:-2026-01-01T00:00:00Z}" '{run:$r,state:$s,at:$at}'; }
+{ echo 'not json'; echo '[1]'; echo '{"run":5,"state":"done"}'; rf_jr a done; rf_jr b done; rf_jr c done; rf_jr d done; rf_jr e done
+  rf_jr f running; rf_jr g running "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; rf_jr gone bogus
+  jq -nc '{run:"a",state:"done",at:7,wrong:("x\u001b" + "y" * 200),check:["no"],kept:5,tossed:null,past:[1,"2"],before:[true,2],after:[3,4],failed:"yes",old:"o",new:"n",note:"n",extra:1,
+    read:[{title:"T",url:"https://ex.test/a"},{title:"U",url:"http://ex.test/b"},{title:"V",url:"javascript:1"},{title:9,url:"https://ex.test/c"},"s"]}'
+} > "$rf_j"
+rf_show; rf_q '.reflections | [.[].run] == ["a","g","e","d","c"] and .[0] == {run:"a",at:null,state:"done",wrong:("x " + "y" * 88),check:null,kept:null,tossed:null,past:null,before:null,after:[3,4],failed:null,
+    read:[{title:"T",url:"https://ex.test/a"},{title:null,url:"https://ex.test/c"}]}'
+rf_t "show: five reflections, newest line per run, known fields and types only, an old running one left out" $?
+rm "$rf_j"; rf_show; rf_q '.reflections == []' && { mkdir "$rf_j"; rf_show; rf_q '.name == "quill" and .reflections == []'; }
+rf_t "show: a missing or broken journal gives [] and keeps the soldier" $?
+rmdir "$rf_j"
+python3 -I - "$rf_p/.charles" <<'EOF2'
+import json, os, sys
+c = sys.argv[1]
+with open(c + "/dispatches.jsonl", "a") as log:
+    for i in range(41):
+        r, d = "m%02d" % i, "/rf/m%02d" % i
+        for e in ("start", "end"):
+            log.write(json.dumps({"ts": "2026-01-02T00:00:00Z", "event": e, "lane": "implement", "run": r, "dir": d, "soldier": "quill"}) + "\n")
+        log.write(json.dumps({"ts": "2026-01-02T00:00:01Z", "event": "end", "lane": "review", "rc": 0, "dir": d, "flow_run_id": r}) + "\n")
+        os.makedirs(c + "/runs/" + r); open(c + "/runs/%s/RUN.md" % r, "w").write("# Run\n")
+EOF2
+rf_show; rf_q '.missions | length == 40'; rf_t "show: at most 40 missions in the JSON" $?
+rm -rf "$rf_p"/.charles/runs/m??; cp "$RF/log" "$rf_p/.charles/dispatches.jsonl"
+
+# the line in `next`: the project is the repo folder's name, as recruit makes it
+rf_next() { rf_out="$(rf_env timeout 90 bash "$WCS" next "$rf_p" 2>"$RF/err")"; rf_rc=$?; }
+rf_next; rf_plain="$rf_out"; [ "$rf_rc" -eq 0 ] && [[ "$rf_plain" != *reflect* ]]; rf_t "next: no project, no reflect line" $?
+cp -a "$rf_wh/zzproj" "$rf_wh/zzrepo"; rm -f "$rf_wh/zzrepo/quill/reflections.jsonl"
+rf_next; [ "$rf_rc" -eq 0 ] && [ "$rf_out" = "$rf_plain"$'\n'"reflect: 2 shipped, not reflected on yet"$'\n'"next: warcamp reflect zzrepo" ]
+rf_t "next: says what shipped and was not reflected on, after the pieces" $?
+rf_jr r2 done > "$rf_wh/zzrepo/quill/reflections.jsonl"; rf_jr rclean done >> "$rf_wh/zzrepo/quill/reflections.jsonl"
+rf_next; [ "$rf_rc" -eq 0 ] && [ "$rf_out" = "$rf_plain" ]; rf_t "next: nothing left, no reflect line" $?
+rm "$rf_wh/zzrepo/quill/reflections.jsonl"; mkdir "$rf_wh/zzrepo/quill/reflections.jsonl"
+rf_next; [ "$rf_rc" -eq 0 ] && [ "$rf_out" = "$rf_plain" ]; rf_t "next: a failed lookup prints nothing and keeps the exit code" $?
+rm -r "$rf_wh/zzrepo/quill/reflections.jsonl"; sl_git init -q -b main "$RF/other/zzrepo"
+rf_out="$(rf_env timeout 90 bash "$WCS" next "$RF/other/zzrepo" 2>"$RF/err")"; rf_rc=$?; [ "$rf_rc" -eq 0 ] && [[ "$rf_out" != *reflect* ]]; rf_t "next: a same-named project of another folder is not counted" $?
+rm -rf "$rf_wh/zzrepo"
 
 # --- soldier sync (R10): real git in a temp repo; no network, no claude ----------------------
 SY_SH="$(cd "$(dirname "$0")/.." && pwd)/scripts/soldier-sync.sh"
