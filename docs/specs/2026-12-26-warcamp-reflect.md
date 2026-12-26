@@ -15,7 +15,8 @@ Must keep working: `bash scripts/selftest.sh`.
 
 - [ ] **R1** `warcamp reflect <project> [<run>]` reflects for every soldier of that run. Without a run it takes each merged and closed run
   that closed in the last 24 hours and has a soldier with no record yet, oldest first. A run that is open, abandoned, not merged or
-  unknown is refused with a reason and exit 1, and writes nothing. A soldier that already has a finished record for the run is skipped and said so.
+  unknown is refused with a reason and exit 1, and writes nothing. A soldier that already has a finished record for the run is skipped and said so;
+  one that ended on an error (a failed call, a stop) is not finished: naming the run tries it again, the form without a run does not.
   Two at once for one soldier: the second is refused (a lock that a dead process does not hold). It only reads the project's repo; it writes only
   `reflections.jsonl` and, for a kept line, `lessons.md`, both in the soldier's folder.
 - [ ] **R2** When the first review proved nothing, the record says so and no model is called. When the soldier has no `lessons.md`, the cause
@@ -42,11 +43,11 @@ Must keep working: `bash scripts/selftest.sh`.
 - [ ] **R6** A kept line is swapped in with a safe write, only when `lessons.md` still holds the old line exactly once. `warcamp reflect --undo <project>/<soldier>`
   puts the old line back for the newest kept one, records it, and says when there is nothing to undo or the line has changed since.
 - [ ] **R7** `reflections.jsonl` holds one line per step: `{run, at, state: "running"|"done", wrong, read: [{title, url}], check, old, new,
-  kept, tossed, past, before, after, note}`; the newest line for a run counts. `kept` or `tossed` is the new line without `- `, else null;
+  kept, tossed, past, before, after, note, failed}`; the newest line for a run counts. `kept` or `tossed` is the new line without `- `, else null;
   `before` and `after` are `[found, chances]` for the old and the new file; `past` is `after` when kept. A failed reflection ends as `done` with
-  the reason in `note`, also when it is stopped. A `running` record older than 30 minutes is not shown as running.
+  the reason in `note` and `failed: true`, also when it is stopped. A `running` record older than 30 minutes is not shown as running.
 - [ ] **R8** `warcamp show --json`: a mission gets `first_clean` (true when the first review proved nothing and left nothing open, false when it proved
-  something, null when it cannot be told), a soldier gets `reflections`, newest first, at most 5, with the fields of R7 but `old`, `new` and `note`. A broken or
+  something, null when it cannot be told), a soldier gets `reflections`, newest first, at most 5, with the fields of R7 but `old`, `new`, `note` and `failed`. A broken or
   missing journal gives `[]` and never hides a soldier. Up to 40 missions per soldier in the JSON; the text list stays at 10.
 - [ ] **R9** `warcamp next` ends with `reflect: <n> shipped, not reflected on yet` and, on the next line, `next: ` with the command to run in the background, when R1's list
   is not empty; it never changes a piece's lines or the exit code, and a failure of that lookup prints nothing. `rules/commander.md`: after closing a run, start
