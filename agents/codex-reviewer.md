@@ -35,7 +35,7 @@ The script builds a temp directory containing exactly two files, `plan.md` and
 `changes.diff`, and runs sol at medium by default, luna/terra at max when selected
 with `--engine`; `--effort` overrides. Without `--base`, the diff is the working
 tree against `HEAD` plus cached and untracked changes. With `--base <REF>` (must
-resolve) it is `<REF>..working-tree` plus untracked changes, so committed work can
+resolve) it starts where the branch left `<REF>`, plus the working tree and untracked changes, so committed work can
 be graded. A review after `HEAD` has moved requires `--base <ref>`, or the reviewer
 sees an empty diff and grades nothing. If `<REPO>` is not a git repo, pass
 `--files a.ts,b.ts` instead; the reviewer sees full file text and flags that

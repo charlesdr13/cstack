@@ -435,8 +435,8 @@ codex-run --lane review    --dir REPO --plan docs/specs/x.md --base REF "check e
 ```
 
 Review uses the working-tree diff against `HEAD`, cached changes, and untracked
-files by default. `--base REF` instead reviews `REF..working-tree` (with
-untracked files appended); `REF` must resolve, and `--base` is review-only.
+files by default. `--base REF` instead reviews the branch from where it left `REF`, plus the
+working tree (with untracked files appended); `REF` must resolve, and `--base` is review-only.
 A review after `HEAD` has moved requires `--base <ref>`, or the reviewer sees an
 empty diff and grades nothing.
 

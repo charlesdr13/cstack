@@ -5622,6 +5622,19 @@ else
   echo "  FAIL  valid --base must dispatch a non-empty committed-work diff"; fail=$((fail+1))
 fi
 
+# A branch behind its base: what landed on the base later is not a removal by the branch. Six real
+# reviews raised "removes merged work" because the diff was taken against the tip.
+( cd "$RB" && git stash -q && git checkout -q -b moved "$base_ref" && printf 'landed\n' > landed.ts && git add landed.ts \
+  && git commit -qm landed && git checkout -q - && git stash pop -q ) >/dev/null 2>&1
+rm -f "$BOX/base-captured.diff"
+PATH="$RBBIN:$PATH" CHARLES_STATE_DIR="$RB" bash "$RUN_SH" --lane review --dir "$RB" --plan "$RB/docs/p.md" --base moved --timeout 5 "t" >/dev/null 2>&1
+if git -C "$RB" cat-file -e moved:landed.ts 2>/dev/null && ! grep -q 'landed' "$BOX/base-captured.diff" \
+  && grep -q '^+committed$' "$BOX/base-captured.diff" && grep -q '^+working$' "$BOX/base-captured.diff"; then
+  echo "  PASS  --base on a branch that is behind shows only the branch's own changes"; pass=$((pass+1))
+else
+  echo "  FAIL  --base must not show the base's newer work as removed"; fail=$((fail+1))
+fi
+
 base_out="$(PATH="$RBBIN:$PATH" CHARLES_STATE_DIR="$RB" bash "$RUN_SH" --lane review --dir "$RB" --plan "$RB/docs/p.md" --base does-not-exist --timeout 5 "t" 2>&1)"; base_rc=$?
 if [ "$base_rc" -eq 2 ] && grep -q "invalid --base ref 'does-not-exist'" <<<"$base_out"; then
   echo "  PASS  nonexistent --base ref exits 2"; pass=$((pass+1))
@@ -6937,6 +6950,9 @@ ship_new r5f; pr_set '.mergeStateStatus="BEHIND"'; jq '.headRefOid="def456"' "$S
 ship_case "still behind after the update holds" "HOLD: branch behind base" 1
 ship_new r5g; echo 4 > "$S/behind"; ship_case "behind_by > 0 on a CLEAN PR counts as behind" "HOLD: branch behind base" 1 --check
 ship_new r5h; pr_set '.mergeStateStatus="BEHIND"'; touch "$S/update.fail"; ship_case "update-branch failure holds" "HOLD: update-branch failed" 1
+ship_new r5i; touch "$S/update.fail"; ( flock 8; sleep 1.5; echo 1 > "$S/behind" ) 8>"$S/repo/.charles/merge.lock" &
+sleep 0.3; ship_case "waits for another merge in the repo, then sees the base moved" "HOLD: update-branch failed" 1; wait $!
+ship_ok "and does not merge the untested combination" test ! -f "$S/merge.called"
 
 # R6 risky paths
 ship_new r6a; echo '[{"filename":"docs/specs/p.md"},{"filename":"src/auth/login.ts"}]' > "$S/files.json"; ship_case "auth path holds" "HOLD: risky path: src/auth/login.ts" 1
@@ -8609,8 +8625,10 @@ wn_has "a live ship.sh is waited for" "ship.sh is already on it (pid $$" "wait f
 wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED SUCCESS)]"; wn_has "a live ship.sh is waited for once the checks passed" "checks passed" "ship.sh is already" "$wn_lock"
 [[ "$wc_out" != *"scripts/ship.sh"* ]]; wc_t "next: and no second ship.sh after they passed" $?
 wn_pr OPEN "$(wc_head)" "[$(wn_check build IN_PROGRESS)]"; mv "$wn_lock" "$W/proj/.charles/ship-8.lock"
-wn_has "another pull request's live ship.sh goes first" "ship.sh is merging #8 in this repo" "scripts/ship.sh $W/proj 7 --run r1" "--check" "then without --check"
-[[ "$wc_out" != *"--timeout 5400"* ]]; wc_t "next: and this one does not merge yet" $?
+wn_has "another pull request's live ship.sh does not hold this one up" "scripts/ship.sh $W/proj 7 --run r1" "--timeout 5400"
+wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED SUCCESS)]"; wn_has "nor once the checks passed" "scripts/ship.sh $W/proj 7 --run r1"
+[[ "$wc_out" != *"--check"* ]]; wc_t "next: and it is the merge, not a check" $?
+wn_pr OPEN "$(wc_head)" "[$(wn_check build IN_PROGRESS)]"
 rm "$W/proj/.charles/ship-8.lock"; echo 0 > "$wn_lock"; wn_has "pid 0 is no lock" "scripts/ship.sh $W/proj 7" "--timeout 5400"
 bash -c 'echo $$' > "$wn_lock"; wn_has "a dead lock pid is no lock" "scripts/ship.sh $W/proj 7" "--timeout 5400"
 echo junk > "$wn_lock"; wn_has "an unreadable lock pid is no lock" "scripts/ship.sh $W/proj 7" "--timeout 5400"
