@@ -36,6 +36,11 @@ QUIET = {"warcamp", "warcamp.sh", "tlog", "j5", "wiki", "gh"}  # their arguments
 CSTACK = {n for n in os.listdir(SCRIPTS) if n.endswith(".sh")} - {"green.sh", "selftest.sh"} | {"codex-run", "warcamp"}  # its PATH links
 AGENTS = {p + a for p in ("", "cstack:") for a in ("claude-checker", "claude-reviewer", "claude-explorer")}
 IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
+MEMORY = re.compile(re.escape(os.path.expanduser("~/.claude/projects/")) + r"[^/]+/memory(/|$)")
+# programs that run the program after them -> their flags that take a value
+WRAPPERS = {"env": ("-u", "-C"), "timeout": ("-k", "-s"), "nice": ("-n",), "time": (), "nohup": (), "command": (),
+            "sudo": ("-u", "-g"), "setsid": (), "sccache": (), "heavy-line": (), "systemd-run": ("-p", "-u", "-E"),
+            "xargs": ("-n", "-P", "-I", "-L", "-d", "-s", "-a")}
 LEAD = {"{", "}", "!", "if", "then", "elif", "else", "do", "while", "until", "done", "fi", "esac"}
 ASSIGN = re.compile(r"([A-Za-z_]\w*)\+?=(.*)", re.S)
 REDIRECT = re.compile(r"&>>|&>|<<<|<<-|<<|>>|>&|<&|>\||<>|>|<")
@@ -178,7 +183,8 @@ def resolve(path, cwd):
         path = os.path.expanduser(path)
     if not path or path.startswith("$") or (cwd is None and not os.path.isabs(path)):
         return None
-    return os.path.realpath(os.path.join(cwd or "/", path))
+    path = os.path.normpath(os.path.join(cwd or "/", path))
+    return path if MEMORY.match(path) else os.path.realpath(path)  # a memory folder may be a link
 
 
 def checkout(path):
@@ -205,7 +211,8 @@ def writable(path):
     if path is None or path.startswith("/dev/"):
         return True
     root = checkout(path)
-    return own(path, root) if root else path == "/tmp" or path.startswith("/tmp/")
+    # scratch folders (/tmp, /data/tmp) and the chat's own memory, where handoffs go
+    return own(path, root) if root else "tmp" in path.split("/") or bool(MEMORY.match(path))
 
 
 # ---- judging ------------------------------------------------------------------------------------------
@@ -347,32 +354,35 @@ class Judge:
         while words and words[0] in LEAD:
             del words[0]
         if words and words[0] in ("for", "case", "select", "function"):
+            if words[2:3] == ["in"] and words[3:]:
+                self.vars[words[1]] = self.expand(words[3])  # the first round stands for all
             return self.subshells(subs)
         if words and words[0] in ("export", "local", "declare", "readonly"):
             del words[0]
         while words and self.assign(words[0]):
             del words[0]
-        # prefixes: the program is what they run
+        # wrappers: the program is what they run
         while words:
-            name = os.path.basename(words[0])
-            if name not in ("env", "timeout", "time", "nohup", "nice", "command"):
+            first = self.expand(words[0])
+            if words[0].startswith("$") and " " in first and "$()" not in first:
+                words[:1] = first.split()  # B="timeout 9 bun"; $B test
+            name = os.path.basename(self.expand(words[0]))
+            if name not in WRAPPERS:
                 break
             if name == "command" and words[1:2] and words[1] in ("-v", "-V"):
                 words = []
                 break
             del words[0]
-            takes = {"env": ("-u", "-C"), "timeout": ("-k", "-s"), "nice": ("-n",)}.get(name, ())
             while words and (words[0].startswith("-") or name == "env" and self.assign(words[0])):
-                del words[:2 if words[0] in takes else 1]
+                del words[:2 if words[0] in WRAPPERS[name] else 1]
             if name == "timeout":
                 del words[:1]  # the duration
-        prog, args = "", []
+            if name == "xargs":
+                words.append(".")  # its paths come from the pipe: taken as the current folder
+        prog, args, path = "", [], None
         if words:
-            first = self.expand(words[0])
-            if words[0].startswith("$") and " " in first and "$()" not in first:
-                words[:1], first = first.split()[1:], first.split()[0]
-                words.insert(0, first)
-            prog, args = os.path.basename(first), [self.expand(a) for a in words[1:]]
+            path = self.expand(words[0])
+            prog, args = os.path.basename(path), [self.expand(a) for a in words[1:]]
         shown = " ".join([prog] + args)
         script = None
         if prog in ("bash", "sh", "zsh"):
@@ -396,6 +406,8 @@ class Judge:
         if not self.background and (prog == "sleep" or any(a.split("=")[0] == "--watch" for a in args)
                                     or gh[:2] == ["run", "watch"]):
             self.refuse("wait", shown)
+        elif "/" in (path or "") and prog not in CSTACK and not readable(resolve(path, self.cwd)):
+            self.refuse("run", shown)  # a project's own script, run by its path
         if prog in REFUSED:
             self.refuse(REFUSED[prog], shown)
         if prog == "lg" and args[:1] == ["run"]:

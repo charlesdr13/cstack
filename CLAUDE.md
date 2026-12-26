@@ -33,7 +33,8 @@ Any behaviour change bumps all three, to the same value:
 
 Every script in `hooks/` writes JSON to stdout and exits 0. Silence plus exit 0
 means allow. `jq` missing makes a hook allow everything silently; keep the `command -v jq` guard.
-Remaining hooks: `link-dispatcher.sh` (SessionStart), `warn-open-runs.sh` (Stop) and
+Remaining hooks: `link-dispatcher.sh` (SessionStart), `warn-open-runs.sh` (Stop),
+`captain-block.sh` (PreToolUse, a Code13 commander's chat only) and
 the `claude-lane-*` / `claude-review-box.sh` lane hooks. Fallback order: luna/terra
 to grok, grok to luna; deepseek only when chosen explicitly.
 

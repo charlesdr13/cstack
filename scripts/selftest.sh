@@ -3331,6 +3331,9 @@ cb_no "$CB_CHECK" $'python3 - <<\'E\'\nprint(1)\nE'
 cb_no "$CB_CHECK" 'bash -c "bunx tsc"'
 cb_no "$CB_CHECK" 'bash ./deploy.sh'
 cb_no "$CB_CHECK" 'x=$(node -v)'
+cb_no "$CB_CHECK" './scripts/fresh.sh cargo'
+cb_no "$CB_CHECK" 'B="timeout 40 agent-browser"; $B open x'
+cb_no "$CB_CHECK" 'systemd-run --user --scope -p MemoryMax=8G cargo build'
 cb_no "$CB_CHECK" 'echo "at `pytest -q`"'
 cb_yes 'bash ~/.local/bin/codex-run --help'
 cb_yes 'bash "$S/run-state.sh" phase /tmp/x review "bun test; sleep 3"'
@@ -3351,6 +3354,8 @@ cb_no "$CB_CHECK" 'grep -rn foo'
 cb_no "$CB_CHECK" 'find . -name "*.ts"'
 cb_no "$CB_CHECK" "W=$CBR; cd /tmp; head -n 5 \$W/src/a.ts"
 cb_no "$CB_CHECK" "cd /tmp && cd $CBR && wc -l < src/a.ts"
+cb_no "$CB_CHECK" 'for f in src/a.ts src/b.ts; do cat "$f"; done'
+cb_no "$CB_CHECK" 'git ls-files | xargs -n 5 cat'
 cb_no "$CB_CHECK" 'git grep foo'
 cb_no "$CB_CHECK" 'git -C /tmp blame a'
 cb_no "$CB_CHECK" 'git log -p -3'
@@ -3363,6 +3368,7 @@ cb_yes 'git diff --stat; git show --name-only HEAD; git diff --quiet; (cd /tmp &
 # 5 changing files
 cb_no "$CB_Q" 'sed -i s/a/b/ src/a.ts'
 cb_no "$CB_Q" 'echo x > src/a.ts'
+cb_no "$CB_Q" 'echo x > ~/.claude/settings.json'
 cb_no "$CB_Q" 'echo x >> /nonexistent/a'
 cb_no "$CB_Q" 'echo x | tee -a src/a.ts'
 cb_no "$CB_Q" 'cp /tmp/x src/a.ts'
@@ -3391,6 +3397,9 @@ cb_deny "Edit of code" "$CB_Q" cap Edit "$(cb_path file_path "$CBR/src/a.ts")"
 cb_deny "Write outside /tmp" "$CB_Q" cap Write "$(cb_path file_path /nonexistent/x)"
 cb_silent "Write of a plan" cap Write "$(cb_path file_path "$CBR/docs/specs/x.md")"
 cb_silent "Write of a /tmp file" cap Write "$(cb_path file_path /tmp/x)"
+cb_silent "Write of a scratch file" cap Write "$(cb_path file_path /nonexistent/tmp/x)"
+mkdir -p "$CB/user/.claude/projects/p"; ln -s "$CBR" "$CB/user/.claude/projects/p/memory"
+HOME="$CB/user" cb_silent "Write of a handoff, memory being a link" cap Write "$(cb_path file_path "$CB/user/.claude/projects/p/memory/handoffs/x.md")"
 cb_deny "NotebookEdit of code" "$CB_Q" cap NotebookEdit "$(cb_path notebook_path "$CBR/src/a.ipynb")"
 cb_deny "Agent that builds" "$CB_CHECK" cap Agent '{"subagent_type":"cstack:claude-implementer"}'
 cb_deny "Task with no type" "$CB_CHECK" cap Task '{}'
@@ -8761,7 +8770,7 @@ wc_t "rules prints this install's commander rules under their version and hash" 
 # captain block R2: nothing the rules or `warcamp next` tell a captain to run is refused
 cb_passes() { # LABEL, one command per line on stdin
   wc_out="$(sed 's/<[^<>]*>/word/g' | jq -Rc '{tool:"Bash",input:{command:.},cwd:"/tmp",background:true}' | python3 -I "$WN_ROOT/scripts/warcamp-block.py" --replay 2>&1)"; wc_rc=$?
-  [ "$wc_rc" -eq 0 ] && [ -n "$wc_out" ] && ! grep -qv '^ok' <<<"$wc_out"; wc_t "$1" $?
+  [ "$wc_rc" -eq 0 ] && [ -n "$wc_out" ] && ! grep -qv '^pass' <<<"$wc_out"; wc_t "$1" $?
 }
 cb_passes "captain block passes every command in the commander rules" < <(grep -o '`[^`]*`' "$WN_ROOT/rules/commander.md" | tr -d '`')
 : > "$WC/next-lines"
