@@ -13,6 +13,7 @@ unset CLAUDE_CODE_ENTRYPOINT CLAUDE_AGENT_SDK_VERSION MCP_CONNECTION_NONBLOCKING
 BOX="$(mktemp -d)"; trap 'rm -rf "$BOX"' EXIT
 # no test reaches the real ~/.warcamp, also not through the hand-out pass other commands start
 export WARCAMP_HOME="$BOX/warcamp-home"
+export WARCAMP_C13_DB="$BOX/no-c13.sqlite"
 pass=0; fail=0
 mkdir -p "$BOX/plain"
 # Keep every test off the real grok CLI: luna/terra now fall back to it. Tests that
@@ -453,19 +454,20 @@ case "$PWD" in
   */claude-beta) printf 'beta merged\n' > beta ;;
   *) exit 1 ;;
 esac
-printf '%s\n' "$*" > "${CLAUDE_ARGV_DIR:?}/${PWD##*/}"
+printf '%s\n' "captain=${T3CODE_THREAD_ID+yes}" "$*" > "${CLAUDE_ARGV_DIR:?}/${PWD##*/}"
 EOF2
 chmod +x "$PD/bin/claude"
 : > "$PD/claude-returns"
 mkdir -p "$PD/claude-argv"
-claude_out="$(PATH="$PD/bin:$PATH" CLAUDE_ARGV_DIR="$PD/claude-argv" CHARLES_PARALLEL_MIN_CHUNKS=2 CHARLES_DEFAULT_ENGINE=claude CHARLES_RETURN_RECORD="$PD/claude-returns" CHARLES_STATE_DIR="$PD/state" bash "$PARALLEL" "$PD/claude-repo" "$PD/spec.json" 2>&1)"; claude_rc=$?
+claude_out="$(T3CODE_THREAD_ID=cap-1 PATH="$PD/bin:$PATH" CLAUDE_ARGV_DIR="$PD/claude-argv" CHARLES_PARALLEL_MIN_CHUNKS=2 CHARLES_DEFAULT_ENGINE=claude CHARLES_RETURN_RECORD="$PD/claude-returns" CHARLES_STATE_DIR="$PD/state" bash "$PARALLEL" "$PD/claude-repo" "$PD/spec.json" 2>&1)"; claude_rc=$?
 claude_log="$PD/claude-repo/.charles/dispatches.jsonl"
 if [ "$claude_rc" -eq 0 ] && [ "$(cat "$PD/claude-repo/alpha")" = "alpha merged" ] \
   && [ "$(cat "$PD/claude-repo/beta")" = "beta merged" ] \
   && [ "$(jq -r 'select(.event == "start" and .engine == "claude") | .run' "$claude_log" | sort -u | wc -l)" -eq 2 ] \
   && [ "$(jq -sc '[.[] | select(.event == "end" and .engine == "claude" and .rc == 0) | .run] | group_by(.) | map(length)' "$claude_log")" = "[1,1]" ] \
   && grep -q -- '--agent cstack:claude-implementer' "$PD/claude-argv/claude-alpha" \
-  && grep -q "charles-dir: $PD/claude-alpha" "$PD/claude-argv/claude-alpha"; then
+  && grep -q "charles-dir: $PD/claude-alpha" "$PD/claude-argv/claude-alpha" \
+  && grep -qx 'captain=' "$PD/claude-argv/claude-alpha"; then # or the captain's block judges the builder
   echo "  PASS  engine=claude: two chunks run headless, land, merge and close their receipts"; pass=$((pass+1))
 else
   echo "  FAIL  engine=claude must land two chunks with start+end receipts (rc=$claude_rc): $claude_out"; fail=$((fail+1))
@@ -3261,6 +3263,221 @@ else
   echo "  FAIL  receipt hook deleted a marked dir outside the temp root"; fail=$((fail+1))
 fi
 rm -f "$CL/repo/.charles-review-box"
+
+# --- captain block (cb_): the hook itself, a made-up C13 chat database, temp WARCAMP_HOME ------------
+cb_root="$(cd "$(dirname "$0")/.." && pwd)"; CB="$BOX/cb"; CBR="$CB/repo"; CBH="$CB/home"
+mkdir -p "$CBR/docs/specs" "$CBR/src" "$CB/other" "$CBH/proj"
+git -C "$CBR" init -q; printf '%s\n' "$CBR" > "$CBH/proj/path"
+python3 -I - "$CB/db" "$CBR" "$CB/other" <<'PY'
+import json, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("create table orchestration_v2_projection_threads (thread_id text, project_id text, payload_json text)")
+db.execute("create table projection_projects (project_id text, workspace_root text)")
+db.executemany("insert into projection_projects values (?, ?)", [("p", sys.argv[2]), ("o", sys.argv[3])])
+for thread, project, persona in (("cap", "p", "commander"), ("sailor", "p", "soldier"), ("elsewhere", "o", "commander")):
+    db.execute("insert into orchestration_v2_projection_threads values (?, ?, ?)",
+               (thread, project, json.dumps({"agentPersonaAssignment": {"personaId": persona}})))
+db.commit()
+PY
+cb_w() { WARCAMP_HOME="$CBH" bash "$cb_root/scripts/warcamp.sh" "$@"; }
+cb_hook() { # cb_hook THREAD TOOL INPUT_JSON [AGENT_ID [DB]] -> the hook's output
+  # a here-string, not a pipe: the hook may exit without reading
+  T3CODE_THREAD_ID="$1" WARCAMP_HOME="$CBH" WARCAMP_C13_DB="${5:-$CB/db}" bash "$cb_root/hooks/captain-block.sh" \
+    <<<"$(jq -nc --arg t "$2" --argjson i "$3" --arg d "$CBR" --arg a "${4:-}" \
+      '{tool_name:$t,tool_input:$i,cwd:$d} + (if $a == "" then {} else {agent_id:$a} end)')"
+}
+cb_t() { # cb_t NAME RC
+  if [ "$2" -eq 0 ]; then echo "  PASS  captain block: $1"; pass=$((pass+1))
+  else echo "  FAIL  captain block: $1"; echo "        ${cb_out:-}"; fail=$((fail+1)); fi
+}
+cb_silent() { cb_out="$(cb_hook "${@:2}")" && [ -z "$cb_out" ]; cb_t "$1" $?; }
+cb_deny() { # cb_deny NAME WAY THREAD TOOL INPUT_JSON
+  cb_out="$(cb_hook "${@:3}")"
+  jq -e --arg w "$2" '.hookSpecificOutput | .hookEventName == "PreToolUse" and .permissionDecision == "deny"
+    and (.permissionDecisionReason | contains($w) and (contains("\n") | not))' <<<"$cb_out" >/dev/null 2>&1; cb_t "$1" $?
+}
+cb_cmd() { jq -nc --arg c "$1" '{command:$c}'; }
+cb_no() { cb_deny "refused: $2" "$1" cap Bash "$(cb_cmd "$2")"; }
+# a crash is silent too, so a pass is proven by the refusal of a wait added after it
+cb_yes() {
+  cb_silent "passes: $1" cap Bash "$(cb_cmd "$1")"
+  cb_deny "judged to its end: $1" '`sleep 1` refused' cap Bash "$(cb_cmd "$1"$'\nsleep 1')"
+}
+CB_BG="background"; CB_CHECK="cstack:claude-checker"; CB_Q="warcamp queue"; CB_PUSH="warcamp push"
+
+cb_silent "never switched on" cap Bash "$(cb_cmd 'sleep 1')"
+cb_deny "warcamp block is refused while never switched on" "$CB_PUSH" cap Bash "$(cb_cmd 'warcamp block proj off')"
+cb_out="$(cb_w block proj on)" && [ "$(cat "$CBH/proj/captain-block")" = on ]; cb_t "warcamp block on" $?
+cb_out="$(cb_w show)" && grep -q '^proj .*captain block on' <<<"$cb_out"; cb_t "show prints it when on" $?
+cb_out="$(cb_w block nope on 2>&1)"; [ $? -ne 0 ] && [ ! -e "$CBH/nope" ]; cb_t "unknown project cannot be switched" $?
+cb_deny "switched on, a captain's sleep is refused" "$CB_BG" cap Bash "$(cb_cmd 'sleep 1')"
+cb_silent "a helper's call" cap Bash "$(cb_cmd 'sleep 1')" agent-1
+cb_silent "a chat that is not a captain" sailor Bash "$(cb_cmd 'sleep 1')"
+cb_silent "a chat the database does not know" nobody Bash "$(cb_cmd 'sleep 1')"
+cb_silent "a captain of an unknown project" elsewhere Bash "$(cb_cmd 'sleep 1')"
+cb_silent "no database" cap Bash "$(cb_cmd 'sleep 1')" "" "$CB/no-db"
+cb_silent "no chat id" "" Bash "$(cb_cmd 'sleep 1')"
+cb_out="$(cd "$CB" && env -u T3CODE_THREAD_ID bash -u "$cb_root/hooks/captain-block.sh" </dev/null 2>&1)" && [ -z "$cb_out" ]; cb_t "chat id unset under set -u" $?
+[ ! -e "$CB/no-db" ]; cb_t "a missing database is not created" $?
+
+# 1 waiting
+cb_no "$CB_BG" 'echo a && sleep 30'
+cb_no "$CB_BG" 'gh pr checks 1 --watch'
+cb_no "$CB_BG" 'gh run watch 123'
+cb_silent "passes: a background sleep" cap Bash '{"command":"sleep 30","run_in_background":true}'
+cb_silent "passes: a Monitor wait" cap Monitor "$(cb_cmd 'until gh run view 1; do sleep 30; done')"
+cb_yes 'echo "sleep 30; cargo test" # sleep 1'
+# 2 building, testing, own programs
+cb_no "$CB_CHECK" 'cargo test --workspace'
+cb_no "$CB_CHECK" $'cd src\nW=1 env -u X timeout 200 nice -n 5 nohup time command bun test 2>&1 | tail -3'
+cb_no "$CB_CHECK" 'for f in a b; do python3 -I x.py "$f"; done'
+cb_no "$CB_CHECK" 'if true; then { npm run x; }; fi'
+cb_no "$CB_CHECK" $'python3 - <<\'E\'\nprint(1)\nE'
+cb_no "$CB_CHECK" 'bash -c "bunx tsc"'
+cb_no "$CB_CHECK" 'bash ./deploy.sh'
+cb_no "$CB_CHECK" 'x=$(node -v)'
+cb_no "$CB_CHECK" './scripts/fresh.sh cargo'
+cb_no "$CB_CHECK" 'B="timeout 40 agent-browser"; $B open x'
+cb_no "$CB_CHECK" 'systemd-run --user --scope -p MemoryMax=8G cargo build'
+cb_no "$CB_CHECK" 'echo "at `pytest -q`"'
+cb_yes 'bash ~/.local/bin/codex-run --help'
+cb_yes 'bash "$S/run-state.sh" phase /tmp/x review "bun test; sleep 3"'
+cb_yes 'S="$(dirname "$(readlink -f "$(command -v warcamp)")")"; bash $S/ship.sh /tmp/x 4 --commander "$(node -v)"'
+cb_yes 'warcamp golive /tmp/x --deploy "cd front && wrangler deploy"; tlog done x --note "$(cargo test)"'
+cb_yes $'cat > /tmp/plan.md <<\'E\'\nsleep 3; cargo test\n$(node -v)\nE\necho done'
+# nothing can follow what cannot be parsed
+cb_silent "passes: an unclosed quote" cap Bash "$(cb_cmd 'echo "unclosed; cargo test')"
+cb_no "$CB_CHECK" 'bash -o pipefail -c "cargo test"'
+cb_no "$CB_CHECK" 'bash -euo pipefail ./deploy.sh'
+cb_yes 'bash -o pipefail -c "gh pr view 4"; bash -eo pipefail -c "true"'
+# a variable that contains itself is unknown, and no command keeps the judge busy
+for c in 'B="timeout 9 $B"; $B true' 'RUN="env $RUN"; $RUN x' 'A="env $B"; B="env $A"; $A x' \
+    "A='\$B x'; B='env \$A'; A='env \$B'; \$A y" 'for B in "env $B"; do $B x; done' \
+    "A='bash -c \"\$B\"; bash -c \"\$B\"'; B='bash -c \"\$A\"; bash -c \"\$A\"'; bash -c \"\$A\"" \
+    "A=xxxxxxxxxx$(printf '; A="$A$A$A$A$A$A$A$A"%.0s' {1..12}); true \$A" \
+    "A=/a/a/a/a; A=$(printf '$A%.0s' {1..8}); A=$(printf '$A%.0s' {1..8}); A=$(printf '$A%.0s' {1..8}); cat $(printf '$A%.0s' {1..1000})" \
+    'A='\''env $B'\''; B='\''env $C'\''; C='\''$A'\''; $A x' \
+    'A='\''env $B x'\''; B='\''env $C y'\''; C='\''env $A z'\''; $A x' \
+    'A='\''bash -c "$B"; bash -c "$B"'\''; B='\''bash -c "$C"; bash -c "$C"'\''; C='\''bash -c "$A"; bash -c "$A"'\''; bash -c "$A"'; do
+  cb_out="$(jq -nc --arg c "$c" '{tool:"Bash",input:$c,cwd:"/tmp"}' | timeout 1 python3 -I "$cb_root/scripts/warcamp-block.py" --replay)" \
+    && [ "$cb_out" = pass ]; cb_t "ends at once: ${c:0:60}" $?
+done
+# 3 live servers
+cb_no "$CB_CHECK" 'ssh host uptime'
+cb_no "$CB_CHECK" 'lg run --env prod -- env'
+cb_no "$CB_CHECK" '(curl -s https://x) & wait'
+cb_yes 'lg whoami; command -v wrangler'
+# 4 reading code
+cb_no "$CB_CHECK" 'cat src/a.ts'
+cb_no "$CB_CHECK" "sed -n 1,80p $CBR/src/a.ts"
+cb_no "$CB_CHECK" 'rg -n foo'
+cb_no "$CB_CHECK" 'grep -rn foo'
+cb_no "$CB_CHECK" 'find . -name "*.ts"'
+cb_no "$CB_CHECK" "W=$CBR; cd /tmp; head -n 5 \$W/src/a.ts"
+cb_no "$CB_CHECK" "cd /tmp && cd $CBR && wc -l < src/a.ts"
+cb_no "$CB_CHECK" 'for f in src/a.ts src/b.ts; do cat "$f"; done'
+cb_no "$CB_CHECK" 'git ls-files | xargs -n 5 cat'
+cb_no "$CB_CHECK" 'git ls-files | xargs -I{} cat {}'
+cb_no "$CB_CHECK" 'git ls-files | xargs -0 -I {} cat {}'
+cb_no "$CB_CHECK" 'git ls-files | xargs -0I {} cat {}'
+cb_no "$CB_CHECK" 'git ls-files | xargs --replace cat {}'
+cb_yes 'ls /tmp | xargs -I{} cat /tmp/{}; ls /tmp | xargs -i cat /tmp/{}; ls /tmp | xargs --replace={} cat /tmp/{}'
+cb_yes 'ls /tmp | xargs -I{} cp /tmp/{} /tmp/out; ls /tmp | xargs -rI {} cat /tmp/{}'
+cb_yes 'gh pr view 1 | jq --indent 2 .body | grep --after-context 3 foo'
+cb_yes 'grep -rn foo --include "*.md" docs/specs; grep --exclude-dir node_modules --regexp x docs/specs/a.md'
+cb_yes 'rg --type-not js --max-depth 2 --color never foo docs/specs; rg --iglob "*.md" --sort path foo docs/specs'
+cb_yes 'ls | head --lines 3 | tail --max-unchanged-stats 1 | diff --label a --label b /tmp/x -'
+cb_no "$CB_CHECK" 'grep --color foo src/a.ts'
+cb_no "$CB_CHECK" 'diff --from-file src/a.ts /tmp/x'
+cb_yes 'git show -s HEAD; git show --no-patch --format=%H HEAD'
+cb_no "$CB_CHECK" 'true "$(cargo test)"'
+cb_yes 'true "$((SECONDS/60)) min"; true "$((n > 3))"'
+cb_no "$CB_CHECK" 'echo "$(( $(cargo test | wc -l) + 1 ))"'
+cb_no "$CB_CHECK" 'echo $(( $(cargo test | wc -l) + 1 ))'
+cb_no "$CB_CHECK" 'echo "$(( `cargo test | wc -l` + 1 ))"'
+cb_no "$CB_CHECK" 'echo $(( `cargo test | wc -l` + 1 ))'
+cb_no "$CB_CHECK" '(( $(cargo test | wc -l) > 0 ))'
+cb_no "$CB_CHECK" 'echo $(( $((cargo test) | wc -l) + 1 ))'
+cb_no "$CB_CHECK" 'out="$((cargo test) 2>&1 | tail -5)"; true'
+cb_no "$CB_CHECK" '((cargo test) 2>&1 | tail -5)'
+cb_yes 'echo "$(( (n+1) * 2 ))" $(( (n+1) * 2 )); (( n > 3 )) && echo x'
+cb_no "$CB_CHECK" 'git show -s HEAD:scripts/ship.sh'
+cb_no "$CB_CHECK" 'git show --stat HEAD:scripts/ship.sh'
+cb_yes 'git show -s --format=%h:%s HEAD'
+cb_yes "sed --expression 's/a/b/' /tmp/x; sed --file /tmp/s.sed /tmp/x; sed --line-length 9 p /tmp/x; sed -i --expression s/a/b/ /tmp/x"
+cb_yes "awk --file /tmp/p.awk /tmp/x; awk --assign a=1 --field-separator : '{print}' /tmp/x"
+cb_no "$CB_CHECK" 'sed --file /tmp/s.sed src/a.ts'
+cb_no "$CB_CHECK" 'awk --file /tmp/p.awk src/a.ts'
+cb_yes "cat src$(printf '/.%.0s' {1..6000})/a.ts"  # a path past the size limit is unknown
+cb_no "$CB_CHECK" 'git grep foo'
+cb_no "$CB_CHECK" 'git -C /tmp blame a'
+cb_no "$CB_CHECK" 'git log -p -3'
+cb_no "$CB_CHECK" 'gh pr diff 4'
+cb_no "$CB_CHECK" 'git diff origin/main'
+cb_no "$CB_CHECK" 'git show HEAD'
+cb_yes 'cat README.md CLAUDE.md docs/specs/x.md .charles/runs/r/RUN.md shot.png'
+cb_yes 'cat /etc/hostname; head -40 /tmp/x.log; git log --oneline | grep fix; gh pr view 1 | tail -n 5'
+cb_yes 'git diff --stat; git show --name-only HEAD; git diff --quiet; (cd /tmp && cat x); grep -rn a docs/specs'
+# 5 changing files
+cb_no "$CB_Q" 'sed -i s/a/b/ src/a.ts'
+cb_no "$CB_Q" 'echo x > src/a.ts'
+cb_no "$CB_Q" 'echo x > ~/.claude/settings.json'
+cb_no "$CB_Q" 'echo x >> /nonexistent/a'
+cb_no "$CB_Q" 'echo x | tee -a src/a.ts'
+cb_no "$CB_Q" 'cp /tmp/x src/a.ts'
+cb_no "$CB_Q" 'rm -f src/a.ts'
+cb_no "$CB_Q" 'mkdir -p src/new'
+cb_no "$CB_Q" 'mv src/a.ts /tmp/a.ts'
+cb_no "$CB_Q" 'git apply /tmp/x.patch'
+cb_yes 'echo x > /tmp/x 2>&1; ls >/dev/null 2>/tmp/e; cp src/a.ts /tmp/a; echo y >> .charles/notes; touch docs/specs/x.md; mkdir -p /tmp/a/b; [[ b > a ]] && git apply --check /tmp/p'
+# 6 going around the crew's scripts
+cb_no "$CB_PUSH" 'git -C /tmp/x push -q origin HEAD'
+cb_no "$CB_PUSH" 'gh pr merge 4 --squash'
+cb_no "$CB_PUSH" 'gh -R o/r pr create --fill'
+cb_no "$CB_PUSH" 'bash "$S/warcamp.sh" block proj off'
+cb_no 'pr merge`' 'gh -R an-owner-with-a-long-name/a-repository-with-a-very-long-name-that-goes-on-and-on pr merge'
+cb_no "$CB_PUSH" 'gh pr --repo o/r merge 4'
+cb_no "$CB_PUSH" 'gh pr --repo o/r create --fill'
+cb_no "$CB_BG" 'gh run --repo o/r watch 1'
+cb_yes 'git commit -qm "git push later"; gh pr view 4; warcamp push /tmp/x --title T --body-file /tmp/b'
+
+# R3: the other tools
+cb_path() { jq -nc --arg k "$1" --arg v "$2" '{($k):$v}'; }
+cb_deny "Read of code" "$CB_CHECK" cap Read "$(cb_path file_path "$CBR/src/a.ts")"
+cb_silent "Read of an own file" cap Read "$(cb_path file_path "$CBR/docs/specs/x.md")"
+cb_silent "Read outside a checkout" cap Read "$(cb_path file_path /etc/hostname)"
+cb_deny "Grep of the checkout" "$CB_CHECK" cap Grep '{"pattern":"a"}'
+cb_silent "Grep of the plans" cap Grep '{"pattern":"a","path":"docs/specs"}'
+cb_deny "Glob of code" "$CB_CHECK" cap Glob '{"pattern":"**/*.ts"}'
+cb_silent "Glob of the plans by pattern" cap Glob '{"pattern":"docs/specs/**/*.md"}'
+cb_silent "Glob of the plans under a path" cap Glob '{"pattern":"specs/**/*.md","path":"docs"}'
+cb_deny "Glob of code by pattern" "$CB_CHECK" cap Glob '{"pattern":"src/**/*.ts"}'
+cb_silent "Glob of images" cap Glob "$(cb_path pattern "$CBR/shots/*.png")"
+cb_deny "Edit of code" "$CB_Q" cap Edit "$(cb_path file_path "$CBR/src/a.ts")"
+cb_deny "Write outside /tmp" "$CB_Q" cap Write "$(cb_path file_path /nonexistent/x)"
+cb_silent "Write of a plan" cap Write "$(cb_path file_path "$CBR/docs/specs/x.md")"
+cb_silent "Write of a /tmp file" cap Write "$(cb_path file_path /tmp/x)"
+cb_silent "Write of a scratch file" cap Write "$(cb_path file_path /nonexistent/tmp/x)"
+mkdir -p "$CB/user/.claude/projects/p"; ln -s "$CBR" "$CB/user/.claude/projects/p/memory"
+HOME="$CB/user" cb_silent "Write of a handoff, memory being a link" cap Write "$(cb_path file_path "$CB/user/.claude/projects/p/memory/handoffs/x.md")"
+mkdir -p "$CB/user2/.claude/projects/p/memory"; git -C "$CB/user2/.claude" init -q
+cb_h="$(cb_path file_path "$CB/user2/.claude/projects/p/memory/handoffs/x.md")"
+HOME="$CB/user2" cb_silent "Write of a handoff, ~/.claude being a repo" cap Write "$cb_h"
+HOME="$CB/user2" cb_silent "Read of a handoff, ~/.claude being a repo" cap Read "$cb_h"
+cb_deny "NotebookEdit of code" "$CB_Q" cap NotebookEdit "$(cb_path notebook_path "$CBR/src/a.ipynb")"
+cb_deny "Agent that builds" "$CB_CHECK" cap Agent '{"subagent_type":"cstack:claude-implementer"}'
+cb_deny "Task with no type" "$CB_CHECK" cap Task '{}'
+for a in checker reviewer explorer; do cb_silent "Agent claude-$a" cap Agent "{\"subagent_type\":\"cstack:claude-$a\"}"; done
+
+jq -e '.hooks.PreToolUse | any(.matcher == "Bash|Monitor|Edit|Write|NotebookEdit|Read|Grep|Glob|Agent|Task"
+  and (.hooks[0].command | endswith("/hooks/captain-block.sh")))' "$cb_root/hooks/hooks.json" >/dev/null; cb_t "hooks.json wires it" $?
+cb_out="$(printf '%s\n' '{"tool":"Bash","input":"sleep 2","cwd":"/tmp","background":false}' '{"tool":"Bash","input":{"command":"sleep 2"},"cwd":"/tmp","background":true}' \
+  | WARCAMP_C13_DB="$CB/no-db" python3 -I "$cb_root/scripts/warcamp-block.py" --replay)" \
+  && [[ "$cb_out" == "refuse"$'\t'*"$CB_BG"*$'\n'"pass" ]]; cb_t "--replay needs no database" $?
+cb_out="$(cd "$CB" && WARCAMP_C13_DB="$CB/db" bash "$cb_root/scripts/doctor.sh")"; grep -q 'OK .*chat records' <<<"$cb_out"; cb_t "doctor: records readable" $?
+cb_out="$(cd "$CB" && WARCAMP_C13_DB="$CB/no-db" bash "$cb_root/scripts/doctor.sh")"; grep -q 'WARN .*chat records' <<<"$cb_out"; cb_t "doctor: records unreadable" $?
+cb_w block proj off >/dev/null; cb_silent "switched off again" cap Bash "$(cb_cmd 'sleep 1')"
+cb_out="$(cb_w show)" && ! grep -q 'captain block' <<<"$cb_out"; cb_t "show is quiet when off" $?
 
 # --- receipt hook: PostToolUse writes the end event a spawn cannot write itself
 RECEIPT="$(cd "$(dirname "$0")/.." && pwd)/hooks/claude-lane-receipt.sh"
@@ -8595,7 +8812,7 @@ wn_seen() { # as codex-run logs it: the commit each review started from, where a
   local f="$W/proj/.charles/dispatches.jsonl"
   jq -c --arg h "$(wc_head)" 'if .event == "start" and .lane == "review" then .head //= $h else . end' "$f" > "$W/seen" 2>/dev/null && ! cmp -s "$W/seen" "$f" && cat "$W/seen" > "$f"
 }
-wn_next() { wn_seen; wc_out="$(env WARCAMP_HOME="$W/wh" WARCAMP_GH_TIMEOUT=2 PATH="$W/bin:$PATH" bash "$WCS" next "${1-$W/wt}" 2>&1)"; wc_rc=$?; }
+wn_next() { wn_seen; wc_out="$(env WARCAMP_HOME="$W/wh" WARCAMP_GH_TIMEOUT=2 PATH="$W/bin:$PATH" bash "$WCS" next "${1-$W/wt}" 2>&1)"; wc_rc=$?; grep '^next: ' <<<"$wc_out" >> "$WC/next-lines"; }
 wn_has() { # wn_has LABEL TEXT...: next succeeds and prints every TEXT
   local label="$1" t rc=0; shift; wn_next
   [ "$wc_rc" -eq 0 ] || rc=1; for t in "$@"; do [[ "$wc_out" == *"$t"* ]] || rc=1; done; wc_t "next: $label" "$rc"
@@ -8614,6 +8831,15 @@ wn_ver="$(jq -r .version "$WN_ROOT/.claude-plugin/plugin.json")"; wn_sha="$(sha2
 wc_out="$(bash "$WCS" rules 2>&1)"; wc_rc=$?
 { [ "$wc_rc" -eq 0 ] && [ "$(head -n 1 <<<"$wc_out")" = "Rules $wn_ver $wn_sha" ] && [ "$(tail -n +2 <<<"$wc_out")" = "$(cat "$WN_ROOT/rules/commander.md")" ]; }
 wc_t "rules prints this install's commander rules under their version and hash" $?
+# captain block R2: nothing the rules or `warcamp next` tell a captain to run is refused.
+# Judged in a made-up checkout and in the foreground; only these are meant for the background.
+cb_passes() { # LABEL, one command per line on stdin
+  wc_out="$(sed 's/<[^<>]*>/word/g' | jq -Rc --arg d "$CBR" '{tool:"Bash",input:{command:.},cwd:$d,
+      background:test("^(gh pr checks .*--watch|gh run watch|sleep$)")}' | python3 -I "$WN_ROOT/scripts/warcamp-block.py" --replay 2>&1)"; wc_rc=$?
+  [ "$wc_rc" -eq 0 ] && [ -n "$wc_out" ] && ! grep -qv '^pass' <<<"$wc_out"; wc_t "$1" $?
+}
+cb_passes "captain block passes every command in the commander rules" < <(grep -o '`[^`]*`' "$WN_ROOT/rules/commander.md" | tr -d '`')
+: > "$WC/next-lines"
 mkdir -p "$WC/golive"; cp "$WN_ROOT"/scripts/{warcamp.sh,run-common.sh} "$WC/golive/"
 printf '#!/usr/bin/env bash\nprintf "[%%s]" "$@"; exit 7\n' > "$WC/golive/warcamp-golive.sh"
 wc_out="$(bash "$WC/golive/warcamp.sh" golive /d --deploy 'a b' 2>&1)"; wc_rc=$?
@@ -8710,6 +8936,8 @@ wn_next "$W/proj"; [ "$wc_out" = "$wn_a" ] && [[ "$wc_out" != *idle* ]]; wc_t "n
 [ "$(wn_snap)" = "$wn_before" ]; wc_t "next: writes nothing" $?
 wc_out="$(cd "$W/wt/src" && env PATH="$W/bin:$PATH" bash "$WCS" next 2>&1)"; wc_rc=$?; [ "$wc_out" = "$wn_a" ]; wc_t "next: with no argument, the current folder" $?
 wn_next "$BOX/plain"; [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"not a git repository"* ]]; wc_t "next: outside a repo says so" $?
+# the prose in front of each command goes, so the command itself is judged
+cb_passes "captain block passes every command warcamp next printed" < <(sed 's/^next: //; s/.*own tests: //; s/\(check it\|then\): /; /g' "$WC/next-lines" | sort -u)
 
 # --- hand-out triggers (ho_): a stub warcamp-handout.py that records how it was started -----------
 HO="$BOX/ho"; mkdir -p "$HO/repo"; cp -r "$WN_ROOT/scripts" "$HO/scripts"

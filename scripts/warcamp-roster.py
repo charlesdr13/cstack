@@ -294,7 +294,8 @@ def collect(only):
         except OSError as e:
             problems.append("%s: %s" % (project, e.strerror))
             continue
-        if not soldiers:
+        blocked = maybe(os.path.join(base, "captain-block")).strip() == "on"
+        if not soldiers and not blocked:
             continue
         path, missions = None, []
         try:
@@ -306,6 +307,8 @@ def collect(only):
         except Exception as e:  # one bad project must not hide the others
             problems.append("%s: cannot read its records (%s)" % (project, e))
         entry = {"project": project, "path": path, "soldiers": []}
+        if blocked:
+            entry["captain_block"] = True
         for name in soldiers:
             folder = os.path.join(base, name)
             try:
@@ -334,7 +337,8 @@ def show(args):
         return 0
     lines = []
     for p in out["projects"]:
-        lines.append("%s (%s)" % (p["project"], p["path"] or "no path"))
+        lines.append("%s (%s)%s" % (p["project"], p["path"] or "no path",
+                                    "  captain block on" if p.get("captain_block") else ""))
         for s in p["soldiers"]:
             lines.append("  %s  %s  %d points%s  %s" % (s["name"], s["rank"], s["points"],
                          "  ready for " + s["ready_for"] if s["ready_for"] else "", s["field"] or ""))

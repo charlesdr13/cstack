@@ -1003,7 +1003,8 @@ charles-req: $REQ"; else extra="charles-req: $REQ"; fi
 run_claude_headless() {
   local prompt rc=0
   prompt="$(spawn_claude_lane | sed '1,/^PROMPT:$/d')"
-  (cd "$DIR" && timeout -k 30s "$TIMEOUT" claude -p --agent cstack:claude-implementer \
+  # without the chat id, or the captain's block would judge the builder as the captain
+  (cd "$DIR" && unset T3CODE_THREAD_ID && timeout -k 30s "$TIMEOUT" claude -p --agent cstack:claude-implementer \
     --permission-mode bypassPermissions "$prompt" < /dev/null) || rc=$?
   log_dispatch claude "$rc" "" "" sonnet
   return "$rc"

@@ -59,6 +59,8 @@ have jq && say OK "jq (the hook needs it)" || say FAIL "jq missing — the hook 
 have git && say OK "git (review lane diffs)" || say FAIL "git missing"
 have treehouse && say OK "treehouse (parallel implementers)" || say WARN "treehouse missing — parallel implementers unavailable, serial still fine"
 have python3 && say OK "python3 (selftest)" || say WARN "python3 missing — selftest cannot run"
+why="$(python3 -I "$(dirname "$0")/warcamp-block.py" --records 2>&1)" && say OK "Code13 chat records readable (captain block)" \
+  || say WARN "Code13 chat records unreadable, so the captain block is off: $(tail -n 1 <<<"$why")"
 
 echo
 echo "This repo:"

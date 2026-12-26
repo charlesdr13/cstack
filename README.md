@@ -575,8 +575,10 @@ needing an eye becomes a `BLOCKED-HUMAN` item rather than a guess.
 - **engine=claude lane hooks** (`claude-lane-dispatch.sh`, `claude-review-box.sh`,
   `claude-lane-receipt.sh`) dispatch a `claude-*` subagent through `codex-run`,
   confine the reviewer to its box, and log the receipts.
+- **`PreToolUse` `captain-block.sh`** refuses hands-on work in a Code13 commander's
+  own chat, only for a project switched on with `warcamp block`.
 
-There is no edit gate and no subagent gate: the orchestrator may edit inline and
+Outside that block there is no edit gate and no subagent gate: the orchestrator may edit inline and
 spawn any subagent. Lane receipts are mirrored to the main checkout's
 `.charles/dispatches.jsonl` when a dispatch runs in a linked worktree.
 
@@ -678,6 +680,7 @@ warcamp rules          # rules/commander.md of this install, under its version a
 warcamp golive ...     # put merged code live (warcamp-golive.sh)
 warcamp reflect <project> [<run>]          # learn from what the first review proved
 warcamp reflect --undo <project>/<soldier> # put the last replaced line back
+warcamp block <project> on|off             # stop its commander doing the work itself (off until switched on)
 ```
 
 `queue` takes a JSON list of pieces (`id`, `goal`, `files`, `prove`, `sailor` or `field`, and optional
@@ -696,6 +699,11 @@ first diffs, 3 tries with the old file and 3 with the new, shows the new one fin
 reviews proved, without doing worse on the other missions or raising much more noise. Every try is
 logged in the soldier's `reflections.jsonl`; `--undo` puts the old line back. A reflection that
 failed is tried again only when you name its run.
+
+`block` switches a hook (`hooks/captain-block.sh`) for one project. While on, its commander's own chat is
+refused reading code, building, testing, own programs, live servers, changing files and waiting in the
+foreground; each refusal names the right way, mostly the `cstack:claude-checker` helper. Commands it cannot
+read pass, and helpers, soldiers and other chats are never touched. A commander cannot switch it itself.
 
 `next` reads only the disk and GitHub, so it is right after a commander's memory is gone. A piece is a
 worktree where a soldier lane ran and whose work is not both merged and closed. It says what it cannot read
