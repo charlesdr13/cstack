@@ -417,8 +417,10 @@ def enlist(args):
     known = maybe(os.path.join(base, "path")).strip()
     if known and os.path.realpath(known) != os.path.realpath(main):
         raise Refused("project %s already belongs to %s" % (project, known))
+    # a deckhand a kill left half made, folder but no account, is finished by enlisting it again
+    half = args.deckhand and os.path.isdir(folder)
     for other in folders(HOME) if os.path.isdir(HOME) else []:
-        if os.path.lexists(os.path.join(HOME, other, name)):
+        if os.path.lexists(os.path.join(HOME, other, name)) and not (half and other == project):
             raise Refused("the name %s is already used in project %s" % (name, other))
     try:
         with open(args.agent_file, "rb") as f:
@@ -432,14 +434,14 @@ def enlist(args):
     if not patterns:
         raise Refused("the agent file has no backticked path under ## Yours")
     soldiers = soldiers_of(project) if os.path.isdir(base) else []
-    if len(soldiers) >= 5:
+    if len(soldiers) >= 5 and not args.deckhand:
         raise Refused("%s already has five soldiers or more" % project)
     listed = git(main, "ls-files", "-z")
     if listed is None:
         raise Refused("cannot list the files of %s" % main)
     files = listed.split("\0")[:-1]
     new = matched(patterns, files)
-    for other in soldiers:
+    for other in [] if args.deckhand else soldiers:
         shared = new & matched(yours(maybe(os.path.join(base, other, "agent.md"))), files)
         if new and len(shared) * 10 >= len(new) * 7:
             raise Refused("%d%% of its files are already %s's" % (100 * len(shared) // len(new), other))
@@ -460,7 +462,9 @@ def enlist(args):
             raise Refused("cannot read C13's settings file %s" % SETTINGS)
         if "soldier-" + name in accounts:
             raise Refused("the C13 account soldier-%s already exists" % name)
-        accounts["soldier-" + name] = {"driver": "claudeAgent", "displayName": name, "enabled": True,
+        shown = re.search(r"^Name:[ \t]*([^(\n]*)", body, re.M)
+        shown = shown and shown.group(1).strip() or name
+        accounts["soldier-" + name] = {"driver": "claudeAgent", "displayName": shown, "enabled": True,
                                        "config": {"binaryPath": link}, "environment": []}
         pretty = "\n" in old.strip()
         new_text = json.dumps(data, indent=2 if pretty else None,
@@ -468,16 +472,19 @@ def enlist(args):
         settings = (new_text + ("\n" if old.endswith("\n") else "")).encode()
 
     os.makedirs(base, exist_ok=True)
-    os.mkdir(folder)
+    os.makedirs(folder, exist_ok=bool(half))
     try:
         replace(os.path.join(folder, "agent.md"), agent, 0o644)
-        replace(os.path.join(folder, "rank"), (args.rank + "\n").encode(), 0o644)
-        os.symlink(os.path.expanduser("~/.local/bin/warcamp-claude"), link)
+        if not (half and os.path.isfile(os.path.join(folder, "rank"))):
+            replace(os.path.join(folder, "rank"), (args.rank + "\n").encode(), 0o644)
+        if not (half and os.path.islink(link)):
+            os.symlink(os.path.expanduser("~/.local/bin/warcamp-claude"), link)
         replace(os.path.join(base, "path"), (main + "\n").encode(), 0o644)
         if settings is not None:
             replace(target, settings, mode)  # last: nothing to undo after it
     except BaseException:
-        shutil.rmtree(folder)
+        if not half:
+            shutil.rmtree(folder)
         if not known and os.path.exists(os.path.join(base, "path")):
             os.unlink(os.path.join(base, "path"))
         raise
@@ -513,7 +520,7 @@ def main():
     p.add_argument("name")
     p.add_argument("--agent-file", required=True)
     p.add_argument("--rank", choices=RANKS, default="rookie")
-    p.set_defaults(run=recruit)
+    p.set_defaults(run=recruit, deckhand=False)
     args = top.parse_args()
     return args.run(args)
 

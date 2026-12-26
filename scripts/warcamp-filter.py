@@ -153,13 +153,34 @@ def failed_result(result, reason):
     return (json.dumps(result) + "\n").encode()
 
 
+def queued_captain():
+    """The captain of the piece `warcamp handout` last started this soldier on, on this branch, or ""."""
+    branch = git("symbolic-ref", "-q", "--short", "HEAD")
+    captains, piece = {}, None
+    try:
+        with open(os.path.join(CFG["project"], "queue.jsonl"), errors="replace") as f:
+            for line in f:
+                try:
+                    record = json.loads(line)
+                    if record["event"] == "piece":
+                        captains[str(record["id"])] = record["captain"]
+                    elif record["event"] == "start" and (record["sailor"], record["branch"]) == (CFG["name"], branch):
+                        piece = str(record["id"])
+                except (ValueError, KeyError, TypeError, RecursionError):
+                    pass
+    except OSError:
+        pass
+    captain = captains.get(piece)
+    return captain if isinstance(captain, str) and re.fullmatch(r"agent:j5:a2a:[\w.:-]+", captain) else ""
+
+
 def pin_commander(text):
     """Once per worktree, from its first user message; an empty file means nobody."""
     if os.path.exists(os.path.join(STATE, "commander")):
         return
     block = SPAWN.match(text)
     found = block and re.search(r"^captain_participant_id: (\S+)$", block.group(1), re.M)
-    write_file("commander", found.group(1) if found else "")
+    write_file("commander", (found.group(1) if found else "") if block else queued_captain())
 
 
 def user_line(message):

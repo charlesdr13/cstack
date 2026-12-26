@@ -32,9 +32,11 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
 ## Start a mission
 1. Run `wiki` and `wiki search "<topic>"`, read what matches, and check it against the code. Before sending the work, find out from the wiki and the live setup what the change runs behind (a proxy, Cloudflare, Windows), and make one proof command go through the same thing.
 2. `warcamp show <project>` lists the soldiers. Read their agent.md and lessons.md in ~/.warcamp/<project>/<name>/.
-3. Split the work into pieces that share no files, one soldier each, at most 3 in progress over all missions. A mission can start while another runs if they share no files. No soldier fits: ask Charles.
-4. Seat with j5_propose_crew. Seat name: the `Name:` in agent.md. model_selection {instanceId: soldier-<name>, model: claude-sonnet-5-6}. workspace {type: "worktree", base_ref: "main", start_from_origin: true, branch: "s/<name>-<mission>"}. No persona.
-5. Send every piece in the same turn with j5_send_message: goal, files, the facts from the wiki (soldiers cannot read it), the commands that prove it, "read your lessons.md and check each line against your diff before you report", and "run only the tests for what you changed". If `uptime` shows a load above 32, keep to 2 working soldiers.
+3. Split the work into pieces that share no files, along the soldiers' areas, write them as a JSON list and run `warcamp queue <repo dir> --file <file>`:
+   `[{"id": "parser", "goal": "...", "files": ["src/parse/"], "prove": ["cargo test parse"], "brief": "...", "sailor": "rex", "heavy": true},`
+   ` {"id": "parse-screen", "goal": "...", "files": ["app/parse.tsx"], "prove": ["bun test parse"], "field": "React screens", "after": ["parser"]}]`
+4. `id` is new every time. `sailor` names the soldier whose area it is, or leave it out and give `field`. `brief` holds the facts from the wiki (soldiers cannot read it). `after`: pieces that must be merged first. `heavy: true`: a Rust or app build.
+5. The script starts each piece when it can, adds a deckhand when the soldier is busy, and says in `warcamp next` what waits and why. More than 1 piece waiting for your own check stops new starts, so check first. To redo a piece whose soldier stopped: `warcamp queue <repo dir> --drop <id>`, then queue it under a new id. Never write to ~/.warcamp by hand.
 
 ## Check and review
 1. After a soldier's message, call t3_thread_wait on its thread: files land when its turn ends. Read the whole diff and new files once, then run the proof commands. After 3 failed tries, tell Charles.
@@ -55,6 +57,6 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
 4. If it needs a deploy by hand:
    `warcamp golive <checkout on main> --deploy C --check C --undo C --undo-check C [--sql F]`
    The check must exercise what changed, within 60 s. The undo must name the exact version that is live now, and undo-check proves that version exists. List every database file you apply with --sql.
-5. Close the run: `CHARLES_RUN=<id> bash $S/run-state.sh close <wt> "<outcome>"`. Archive the crew with j5_archive_crew.
+5. Close the run: `CHARLES_RUN=<id> bash $S/run-state.sh close <wt> "<outcome>"`. Then archive the soldier's chat with t3_thread_organize (a crew you seated yourself: j5_archive_crew).
    Then start `warcamp reflect <project> <run>` in the background and go on with the next mission; it never blocks one. When it ends, report what was kept, with the scores, and any idea for an automatic check.
 6. Report: what changed, the merge commit, the live check, the undo command, and what is not checked. Give up to 3 lines for the soldier's lessons.md, each a bug the review proved, and lines worth adding to the wiki.

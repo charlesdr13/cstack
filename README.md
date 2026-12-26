@@ -667,15 +667,25 @@ tree is clean, and HEAD is on a branch other than the remote's default. Otherwis
 off and no force, and opens the PR (or keeps the open one). Every try is logged to the dispatch log;
 `mission.json` gets a `soldier` field (the names, or `plain`).
 
-A commander (a thread that runs soldiers) uses three more:
+A commander (a thread that runs soldiers) uses these too:
 
 ```bash
+warcamp queue <repo dir> --file F          # put pieces of work on the project's list (- is stdin)
+warcamp queue <repo dir> --drop <id>       # take a piece off
+warcamp handout [--replay]                 # start every listed piece that can run now
 warcamp next [<dir>]   # every open piece of the project and the next command for each
 warcamp rules          # rules/commander.md of this install, under its version and hash
 warcamp golive ...     # put merged code live (warcamp-golive.sh)
 warcamp reflect <project> [<run>]          # learn from what the first review proved
 warcamp reflect --undo <project>/<soldier> # put the last replaced line back
 ```
+
+`queue` takes a JSON list of pieces (`id`, `goal`, `files`, `prove`, `sailor` or `field`, and optional
+`brief`, `after`, `heavy`), all or none, from a C13 thread, which becomes their captain. `handout` starts
+each piece the moment it can run, on its soldier or, when that one is busy, on a new one the script
+recruits (a deckhand), and prints what it started and why the rest waits. It also runs by itself,
+silently, after a run records a phase or closes and after `warcamp push`. `next` shows what the last pass
+left waiting; `handout --replay` decides every logged pass again and counts the differences.
 
 `reflect` runs after a run is merged and closed (without a run: those of the last 24 hours not yet
 reflected on; `next` says when there are any). For each soldier it names the cause of what the first
@@ -765,7 +775,7 @@ choice), one worktree per soldier. Leave the account's `CLAUDE_CONFIG_DIR` unset
 
 The soldier works in a copy, `<worktree>.soldier`. Its changes reach the worktree when its turn ends,
 and C13 shows the copy's paths in tool calls. In your own checkout it has no file tools. It can message
-only its commander, and it cannot read attachments. If a turn ends with a sync error, move the named
+only its commander (for a piece `handout` started, the captain who queued it), and it cannot read attachments. If a turn ends with a sync error, move the named
 files aside or commit them, then send any message.
 
 ## Recovery after a lost completion signal

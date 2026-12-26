@@ -7,6 +7,7 @@
 #   warcamp golive ...                  (warcamp-golive.sh)
 #   warcamp show | rank | recruit ...   (warcamp-roster.py)
 #   warcamp reflect ...                 (warcamp-reflect.py)
+#   warcamp queue | handout ...         (warcamp-handout.py)
 #
 # Prints `PUSHED <sha> <pr>` and exits 0, or `REFUSED: <reason>` / `FAILED: <step>` and exits 1.
 # Exit 2 is a usage error. Needs git, gh and jq. Every try, allowed or not, is logged to the
@@ -18,10 +19,11 @@ set -uo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
 . "$SCRIPT_DIR/run-common.sh"
 
-usage() { echo "usage: warcamp push <dir> --title T --body-file F | next [<dir>] | rules | golive ... | show | rank | recruit | reflect <project> [<run>] | reflect --undo <project>/<soldier>" >&2; exit 2; }
+usage() { echo "usage: warcamp push <dir> --title T --body-file F | next [<dir>] | rules | golive ... | show | rank | recruit | reflect <project> [<run>] | reflect --undo <project>/<soldier> | queue <dir> --file F|--drop <id> | handout [--replay]" >&2; exit 2; }
 case "${1:-}" in
   show|rank|recruit) exec python3 -I "$SCRIPT_DIR/warcamp-roster.py" "$@" ;;
   reflect) shift; exec python3 -I "$SCRIPT_DIR/warcamp-reflect.py" "$@" ;;
+  queue|handout) exec python3 -I "$SCRIPT_DIR/warcamp-handout.py" "$@" ;;
   next|golive) sub="$1"; shift; exec bash "$SCRIPT_DIR/warcamp-$sub.sh" "$@" ;;
   rules)
     [ $# -eq 1 ] || usage
@@ -58,6 +60,7 @@ finish() { # finish ACTION REASON: log the try, say it, exit
   jq -nc --arg ts "$ts" --arg action "$1" --arg rank "$RANK" --arg head "$SHA" --arg branch "$BRANCH" --arg pr "$PR" --arg reason "${2:-}" \
     '{ts:$ts,event:"warcamp",action:$action,soldiers:$ARGS.positional,rank:$rank,head:$head,branch:$branch,pr:$pr,reason:$reason}' \
     --args ${SOLDIERS[@]+"${SOLDIERS[@]}"} | charles_append_receipt "$DIR" "$DIR/.charles/dispatches.jsonl" 2>/dev/null
+  [ "$1" != pushed ] || charles_handout
   exit "$rc"
 }
 refuse() { finish refused "$1"; }

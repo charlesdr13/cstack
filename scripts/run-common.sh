@@ -90,6 +90,15 @@ charles_soldier_dir() { # charles_soldier_dir ROOT NAME
   printf '%s/%s/%s\n' "${WARCAMP_HOME:-$HOME/.warcamp}" "$(basename -- "$1")" "$2"
 }
 
+# One `warcamp handout` pass when any project has a list, detached and silent: the caller's output and exit code
+# stay its own. The child closes every inherited fd, so it keeps no caller's lock.
+charles_handout() {
+  compgen -G "${WARCAMP_HOME:-$HOME/.warcamp}/*/queue.jsonl" >/dev/null || return 0
+  python3 -I -c 'import os, sys
+os.setsid(); os.closerange(3, os.sysconf("SC_OPEN_MAX")); os.execv(sys.executable, [sys.executable, "-I", sys.argv[1], "handout"])' \
+    "${BASH_SOURCE[0]%/*}/warcamp-handout.py" </dev/null >/dev/null 2>&1 &
+}
+
 # the recorded review phases, as run-state.sh writes them; a `- [x] review ...` checklist line is not one
 charles_review_count() { grep -cE '^- \[[0-9]{2}:[0-9]{2}Z\] review' "$1"; }
 
