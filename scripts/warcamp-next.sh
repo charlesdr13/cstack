@@ -119,12 +119,12 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
 
   # ---- the folder ----
   [ "$TURN" != working ] || say "soldier working" "wait for $SOLD: call t3_thread_wait on its thread"
-  stopped() { [ "$TURN" != stopped ] || say "soldier stopped without a result" "read what it left (git -C $(printf %q "$W") diff), then give the piece to a soldier in a new worktree: warcamp push refuses a folder with a lane that never ended"; }
+  stopped() { [ "$TURN" != stopped ] || say "soldier stopped without a result" "have cstack:claude-checker (Agent tool) read what it left in $(printf %q "$W"), then give the piece to a soldier in a new worktree: warcamp push refuses a folder with a lane that never ended"; }
   local q status; q="$(printf %q "$W")"
   [ -d "$W" ] && [ -x "$W" ] || say "cannot read the folder $W: it is gone or closed to you"
   status="$(g -C "$W" status --porcelain --untracked-files=all -- . ':(exclude).charles' 2>&1)" \
     || say "cannot read git status: $(head -n 1 <<<"${status:-timed out}")"
-  [ -z "$status" ] || outcome_only "$W" "$status" || { stopped; false; } || say "uncommitted work" "check it: git -C $q status && git -C $q diff HEAD; then: git -C $q add -A && git -C $q reset -q -- .charles && git -C $q commit -m \"$SOLD: $BRANCH\""
+  [ -z "$status" ] || outcome_only "$W" "$status" || { stopped; false; } || say "uncommitted work" "check it: git -C $q status; have cstack:claude-checker (Agent tool) read the diff; then: git -C $q add -A && git -C $q reset -q -- .charles && git -C $q commit -m \"$SOLD: $BRANCH\""
 
   # ---- GitHub ----
   [ -n "$DEF" ] || say "cannot tell the default branch: no origin/HEAD, origin/main or origin/master here"
@@ -174,7 +174,7 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
   late="$(charles_unreviewed "$W" "$RHEAD" "$HEAD" "$DEF" "${plan#./}")" || review_next "cannot tell what the last review saw"
   [ -z "$late" ] || review_next "$(head -n 1 <<<"$late") changed after the last review"
   n="$(jq -r --arg r "$RUN" 'select(.event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r) | .run' "$EV" | sort -u | wc -l)"
-  [ "$n" -le "$ROUNDS" ] || say "a finished review is not recorded" "run the Repro of each Critical or Required finding, then: CHARLES_RUN=$RUN bash $(printf %q "$SCRIPT_DIR")/run-state.sh phase $q review \"<n> proven, <m> dropped; open: <k>\""
+  [ "$n" -le "$ROUNDS" ] || say "a finished review is not recorded" "have cstack:claude-checker (Agent tool) run the Repro of each Critical or Required finding, then: CHARLES_RUN=$RUN bash $(printf %q "$SCRIPT_DIR")/run-state.sh phase $q review \"<n> proven, <m> dropped; open: <k>\""
   if ! why="$(charles_review_passed "$runmd" "$TMP" "$RUN")"; then
     [ "$why" = "review has open findings" ] || review_next "$why"
     [ "$ROUNDS" -lt 3 ] || say "findings open" "stop patching and change the approach: $ROUNDS rounds have not closed it, so have $SOLD rebuild that part another way, or cut it"
