@@ -7,6 +7,8 @@ export CHARLES_DEFAULT_ENGINE=
 # pin the orchestrator so tests behave the same when run from Codex or Grok
 export CHARLES_ORCHESTRATOR=claude
 unset CHARLES_FAST_MODE CHARLES_UNATTENDED FM_TASK_ID GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+# set in a C13 chat, and passed on by warcamp-claude.sh
+unset CLAUDE_CODE_ENTRYPOINT CLAUDE_AGENT_SDK_VERSION MCP_CONNECTION_NONBLOCKING CLAUDE_CODE_RESUME_INTERRUPTED_TURN CLAUDE_CODE_RESUME_REASON
 
 BOX="$(mktemp -d)"; trap 'rm -rf "$BOX"' EXIT
 # no test reaches the real ~/.warcamp, also not through the hand-out pass other commands start
