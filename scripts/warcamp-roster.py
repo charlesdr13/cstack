@@ -17,8 +17,9 @@ import sys
 import tempfile
 import time
 
-RANKS = ("rookie", "private", "sergeant", "lieutenant")
-NEEDS = (0, 10, 30, 60)  # points at which each rank is reached
+RANKS = ("rookie", "private", "sergeant", "lieutenant", "first mate")  # as stored in the rank file
+SEA = ("deckhand", "sailor", "bosun", "second mate", "first mate")  # as people read them
+NEEDS = (0, 10, 30, 60, 100)  # points at which each rank is reached
 HOME = os.path.abspath(os.environ.get("WARCAMP_HOME") or os.path.expanduser("~/.warcamp"))
 SETTINGS = os.environ.get("WARCAMP_C13_SETTINGS") or os.path.expanduser("~/.j5code/userdata/settings.json")
 PROOF = re.compile(r"(?:^|\D)(\d+) proven, \d+ dropped; open: (\d+)\s*$")
@@ -312,12 +313,12 @@ def collect(only):
         base = os.path.join(HOME, project)
         try:
             soldiers = soldiers_of(project)
+            blocked = maybe(os.path.join(base, "captain-block")).strip() == "on"
+            vice = maybe(os.path.join(base, "vice-admiral")).strip() == "on"
+            ship = ship_of(project)
         except OSError as e:
             problems.append("%s: %s" % (project, e.strerror))
             continue
-        blocked = maybe(os.path.join(base, "captain-block")).strip() == "on"
-        vice = maybe(os.path.join(base, "vice-admiral")).strip() == "on"
-        ship = ship_of(project)
         if not soldiers and not blocked and not vice and not ship:
             continue
         path, missions = None, []
@@ -369,8 +370,8 @@ def show(args):
                      + ("  vice admiral on" if p.get("vice_admiral") else "")
                      + ("  ship " + p["ship"] if p.get("ship") else ""))
         for s in p["soldiers"]:
-            lines.append("  %s  %s  %d points%s  %s" % (s["name"], s["rank"], s["points"],
-                         "  ready for " + s["ready_for"] if s["ready_for"] else "", s["field"] or ""))
+            lines.append("  %s  %s  %d points%s  %s" % (s["name"], SEA[RANKS.index(s["rank"])], s["points"],
+                         "  ready for " + SEA[RANKS.index(s["ready_for"])] if s["ready_for"] else "", s["field"] or ""))
             lines += ["    %+d  %s  %s  %s" % (m["points"], m["run"], m["state"], m["goal"] or "") for m in s["missions"][:10]]
     lines += ["problem: " + p for p in out["problems"]]
     for line in lines or ["no soldiers"]:
@@ -403,13 +404,51 @@ def rank(args):
     if not args.reason.strip():
         print("warcamp: --reason is empty", file=sys.stderr)
         return 2
+    old = set_rank(folder, args.rank, args.reason.strip())
+    print("%s: %s -> %s" % (args.soldier, old, args.rank))
+    return 0
+
+
+def set_rank(folder, new, reason):
+    """Logs the change, then writes it; returns the rank it was."""
     record = {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-              "from": rank_of(folder), "to": args.rank, "reason": args.reason.strip()}
+              "from": rank_of(folder), "to": new, "reason": reason}
     with open(os.path.join(folder, "ranks.jsonl"), "a", encoding="utf-8") as f:
         f.write(json.dumps(record) + "\n")
-    replace(os.path.join(folder, "rank"), (args.rank + "\n").encode(), 0o644)
-    print("%s: %s -> %s" % (args.soldier, record["from"], args.rank))
-    return 0
+    replace(os.path.join(folder, "rank"), (new + "\n").encode(), 0o644)
+    return record["from"]
+
+
+def lowered(folder):
+    """Whether the newest change on record lowered the rank: points must not undo that."""
+    for line in reversed(maybe(os.path.join(folder, "ranks.jsonl")).split("\n")):
+        try:
+            r = json.loads(line)
+            if r["to"] != r["from"]:
+                return RANKS.index(r["to"]) < RANKS.index(r["from"])
+        except (ValueError, KeyError, TypeError, RecursionError):
+            continue
+    return False
+
+
+def promote():
+    """One step up for each sailor whose points reach the next rank."""
+    for p in collect(None)["projects"]:
+        for s in p["soldiers"]:
+            folder = os.path.join(HOME, p["project"], s["name"])
+            who = "%s/%s" % (p["project"], s["name"])
+            try:
+                # read again: somebody may have raised it by hand since the points were counted
+                if s["ready_for"] and RANKS.index(rank_of(folder)) < RANKS.index(s["ready_for"]) and not lowered(folder):
+                    old = set_rank(folder, s["ready_for"], "points: %d" % s["points"])
+                    print(printable("%s: %s -> %s (points: %d)" % (who, old, s["ready_for"], s["points"]), 500))
+            except OSError as e:
+                print(printable("problem: %s: %s" % (who, e.strerror), 500))
+
+
+def stored(word):
+    """The stored word for a sea name; any other word as it is."""
+    return dict(zip(SEA, RANKS)).get(word, word)
 
 
 class Refused(Exception):
@@ -434,6 +473,12 @@ def yours(agent):
 
 def matched(patterns, files):
     return {f for f in files if any(p.match(f) for p in patterns)}
+
+
+def script_recruit(name, soldiers):
+    """`deckhand-<n>`, or a numbered twin of another sailor of the project."""
+    found = re.fullmatch(r"(.+)-\d+", name)
+    return bool(found) and (found.group(1) == "deckhand" or found.group(1) in soldiers)
 
 
 def enlist(args):
@@ -467,14 +512,15 @@ def enlist(args):
     if not patterns:
         raise Refused("the agent file has no backticked path under ## Yours")
     soldiers = soldiers_of(project) if os.path.isdir(base) else []
-    if len(soldiers) >= 5 and not args.deckhand:
+    own = [n for n in soldiers if not script_recruit(n, soldiers)]
+    if len(own) >= 5 and not args.deckhand:
         raise Refused("%s already has five soldiers or more" % project)
     listed = git(main, "ls-files", "-z")
     if listed is None:
         raise Refused("cannot list the files of %s" % main)
     files = listed.split("\0")[:-1]
     new = matched(patterns, files)
-    for other in [] if args.deckhand else soldiers:
+    for other in [] if args.deckhand else own:
         shared = new & matched(yours(maybe(os.path.join(base, other, "agent.md"))), files)
         if new and len(shared) * 10 >= len(new) * 7:
             raise Refused("%d%% of its files are already %s's" % (100 * len(shared) // len(new), other))
@@ -698,7 +744,7 @@ def main():
     p.set_defaults(run=show)
     p = sub.add_parser("rank")
     p.add_argument("soldier", metavar="project/soldier")
-    p.add_argument("rank", choices=RANKS)
+    p.add_argument("rank", type=stored, choices=RANKS)
     p.add_argument("--reason", required=True)
     p.set_defaults(run=rank)
     p = sub.add_parser("page")
@@ -715,7 +761,7 @@ def main():
     p.add_argument("repo")
     p.add_argument("name")
     p.add_argument("--agent-file", required=True)
-    p.add_argument("--rank", choices=RANKS, default="rookie")
+    p.add_argument("--rank", type=stored, choices=RANKS, default="rookie")
     p.set_defaults(run=recruit, deckhand=False)
     args = top.parse_args()
     return args.run(args)

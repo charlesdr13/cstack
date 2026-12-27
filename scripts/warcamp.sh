@@ -159,14 +159,14 @@ done < <(jq -r '.worked[] | @tsv' <<<"$facts")
 [ "${#SOLDIERS[@]}" -gt 0 ] || refuse "no soldier made this work (run $RUN)"
 
 # ---- rank: the lowest one, for the record ------------------------------------------------------
-low=3
+low=4
 for s in "${SOLDIERS[@]}"; do
   r=rookie
   if [[ "$s" =~ ^[a-z][a-z0-9-]*$ ]]; then { read -r r < "$(charles_soldier_dir "$ROOT" "$s")/rank"; } 2>/dev/null || true; r="${r%"${r##*[![:space:]]}"}"; fi
-  case "$r" in lieutenant) k=3 ;; sergeant) k=2 ;; private) k=1 ;; *) k=0 ;; esac
+  case "$r" in "first mate") k=4 ;; lieutenant) k=3 ;; sergeant) k=2 ;; private) k=1 ;; *) k=0 ;; esac
   [ "$k" -ge "$low" ] || low=$k
 done
-names=(rookie private sergeant lieutenant); RANK="${names[$low]}"
+names=(rookie private sergeant lieutenant "first mate"); RANK="${names[$low]}"
 
 # ---- push exactly the checked sha, then the PR ------------------------------------------------------
 g push -q origin "$SHA:refs/heads/$BRANCH" || finish failed "push of $BRANCH failed"
