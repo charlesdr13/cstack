@@ -304,7 +304,8 @@ def collect(only):
             problems.append("%s: %s" % (project, e.strerror))
             continue
         blocked = maybe(os.path.join(base, "captain-block")).strip() == "on"
-        if not soldiers and not blocked:
+        vice = maybe(os.path.join(base, "vice-admiral")).strip() == "on"
+        if not soldiers and not blocked and not vice:
             continue
         path, missions = None, []
         try:
@@ -318,6 +319,8 @@ def collect(only):
         entry = {"project": project, "path": path, "soldiers": []}
         if blocked:
             entry["captain_block"] = True
+        if vice:
+            entry["vice_admiral"] = True
         for name in soldiers:
             folder = os.path.join(base, name)
             try:
@@ -347,7 +350,8 @@ def show(args):
     lines = []
     for p in out["projects"]:
         lines.append("%s (%s)%s" % (p["project"], p["path"] or "no path",
-                                    "  captain block on" if p.get("captain_block") else ""))
+                                    "  captain block on" if p.get("captain_block") else "")
+                     + ("  vice admiral on" if p.get("vice_admiral") else ""))
         for s in p["soldiers"]:
             lines.append("  %s  %s  %d points%s  %s" % (s["name"], s["rank"], s["points"],
                          "  ready for " + s["ready_for"] if s["ready_for"] else "", s["field"] or ""))

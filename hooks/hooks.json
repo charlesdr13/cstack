@@ -1,5 +1,5 @@
 {
-  "description": "cstack: warn on unclosed runs with failed lanes, abandon stale runs at session start, isolate claude-reviewer to its review box and log claude-lane receipts. Active only in repos with a .charles.toml, except the captain block, which acts only in a Code13 captain's chat of a project switched on with `warcamp block`.",
+  "description": "cstack: warn on unclosed runs with failed lanes, abandon stale runs at session start, isolate claude-reviewer to its review box and log claude-lane receipts. Active only in repos with a .charles.toml, except the captain block, which acts only in a Code13 captain's chat of a project switched on with `warcamp block`, and the vice admiral, which checks its questions to Charles only where `warcamp vice` is on.",
   "hooks": {
     "PreToolUse": [
       {
@@ -19,6 +19,16 @@
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/hooks/captain-block.sh",
             "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__t3-code__j5_send_message",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/vice-admiral.sh",
+            "timeout": 120
           }
         ]
       },

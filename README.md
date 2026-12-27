@@ -577,6 +577,11 @@ needing an eye becomes a `BLOCKED-HUMAN` item rather than a guess.
   confine the reviewer to its box, and log the receipts.
 - **`PreToolUse` `captain-block.sh`** refuses hands-on work in a Code13 commander's
   own chat, only for a project switched on with `warcamp block`.
+- **`PreToolUse` `vice-admiral.sh`** judges a commander's new question to Charles before he sees it
+  (prompt: `rules/vice-admiral.md`, one Opus call), only for a project switched on with `warcamp vice`.
+  His things reach him as a short card with the question's ``` blocks under it; a question with nothing
+  of his is refused, with how to undo each step the commander then takes. A "go" is not Charles's yes.
+  When it fails or times out, the question goes as written.
 
 Outside that block there is no edit gate and no subagent gate: the orchestrator may edit inline and
 spawn any subagent. Lane receipts are mirrored to the main checkout's
@@ -682,6 +687,9 @@ warcamp golive ...     # put merged code live (warcamp-golive.sh)
 warcamp reflect <project> [<run>]          # learn from what the first review proved
 warcamp reflect --undo <project>/<soldier> # put the last replaced line back
 warcamp block <project> on|off             # stop its commander doing the work itself (off until switched on)
+warcamp vice <project> [on|off]            # check its questions to Charles; bare: on or off, and the newest 20
+warcamp vice <project> undo <id>           # reverse every "go" of one call: tells the commander to put it back
+warcamp vice <project> test                # judge the reversed calls again; exit 1 if one still gets a "go"
 ```
 
 The page is at most 800 words in `~/.warcamp/<project>/page.md`, for a commander that starts fresh. `--file`

@@ -9847,5 +9847,186 @@ printf '\377\n' > "$pg_wh/proj/page.md"; pg_with "$pg_p" "$pg_rules" "rules with
 rm "$pg_wh/proj/page.md" "$pg_wh/inner/page.md"; pg_with "$pg_p" "$pg_rules"$'\n\n'"$pg_none" "rules of a project with no page say so"
 pg_with "$PG/linked/deep" "$pg_rules"$'\n\n'"$pg_none" "rules in a linked worktree of a project with no page say so"
 
+# --- vice admiral (va_): the hook itself, a made-up C13 database, fake claude and j5, temp WARCAMP_HOME ---
+va_root="$(cd "$(dirname "$0")/.." && pwd)"; VA="$BOX/va"; VAR="$VA/repo"; VAH="$VA/home"; VAL="$VAH/proj/vice-admiral.jsonl"
+mkdir -p "$VAR" "$VA/other" "$VAH/proj" "$VA/bin"; printf '%s\n' "$VAR" > "$VAH/proj/path"
+python3 -I - "$VA/db" "$VAR" "$VA/other" <<'PY'
+import json, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("create table orchestration_v2_projection_threads (thread_id text, project_id text, payload_json text)")
+db.execute("create table projection_projects (project_id text, workspace_root text)")
+db.execute("create table j5_a2a_human_inbox (project_id text, exchange_id text, sender_id text, latest_message text, opened_at text, status text)")
+db.execute("create table j5_a2a_comm_event (seq integer, project_id text, sender text, exchange_id text, payload text)")
+db.executemany("insert into projection_projects values (?, ?)", [("p", sys.argv[2]), ("o", sys.argv[3])])
+for thread, project, persona in (("cap", "p", "commander"), ("cap2", "p", "commander"), ("sailor", "p", "soldier"), ("elsewhere", "o", "commander")):
+    db.execute("insert into orchestration_v2_projection_threads values (?, ?, ?)",
+               (thread, project, json.dumps({"agentPersonaAssignment": {"personaId": persona}})))
+me = "agent:j5:a2a:cap"
+for n, (status, question) in enumerate([("answered", "too old"), ("answered", "Q1 " + "x" * 2000), ("dropped", "Q2"),
+                                        ("answered", "Q3"), ("open", "Q4")]):
+    db.execute("insert into j5_a2a_human_inbox values ('p', ?, ?, ?, ?, ?)",
+               ("e%d" % n, me, question, "2026-12-27T0%d:02:33.5Z" % n, status))
+db.execute("insert into j5_a2a_human_inbox values ('p', 'z', 'agent:j5:a2a:other', 'not mine', '2026-12-27T09:00:00Z', 'open')")
+for seq, ex, who, payload in [(1, "e1", me, {"text": "asked"}), (2, "e1", "human:c", {"text": "first"}), (3, "e1", "human:c", {"text": "yes do it"}),
+                              (4, "e1", me, {"text": "thanks"}), (5, "e1", "human:c", {"replyMessageId": "r"}),
+                              (6, "e3", "human:c", {"body": "no"})]:
+    db.execute("insert into j5_a2a_comm_event values (?, 'p', ?, ?, ?)", (seq, who, ex, json.dumps(payload)))
+db.commit()
+PY
+# only the names of the variables are kept: a value could be a real token
+cat > "$VA/bin/claude" <<SH
+#!/usr/bin/env bash
+cat > "$VA/prompt"; printf '%s\0' "\$@" > "$VA/args"; compgen -e > "$VA/names"; pwd > "$VA/cwd"; printf 'x\n' >> "$VA/calls"
+[ ! -e "$VA/slow" ] || sleep 1
+[ -e "$VA/reply" ] || exit 1
+jq -Rsc '{result: .}' < "$VA/reply"
+SH
+cat > "$VA/bin/j5" <<SH
+#!/usr/bin/env bash
+printf '%s\n' "\$*" > "$VA/j5.args"; cat > "$VA/j5.in"; [ ! -e "$VA/j5.fail" ]
+SH
+chmod +x "$VA/bin/claude" "$VA/bin/j5"
+va_w() { PATH="$VA/bin:$PATH" WARCAMP_HOME="$VAH" WARCAMP_C13_DB="$VA/db" bash "$va_root/scripts/warcamp.sh" "$@"; }
+va_hook() { # va_hook [INPUT_JSON [THREAD [AGENT_ID]]] -> the hook's output
+  T3CODE_THREAD_ID="${2-cap}" PATH="$VA/bin:$PATH" WARCAMP_HOME="$VAH" WARCAMP_C13_DB="$VA/db" bash "$va_root/hooks/vice-admiral.sh" \
+    <<<"$(jq -nc --argjson i "${1:-$va_in}" --arg d "$VAR" --arg a "${3:-}" \
+      '{tool_name:"mcp__t3-code__j5_send_message",tool_input:$i,cwd:$d} + (if $a == "" then {} else {agent_id:$a} end)')"
+}
+va_t() { # va_t NAME RC
+  if [ "$2" -eq 0 ]; then echo "  PASS  vice admiral: $1"; pass=$((pass+1))
+  else echo "  FAIL  vice admiral: $1"; echo "        ${va_out:-}"; fail=$((fail+1)); fi
+}
+va_last() { tail -n 1 "$VAL" | jq -e "$1" >/dev/null; }
+va_lines() { if [ -f "$VAL" ]; then wc -l < "$VAL"; else printf '0\n'; fi; }
+va_quiet() { # va_quiet NAME INPUT [THREAD [AGENT]]: nothing printed, nothing judged, nothing logged
+  local n c; n="$(va_lines)"; c="$(cat "$VA/calls" 2>/dev/null)"
+  va_out="$(va_hook "${@:2}")" && [ -z "$va_out" ] && [ "$(va_lines)" = "$n" ] && [ "$(cat "$VA/calls" 2>/dev/null)" = "$c" ]; va_t "$1" $?
+}
+va_reply() { printf 'Here.\n```json\n%s\n```\n' "$1" > "$VA/reply"; }
+va_in="$(jq -nc '{to:"human:c",message:"May I drop it?\n```\nDELETE FROM t;\n  -- 3 rows\n```\nmore\n```sql\nx\n```",intent:"drop table",urgency:"soon",expect_reply:true,client_request_id:"k",mode:"a"}')"
+VA_HIS='{"what":"drop the table","call":"his","why":"data"}'
+VA_GO='{"what":"retry \u001b[31mthe build","call":"go","why":"safe","undo":"revert it"}'
+VA_BACK='{"what":"count the rows","call":"back","why":"check"}'
+
+va_quiet "off: never switched on" "$va_in"
+va_out="$(va_w vice proj)" && grep -q 'vice admiral off' <<<"$va_out"; va_t "list says off when never set" $?
+va_out="$(va_w vice proj on)" && [ "$(cat "$VAH/proj/vice-admiral")" = on ]; va_t "on" $?
+va_out="$(va_w show)" && grep -q '^proj .*vice admiral on' <<<"$va_out" && ! grep -q 'captain block' <<<"$va_out"; va_t "show prints it when on" $?
+va_out="$(va_w vice nope on 2>&1)"; [ $? -ne 0 ] && [ ! -e "$VAH/nope" ]; va_t "unknown project cannot be switched" $?
+va_quiet "a follow-up with regarding" "$(jq -c '. + {regarding:"e1"}' <<<"$va_in")"
+va_quiet "an answer" "$(jq -c '. + {exchange_id:"e1"}' <<<"$va_in")"
+va_quiet "one field too many" "$(jq -c '. + {attachments:[]}' <<<"$va_in")"
+va_quiet "a message to an agent" "$(jq -c '.to = "agent:x"' <<<"$va_in")"
+va_quiet "no reply expected" "$(jq -c '.expect_reply = false' <<<"$va_in")"
+va_quiet "a helper" "$va_in" cap helper-1
+va_quiet "a chat that is not a captain" "$va_in" sailor
+va_quiet "a captain of another project" "$va_in" elsewhere
+va_quiet "no chat id" "$va_in" ""
+
+# his only
+va_reply "{\"items\":[$VA_HIS],\"card\":\"Drop the \\u001btable? Yes or no.\\nPick: yes.\"}"
+va_out="$(va_hook)"
+va_card=$'Drop the  table? Yes or no.\nPick: yes.\n\n```\nDELETE FROM t;\n  -- 3 rows\n```\nmore\n```sql\nx\n```'
+jq -e --argjson i "$va_in" --arg c "$va_card" '.hookSpecificOutput | .hookEventName == "PreToolUse" and (has("permissionDecision") | not)
+  and .updatedInput == ($i + {message:$c}) and (.additionalContext | contains($c) and contains("regarding") and contains("--approved"))' <<<"$va_out" >/dev/null
+va_t "his only: the card with the blocks under it, told to the chat" $?
+[ "$(stat -c %a "$VAL")" = 600 ] && va_last '.id == 1 and .thread == "cap" and .result == "card" and .error == null and (.items | length) == 1' \
+  && [ "$(tail -n 1 "$VAL" | jq -r .card)" = "$va_card" ] && [ "$(tail -n 1 "$VAL" | jq -r .question)" = "$(jq -r .message <<<"$va_in")" ] \
+  && [ "$(tail -n 1 "$VAL" | jq -r .prompt)" = "$(cat "$VA/prompt")" ]; va_t "the line, mode 0600" $?
+va_now="$(sed -n 2p "$VA/prompt")"
+va_want="$(printf '%s\n' 'Captain: proj' "$va_now" '' "## This captain's earlier questions" \
+  "--- asked 2026-12-27T01:02, Charles answered: 'yes do it'" "Q1 $(printf 'x%.0s' {1..1497})" \
+  '--- asked 2026-12-27T02:02, the captain withdrew it' Q2 "--- asked 2026-12-27T03:02, Charles answered: 'no'" Q3 \
+  '--- asked 2026-12-27T04:02, still open with him' Q4 '' '## The question to judge' 'About: drop table'; jq -r .message <<<"$va_in")"
+[[ "$va_now" =~ ^"Time now: "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$ ]] \
+  && va_out="$(diff <(printf %s "$va_want") "$VA/prompt")"; va_t "the prompt is the tested form" $?
+va_out="$(tr '\0' '|' < "$VA/args")"
+[[ "$va_out" == "-p|--model|opus|--setting-sources||--strict-mcp-config|--tools||--output-format|json|--system-prompt|$(head -n 1 "$va_root/rules/vice-admiral.md")"* ]] \
+  && ! grep -q 'T3CODE\|WARCAMP' "$VA/names" && [ "$(cat "$VA/cwd")" != "$VAR" ] && [ ! -e "$(cat "$VA/cwd")" ]; va_t "the call: flags, small environment, temporary folder" $?
+
+# go only, mixed, back
+va_reply "{\"items\":[$VA_GO],\"card\":null}"
+va_out="$(va_hook)"
+jq -e '.hookSpecificOutput | .permissionDecision == "deny" and (has("updatedInput") | not) and (.permissionDecisionReason
+  | contains("go: retry  [31mthe build") and contains("safe") and contains("revert it") and contains("--approved") and contains("only that step"))' <<<"$va_out" >/dev/null \
+  && va_last '.id == 2 and .result == "stopped" and .card == null'; va_t "go only: refused, with call, reason and undo" $?
+va_reply "{\"items\":[$VA_HIS,$VA_GO,$VA_BACK],\"card\":\"Drop it?\"}"
+va_out="$(va_hook)"
+jq -e '.hookSpecificOutput | (.updatedInput.message | startswith("Drop it?\n\n```")) and (.additionalContext
+  | contains("go: retry") and contains("revert it") and contains("back: count the rows"))' <<<"$va_out" >/dev/null; va_t "mixed: card, and the chat gets go and back" $?
+va_reply "{\"items\":[$VA_BACK],\"card\":null}"
+va_out="$(va_hook)"; jq -e '.hookSpecificOutput | .permissionDecision == "deny" and (.permissionDecisionReason | contains("not decided"))' <<<"$va_out" >/dev/null && va_last '.result == "stopped"'; va_t "back: refused" $?
+va_out="$(va_hook "" cap2)"; [ -n "$va_out" ] && va_last '.result == "stopped"'; va_t "back: another chat's first is still stopped" $?
+va_out="$(va_hook)" && [ -z "$va_out" ] && va_last '.result == "original" and .error == null'; va_t "back twice: the original goes to him" $?
+va_out="$(va_hook)"; [ -n "$va_out" ]; va_t "back after that is stopped again" $?
+
+# no valid answer: the original, one more try, and the log says why
+va_bad() { # va_bad NAME
+  : > "$VA/calls"; va_out="$(va_hook)" && [ -z "$va_out" ] && va_last '.result == "original" and (.error | length) > 0 and .items == [] and .card == null' \
+    && [ "$(wc -l < "$VA/calls")" = 2 ]; va_t "$1" $?
+}
+va_reply '{"items":[{"what":"w","call":"go","why":"y"}],"card":null}'; va_bad "go without undo"
+va_reply '{"items":[],"card":null}'; va_bad "no items"
+va_reply "{\"items\":[$VA_HIS],\"card\":null}"; va_bad "his without a card"
+va_reply "{\"items\":[$VA_HIS],\"card\":\"\\u001b\"}"; va_bad "a card of control characters only"
+va_reply "{\"items\":[$VA_BACK],\"card\":\"x\"}"; va_bad "a card with nothing his"
+va_reply '{"items":[{"what":"w","call":"maybe"}],"card":null}'; va_bad "an unknown call"
+printf 'no idea\n' > "$VA/reply"; va_bad "no JSON"
+rm "$VA/reply"; va_bad "a failing claude"
+
+va_reply "{\"items\":[$VA_HIS],\"card\":\"Drop it?\"}"
+va_out="$(va_hook "$(jq -nc '{to:"human:c",message:"Lines in the ``` block below.\n```\nDELETE FROM m;",expect_reply:true}')")"
+jq -e '.hookSpecificOutput.updatedInput.message | startswith("Drop it?") and contains("DELETE FROM m;")' <<<"$va_out" >/dev/null; va_t "a fence in a sentence and one left open lose no data line" $?
+va_reply "{\"items\":[$VA_GO],\"card\":null}"
+va_n="$(va_lines)"; touch "$VA/slow"; va_hook >/dev/null & va_hook "" cap2 >/dev/null; wait; rm "$VA/slow"
+[ "$(va_lines)" = $((va_n + 2)) ] && jq -se '[.[].id] == [range(1; length + 1)]' "$VAL" >/dev/null; va_t "two hooks at once give two ids" $?
+mv "$VAL" "$VA/kept"; mkdir "$VAL"
+va_out="$(va_hook)" && [ -z "$va_out" ]; va_t "an unwritable log: nothing refused" $?
+va_reply "{\"items\":[$VA_HIS],\"card\":\"Drop it?\"}"
+va_out="$(va_hook)" && [ -z "$va_out" ]; va_t "an unwritable log: no card" $?
+rmdir "$VAL"; mv "$VA/kept" "$VAL"
+
+# list, undo, test
+cp "$VAL" "$VA/kept"; printf '%s\n' 7 null '{"id":"x","undone":3}' "$(printf '[%.0s' {1..200000})" >> "$VAL"; va_n="$(va_lines)"
+va_out="$(va_hook)"; [ "$(va_lines)" = $((va_n + 1)) ] && va_last '.id > 2' && va_w vice proj >/dev/null; va_t "odd log lines are skipped" $?
+cp "$VA/kept" "$VAL"
+va_out="$(va_w vice proj)" && grep -q 'vice admiral on' <<<"$va_out" && grep -q '^2 .* stopped$' <<<"$va_out" \
+  && grep -q 'go: retry  \[31mthe build.*undo: revert it' <<<"$va_out" && ! grep -q $'\e' <<<"$va_out" \
+  && [ "$(grep -c '^[0-9]' <<<"$va_out")" = "$(va_lines)" ]; va_t "list, without control characters" $?
+va_out="$(va_w vice proj test)"; va_t "test passes with nothing reversed" $?
+touch "$VA/j5.fail"; cp "$VAL" "$VA/kept"
+va_out="$(va_w vice proj undo 2 2>&1)"; [ $? -ne 0 ] && cmp -s "$VAL" "$VA/kept"; va_t "a failing j5: nothing written" $?
+rm "$VA/j5.fail"
+va_out="$(va_w vice proj undo 2)" && [ "$(cat "$VA/j5.args")" = "thread send cap -" ] \
+  && grep -q 'call 2 ' "$VA/j5.in" && grep -q 'revert it' "$VA/j5.in" && grep -q 'done' "$VA/j5.in" && ! grep -q $'\e' "$VA/j5.in" \
+  && va_last '.undone == 2 and (.at | length) > 0'; va_t "undo tells the captain's chat" $?
+va_out="$(va_w vice proj)" && grep -q '^2 .* stopped  reversed$' <<<"$va_out"; va_t "list shows it reversed" $?
+rm "$VA/j5.args"
+va_no() { va_out="$(va_w vice proj undo "$2" 2>&1)"; [ $? -ne 0 ] && [ ! -e "$VA/j5.args" ]; va_t "$1" $?; }
+va_no "undo twice is refused" 2
+va_no "undo of a line without a go" 1
+va_no "undo of an unknown id" 999
+jq -nc --argjson go "$VA_GO" '{id: 998, at: "x", thread: "cap", prompt: "p", question: "q", items: [$go], card: null, result: "original", error: null}' >> "$VAL"
+va_no "undo of a go the captain never got" 998
+va_reply "{\"items\":[$VA_HIS],\"card\":\"Drop it?\"}"; : > "$VA/calls"
+va_out="$(va_w vice proj test)" && [ "$(wc -l < "$VA/calls")" = 1 ] && [ "$(cat "$VA/prompt")" = "$(sed -n 2p "$VAL" | jq -r .prompt)" ]; va_t "test: the reversed prompt, no go now" $?
+va_reply "{\"items\":[$VA_GO],\"card\":null}"
+va_out="$(va_w vice proj test 2>&1)"; [ $? -eq 1 ] && grep -q 'call 2' <<<"$va_out"; va_t "test fails on a go, naming it" $?
+rm "$VA/reply"; va_out="$(va_w vice proj test 2>&1)"; [ $? -eq 1 ] && grep -q 'call 2' <<<"$va_out"; va_t "test fails with no answer" $?
+va_out="$(va_w vice proj off)" && [ "$(cat "$VAH/proj/vice-admiral")" = off ]; va_t "off" $?
+va_quiet "off: switched off again" "$va_in"
+
+# the captain block refuses `warcamp vice`, on or off
+va_deny() { # va_deny NAME COMMAND
+  va_out="$(T3CODE_THREAD_ID=cap WARCAMP_HOME="$VAH" WARCAMP_C13_DB="$VA/db" bash "$va_root/hooks/captain-block.sh" \
+    <<<"$(jq -nc --arg c "$2" --arg d "$VAR" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}')")"
+  jq -e '.hookSpecificOutput.permissionDecisionReason | contains("warcamp vice") and contains("vice admiral")' <<<"$va_out" >/dev/null; va_t "$1" $?
+}
+va_deny "refused with the block off" 'warcamp vice proj off'
+va_deny "refused through the script" 'bash "$S/warcamp.sh" vice proj undo 1'
+va_w block proj on >/dev/null; va_deny "refused with the block on" 'warcamp vice proj'; va_w block proj off >/dev/null
+jq -e '.hooks.PreToolUse | any(.matcher == "mcp__t3-code__j5_send_message" and .hooks[0].timeout == 120
+  and (.hooks[0].command | endswith("/hooks/vice-admiral.sh")))' "$va_root/hooks/hooks.json" >/dev/null; va_t "hooks.json wires it" $?
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
