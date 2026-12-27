@@ -9647,9 +9647,11 @@ ho_has "handout: a busy sailor gets deckhand ann-2, tried again until C13 reads 
 grep -q '^Name: .* (only a label)$' "$ho_wh/proj/ann-2/agent.md" && ! grep -q 'Alan Turing' "$ho_wh/proj/ann-2/agent.md" && cmp -s "$ho_wh/proj/ann/lessons.md" "$ho_wh/proj/ann-2/lessons.md" \
   && [ "$(cat "$ho_wh/proj/ann-2/rank")" = rookie ] && jq -e --arg n "$(sed -n 's/^Name: \(.*\) (only.*/\1/p' "$ho_wh/proj/ann-2/agent.md")" '.providerInstances["soldier-ann-2"].displayName == $n and .providerInstances["soldier-ann"].displayName == "Alan Turing" and .keep == 1' "$HO/settings.json" >/dev/null
 ho_t "handout: the deckhand copies agent.md and lessons.md under its own name" $?
-ho_add "$(ho_piece three docs/x '{"sailor":null,"field":"the docs."}')"; ho_has "handout: no sailor named gives deckhand-1" "STARTED proj/three deckhand-1"
-grep -qxF 'Field: the docs.' "$ho_wh/proj/deckhand-1/agent.md" && grep -qxF -e '- `docs/x`' "$ho_wh/proj/deckhand-1/agent.md" && grep -q '^## Test' "$ho_wh/proj/deckhand-1/agent.md" && grep -q '^Name: .* (only what' "$ho_wh/proj/deckhand-1/agent.md"
-ho_t "handout: deckhand-1's agent.md comes from the piece" $?
+ho_add "$(ho_piece three docs/x '{"sailor":null,"field":"the docs."}')"; ho_has "handout: no sailor named recruits a person" "STARTED proj/three ferdinand-magellan s/ferdinand-magellan-three"
+ho_x="$ho_wh/proj/ferdinand-magellan"
+grep -qxF 'Field: the docs.' "$ho_x/agent.md" && grep -qxF -e '- `docs/x`' "$ho_x/agent.md" && grep -qxF 'The commands that prove a piece come with each piece.' "$ho_x/agent.md" && grep -q '^Name: Ferdinand Magellan (only what' "$ho_x/agent.md" \
+  && jq -e '.providerInstances["soldier-ferdinand-magellan"].displayName == "Ferdinand Magellan"' "$HO/settings.json" >/dev/null && cmp -s "$ho_wh/proj/ann/lessons.md" "$ho_x/lessons.md" && grep -q '^Name: Sylvia Earle ' "$ho_wh/proj/ann-2/agent.md"
+ho_t "handout: a recruit has its person's name and lessons; a twin's name comes from the end of the list" $?
 ho_add "$(ho_piece four app/)"; ho_has "handout: a folder holds what is under it, and stays in waiting" "waiting: proj/four  shares app/ with one"
 grep -qxF 'waiting: four  shares app/ with one' "$ho_wh/proj/waiting"; ho_t "handout: the waiting file" $?
 ho_out="$(ho_w handout --replay)"; [ $? -eq 0 ] && [ "$ho_out" = "3 decisions, 0 differences" ]; ho_t "handout --replay decides the same" $?
@@ -9678,21 +9680,21 @@ ho_new; mkdir -p "$ho_p/.charles/dispatches.jsonl"; ho_add "$(ho_piece one app/o
 ho_bad=""
 for ho_mode in kill-before kill-after; do
   ho_new; J5_MODE=$ho_mode ho_add "$(ho_piece one lib/one '{"sailor":null,"field":"f"}')"; ho_age; ho_out="$(ho_w handout)"; ho_w handout >/dev/null
-  [ "$(ho_chats)" -eq 1 ] && jq -se '.[-1].event == "seated"' "$ho_q" >/dev/null && [ -d "$ho_wh/proj/deckhand-1" ] && [ ! -e "$ho_wh/proj/deckhand-2" ] || ho_bad="$ho_bad $ho_mode:$ho_out"
+  [ "$(ho_chats)" -eq 1 ] && jq -se '.[-1].event == "seated"' "$ho_q" >/dev/null && [ -d "$ho_wh/proj/ferdinand-magellan" ] && [ ! -e "$ho_wh/proj/james-cook" ] || ho_bad="$ho_bad $ho_mode:$ho_out"
 done
 # killed between the record and the recruit, and halfway through the recruit
 for ho_mode in record half; do
   ho_new; J5_MODE=kill-before ho_add "$(ho_piece one lib/one '{"sailor":null,"field":"f"}')"; ho_age
-  if [ $ho_mode = record ]; then rm -rf "$ho_wh/proj/deckhand-1"; else rm "$ho_wh/proj/deckhand-1/claude"; fi
-  jq 'del(.providerInstances["soldier-deckhand-1"])' "$HO/settings.json" > "$HO/s" && cp "$HO/s" "$HO/settings.json"; ho_out="$(ho_w handout)"
-  [ "$(ho_chats)" -eq 1 ] && [ -L "$ho_wh/proj/deckhand-1/claude" ] && jq -e '.providerInstances["soldier-deckhand-1"]' "$HO/settings.json" >/dev/null || ho_bad="$ho_bad $ho_mode:$ho_out"
+  if [ $ho_mode = record ]; then rm -rf "$ho_wh/proj/ferdinand-magellan"; else rm "$ho_wh/proj/ferdinand-magellan/claude"; fi
+  jq 'del(.providerInstances["soldier-ferdinand-magellan"])' "$HO/settings.json" > "$HO/s" && cp "$HO/s" "$HO/settings.json"; ho_out="$(ho_w handout)"
+  [ "$(ho_chats)" -eq 1 ] && [ -L "$ho_wh/proj/ferdinand-magellan/claude" ] && jq -e '.providerInstances["soldier-ferdinand-magellan"]' "$HO/settings.json" >/dev/null || ho_bad="$ho_bad $ho_mode:$ho_out"
 done
 ho_out="$ho_bad"; [ -z "$ho_bad" ]; ho_t "handout: killed at any step, a rerun gives one chat per piece" $?
 ho_new; J5_MODE=fail ho_add "$(ho_piece one app/one)" "$(ho_piece two app/two '{"sailor":null,"field":"f"}')"
 ho_has "handout: a failed start is recorded and ends the pass" "waiting: proj/one  start failed: no such account" "waiting: proj/two  a start failed in this pass"
-ho_age; ho_out="$(ho_w handout)"; ho_has "handout: the next pass tries it again, after the others" "STARTED proj/two deckhand-1" "STARTED proj/one ann "
+ho_age; ho_out="$(ho_w handout)"; ho_has "handout: the next pass tries it again, after the others" "STARTED proj/two ferdinand-magellan" "STARTED proj/one ann "
 ho_new; J5_MODE=fail ho_add "$(ho_piece one lib/one '{"sailor":null,"field":"f"}')"; ho_age; ho_out="$(ho_w handout)"
-[[ "$ho_out" == *"STARTED proj/one deckhand-1 "* ]] && [ ! -e "$ho_wh/proj/deckhand-2" ]; ho_t "handout: a retry reuses the deckhand the failed start made" $?
+[[ "$ho_out" == *"STARTED proj/one ferdinand-magellan "* ]] && [ ! -e "$ho_wh/proj/james-cook" ]; ho_t "handout: a retry reuses the recruit the failed start made" $?
 ho_new; J5_MODE=kill-before ho_add "$(ho_piece one app/one)"; ho_age
 ( J5_SLOW=1 ho_w handout >/dev/null ) & ho_w handout >/dev/null; wait; [ "$(ho_chats)" -eq 1 ]; ho_t "handout: two passes at once give one chat" $?
 ho_new; J5_SLOW=1 ho_add "$(ho_piece one app/one)" >/dev/null & sleep 0.1; ho_w handout >/dev/null; wait; [ "$(ho_chats)" -eq 1 ]; ho_t "handout: a pass waits for a queue in flight" $?
@@ -9726,11 +9728,11 @@ ho_new; J5_MODE=kill-before ho_add "$(ho_piece one app/one)"; ho_age; ho_out="$(
 ho_noacc() { jq --arg n "soldier-$1" 'del(.providerInstances[$n])' "$HO/settings.json" > "$HO/s" && cp "$HO/s" "$HO/settings.json"; }
 ho_new; ho_add "$(ho_piece one app/one)" "$(ho_piece two app/two)"; ho_w queue "$ho_p" --drop two >/dev/null; ho_noacc ann-2; ho_add "$(ho_piece three app/three)"
 ho_has "handout: a deckhand without an account gets no piece" "STARTED proj/three ann-3 "
-ho_new; J5_MODE=kill-before ho_add "$(ho_piece one lib/one '{"sailor":null,"field":"f"}')"; ho_age; ho_noacc deckhand-1; ho_x="$ho_wh/proj/deckhand-1"
+ho_new; J5_MODE=kill-before ho_add "$(ho_piece one lib/one '{"sailor":null,"field":"f"}')"; ho_age; ho_noacc ferdinand-magellan; ho_x="$ho_wh/proj/ferdinand-magellan"
 echo '- hard won' > "$ho_x/lessons.md"; rm "$ho_x/rank"; mkdir "$ho_x/rank"; ho_out="$(ho_w handout)"
-[[ "$ho_out" == *"start failed: cannot recruit deckhand-1"* ]] && grep -q 'hard won' "$ho_x/lessons.md"; ho_t "handout: a repair that fails deletes nothing" $?
-ho_new; J5_MODE=kill-before ho_add "$(ho_piece one lib/one '{"sailor":null,"field":"f"}')"; ho_age; ho_noacc deckhand-1; echo sergeant > "$ho_x/rank"; ho_out="$(ho_w handout)"
-[[ "$ho_out" == *"STARTED proj/one deckhand-1 "* ]] && [ "$(cat "$ho_x/rank")" = sergeant ]; ho_t "handout: a repair keeps the rank" $?
+[[ "$ho_out" == *"start failed: cannot recruit ferdinand-magellan"* ]] && grep -q 'hard won' "$ho_x/lessons.md"; ho_t "handout: a repair that fails deletes nothing" $?
+ho_new; J5_MODE=kill-before ho_add "$(ho_piece one lib/one '{"sailor":null,"field":"f"}')"; ho_age; ho_noacc ferdinand-magellan; echo sergeant > "$ho_x/rank"; ho_out="$(ho_w handout)"
+[[ "$ho_out" == *"STARTED proj/one ferdinand-magellan "* ]] && [ "$(cat "$ho_x/rank")" = sergeant ]; ho_t "handout: a repair keeps the rank" $?
 # C13 finishes the chat 10 s after j5 failed slowly, or after a second stop: still one chat
 for ho_x in slow stopped; do
   rm -rf "$HO/late"; mkdir -p "$HO/late/p"; echo "$HO" > "$HO/late/p/path"
@@ -9843,55 +9845,100 @@ ho_new; for ho_x in b c d e; do printf 'Field: f.\n## Yours\n- `%s/**`\n' $ho_x 
 ho_out="$(ho_w recruit "$ho_p" sixth --agent-file "$HO/ann.md")"; ho_has "recruit keeps the limit of five" "REFUSED: proj already has five"
 ho_add "$(ho_piece one app/one)" "$(ho_piece two app/two)"; ho_has "handout: a deckhand passes five sailors and a full overlap" "STARTED proj/two ann-2 "
 
-# --- who gets a piece that names no sailor, a reused deckhand, a switched-off account (ho_) ----------
+ho_new; for ho_x in b c d; do printf 'Field: f.\n## Yours\n- `%s/**`\n' $ho_x > "$HO/x.md"; ho_w recruit "$ho_p" s$ho_x --agent-file "$HO/x.md" >/dev/null; done
+mkdir -p "$ho_wh/proj/abel-tasman"; cp "$HO/ann.md" "$ho_wh/proj/abel-tasman/agent.md"
+ho_out="$(ho_w recruit "$ho_p" fifth --agent-file <(printf 'Field: f.\n## Yours\n- `e/**`\n'))"; ho_t "recruit: a person's folder counts for no limit" $?
+
+# a pass logged before recruits had names, as 3.18.0 wrote it
+ho_new; mkdir -p "$ho_wh"; cat > "$ho_wh/handout.jsonl" <<'EOF2'
+{"at": "2026-12-27T17:31:48Z", "snapshot": {"load": 1.0, "free_gb": 100.0, "mem_gb": 20.0, "at_work": 0, "heavy_at_work": 0, "busy": {}, "taken": ["ann"], "projects": {"proj": {"blocked": null, "sailors": ["ann"], "off": [], "captain": 0, "merged": [], "dropped": [], "held": []}}, "pieces": [{"project": "proj", "id": "one", "files": ["docs/x"], "after": [], "sailor": null, "again": "", "heavy": false, "fits": []}]}, "decision": {"starts": [{"project": "proj", "id": "one", "sailor": "deckhand-1", "new": true}], "waiting": []}}
+EOF2
+ho_out="$(ho_w handout --replay)"; [ $? -eq 0 ] && [ "$ho_out" = "1 decisions, 0 differences" ]; ho_t "handout --replay: a pass logged before this change decides the same" $?
+
+# --- who gets a piece that names no sailor, a returning recruit, a switched-off account (ho_) ----------
 ho_free() { ho_piece "$1" "$2" "$(jq -nc --arg f "${3:-the $1.}" --arg c "${4:-true}" '{sailor:null,field:$f,prove:[$c]}')"; }
 ho_sailor() { mkdir -p "$ho_wh/proj/$1"; printf 'Field: f.\n## Yours\n%b' "$2" > "$ho_wh/proj/$1/agent.md"; echo "${3:-rookie}" > "$ho_wh/proj/$1/rank"
   jq --arg n "soldier-$1" '.providerInstances[$n] = {}' "$HO/settings.json" > "$HO/s" && cp "$HO/s" "$HO/settings.json"; }
 ho_drop() { ho_w queue "$ho_p" --drop "$1" >/dev/null; }
 ho_off() { jq --arg n "soldier-$1" '.providerInstances[$n].enabled = false' "$HO/settings.json" > "$HO/s" && cp "$HO/s" "$HO/settings.json"; }
 ho_new; ho_sailor zed '- `app/**`\n' private; ho_sailor bea '- `app/**`\n'; ho_sailor part '- `app/*.py`\n' sergeant
-for n in deckhand-10 deckhand-2; do ho_sailor $n '- `none/a`\n'; done
+for n in deckhand-10 deckhand-2; do ho_sailor $n '- `none/a`\n'; sed -i 's/^Field:.*/Field: The One/' "$ho_wh/proj/$n/agent.md"; done
 cp "$ho_wh/proj/zed/agent.md" "$HO/zed.md"
 ho_add "$(ho_free one app/)"
 ho_has "handout: a free sailor who covers the piece gets it, highest rank first" "STARTED proj/one zed "
 ho_out="$(tail -1 "$ho_wh/handout.jsonl" | jq -c '.snapshot.pieces[0].fits')"; [ "$ho_out" = '["zed","ann","bea","deckhand-2","deckhand-10"]' ]
-ho_t "handout: fits are by rank then name, then deckhands by number; a pattern for part of a folder is no fit" $?
+ho_t "handout: fits are by files covered, rank, name with numbers as numbers, then the same area; a pattern for part of a folder is no fit" $?
 cmp -s "$HO/zed.md" "$ho_wh/proj/zed/agent.md"; ho_t "handout: a captain's sailor keeps its agent.md" $?
-ho_drop one; ho_add "$(ho_free two docs/x)"; ho_has "handout: with no fit, the lowest free deckhand" "STARTED proj/two deckhand-2 "
-ho_add "$(ho_free three docs/y)"; ho_has "handout: then the next one" "STARTED proj/three deckhand-10 "
-ho_add "$(ho_free four docs/z)"; ho_has "handout: and a new one when nobody is free" "STARTED proj/four deckhand-1 "
-ho_drop one; ho_add "$(ho_piece five app/q '{"sailor":null,"field":"f","files":["app/q","docs/q"]}')"; ho_has "handout: a sailor who covers only some of the files is no fit" "STARTED proj/five deckhand-3 "
+ho_drop one; ho_add "$(ho_free two docs/x ' the one. ')"; ho_has "handout: with no files fit, the recruit of the same area, whatever the case and final dot" "STARTED proj/two deckhand-2 "
+ho_add "$(ho_free three docs/y 'the one')"; ho_has "handout: then the next one" "STARTED proj/three deckhand-10 "
+ho_add "$(ho_free four docs/z 'the one')"; ho_has "handout: and a new one when nobody is free" "STARTED proj/four ferdinand-magellan "
+ho_drop one; ho_add "$(ho_piece five app/q '{"sailor":null,"field":"q","files":["app/q","docs/q"]}')"; ho_has "handout: a captain's sailor who covers only some of the files is no fit" "STARTED proj/five james-cook "
 ho_out="$(ho_w handout --replay)"; [ $? -eq 0 ]; ho_t "handout --replay decides picks by fit the same" $?
 
-# a reused deckhand
-ho_new; ho_add "$(ho_free one docs/x 'the docs.' $'printf one\n## not a heading\n```\ntrue')"; ho_x="$ho_wh/proj/deckhand-1"
-ho_drop one; echo '- hard won' > "$ho_x/lessons.md"; ho_name="$(grep '^Name:' "$ho_x/agent.md")"; cp "$ho_wh/proj/ann/agent.md" "$HO/ann.was"; cp "$ho_x/agent.md" "$HO/deck.was"
-ho_two='printf "\1 \g<0> two"'
-J5_MODE=kill-before ho_add "$(ho_free two lib/y 'the \1 lib.' "$ho_two")"; cp "$ho_x/agent.md" "$HO/deck.new"; ho_out="$(cat "$ho_x/agent.md")"
-grep -qxF 'Field: the \1 lib.' "$ho_x/agent.md" && grep -qxF -e '- `docs/x`' "$ho_x/agent.md" && grep -qxF -e '- `lib/y`' "$ho_x/agent.md" && grep -qxF "$ho_two" "$ho_x/agent.md" \
-  && ! grep -qE 'printf one|not a heading' "$ho_x/agent.md" && [ "$(grep '^Name:' "$ho_x/agent.md")" = "$ho_name" ] && grep -q 'hard won' "$ho_x/lessons.md" && cmp -s "$HO/ann.was" "$ho_wh/proj/ann/agent.md"
-ho_t "handout: a reused deckhand gets the new field, test and files, and keeps name and lessons" $?
+# a captain's sailor by its area: folder name, a twin without its number, or the Field: text
+ho_new; ho_sailor data-tools 'the data tools, in prose\n'; ho_sailor data-tools-2 'prose\n'; ho_sailor web 'prose\n' private
+cp "$ho_wh/proj/data-tools/agent.md" "$HO/data.md"
+ho_add "$(ho_free one docs/x 'Data-Tools.')"; ho_has "handout: a piece's field finds the sailor of that name" "STARTED proj/one data-tools "
+cmp -s "$HO/data.md" "$ho_wh/proj/data-tools/agent.md"; ho_t "handout: picked by its field, its agent.md stays byte for byte" $?
+ho_add "$(ho_free two docs/y 'data-tools')"; ho_has "handout: and its twin" "STARTED proj/two data-tools-2 "
+ho_drop one; ho_drop two; ho_add "$(ho_free three docs/z 'F')"; ho_has "handout: and by the Field: text, highest rank first" "STARTED proj/three web "
+
+# a recruit by its files: one is enough, the most covered first; 8 recruits and none more is made
+ho_new; ho_sailor deckhand-1 '- `lib/a`\n' sergeant; ho_sailor deckhand-2 '- `lib/b`\n- `lib/c`\n'
+ho_add "$(ho_piece one lib/a '{"sailor":null,"field":"q","files":["lib/a","lib/b","lib/c"]}')"; ho_has "handout: a recruit who covers some files gets it, most covered first" "STARTED proj/one deckhand-2 "
+ho_new; for n in 1 2 3 4 5 6 7; do ho_sailor deckhand-$n 'prose\n'; done
+ho_add "$(ho_free one docs/x odd)"; ho_has "handout: with 7 recruits an unknown area makes a new one" "STARTED proj/one ferdinand-magellan "
+ho_add "$(ho_free two docs/y odder)"; ho_has "handout: with 8 it goes to one of them" "STARTED proj/two deckhand-1 "
+
+# a returning recruit: an old deckhand, as the script left it
+ho_new; ho_x="$ho_wh/proj/deckhand-1"; ho_sailor deckhand-1 ''
+printf '# deckhand-1\n\nName: Zheng He (only a label)\n\nField: the docs.\n\n## Yours\n- `docs/x`\n\n## Test\n````sh\nprintf one\n## not a heading\n```\n````\n' > "$ho_x/agent.md"
+cp "$ho_wh/proj/ann/agent.md" "$HO/ann.was"; cp "$ho_x/agent.md" "$HO/deck.was"
+J5_MODE=kill-before ho_add "$(ho_free two lib/y 'THE DOCS' 'printf "\1 \g<0> two"')"; cp "$ho_x/agent.md" "$HO/deck.new"; ho_out="$(cat "$ho_x/agent.md")"
+printf '# deckhand-1\n\nName: Zheng He (only a label)\n\nField: the docs.\n\n## Yours\n- `docs/x`\n- `lib/y`\n\n## Test\nThe commands that prove a piece come with each piece.\n' | cmp -s - "$ho_x/agent.md" && cmp -s "$HO/ann.was" "$ho_wh/proj/ann/agent.md"
+ho_t "handout: a returning recruit gains the files and the fixed test line, and keeps its name and field" $?
+cmp -s "$ho_wh/proj/ann/lessons.md" "$ho_x/lessons.md"; ho_t "handout: a recruit without lessons gets a copy" $?
 cp "$HO/deck.was" "$ho_x/agent.md"; ho_age; ho_out="$(ho_w handout)"; [[ "$ho_out" == *"STARTED proj/two deckhand-1 "* ]] && cmp -s "$HO/deck.new" "$ho_x/agent.md"
 ho_t "handout: a start cut off before the change makes it when resumed" $?
-ho_drop two; { sed -n '1,/^## Yours/p' "$HO/deck.new"; for n in $(seq 1 40); do printf -- '- `old/%s`\n' "$n"; done; printf '\n'; sed -n '/^## Test/,$p' "$HO/deck.new"; } > "$ho_x/agent.md"
-ho_add "$(ho_piece three old/1 '{"sailor":null,"field":"f","files":["old/1","new/a"]}')"; ho_out="$(cat "$ho_x/agent.md")"
+ho_drop two; echo '- hard won' > "$ho_x/lessons.md"; ho_add "$(ho_free three lib/y 'the docs')"
+[[ "$ho_out" == *"STARTED proj/three deckhand-1 "* ]] && cmp -s "$HO/deck.new" "$ho_x/agent.md" && grep -q 'hard won' "$ho_x/lessons.md"
+ho_t "handout: files it has already leave agent.md byte for byte, and its lessons stay" $?
+ho_drop three; { sed -n '1,/^## Yours/p' "$HO/deck.new"; for n in $(seq 1 40); do printf -- '- `old/%s`\n' "$n"; done; printf '\n'; sed -n '/^## Test/,$p' "$HO/deck.new"; } > "$ho_x/agent.md"
+ho_add "$(ho_piece four old/1 '{"sailor":null,"field":"f","files":["old/1","new/a"]}')"; ho_out="$(cat "$ho_x/agent.md")"
 [ "$(grep -c '^- `' "$ho_x/agent.md")" -eq 40 ] && grep -qxF -e '- `old/1`' "$ho_x/agent.md" && grep -qxF -e '- `new/a`' "$ho_x/agent.md" && ! grep -qxF -e '- `old/2`' "$ho_x/agent.md" && grep -qxF -e '- `old/3`' "$ho_x/agent.md"
 ho_t "handout: at most 40 paths, the oldest go, never one of the piece" $?
 
-ho_new; ho_add "$(ho_free one docs/x)"; ho_drop one; ho_add "$(ho_piece two lib/y '{"sailor":"deckhand-1","prove":["echo two"]}')"; ho_out="$ho_out $(cat "$ho_x/agent.md")"
-[[ "$ho_out" == *"STARTED proj/two deckhand-1 "* ]] && grep -qxF 'echo two' "$ho_x/agent.md" && grep -qxF -e '- `lib/y`' "$ho_x/agent.md" && grep -qxF 'Field: the one.' "$ho_x/agent.md"
-ho_t "handout: a deckhand asked for by name gets the new test and files too, and keeps its field when none is given" $?
+ho_new; ho_add "$(ho_free one docs/x)"; ho_drop one; ho_x="$ho_wh/proj/ferdinand-magellan"; ho_add "$(ho_piece two lib/y '{"sailor":"ferdinand-magellan"}')"; ho_out="$ho_out $(cat "$ho_x/agent.md")"
+[[ "$ho_out" == *"STARTED proj/two ferdinand-magellan "* ]] && grep -qxF -e '- `lib/y`' "$ho_x/agent.md" && grep -qxF 'Field: the one.' "$ho_x/agent.md"
+ho_t "handout: a recruit asked for by name gains the files too, and keeps its field" $?
+
+# whose lessons: the area's sailor, else the highest rank; nobody's: none, and the start goes on
+ho_new; ho_sailor docs 'prose\n'; ho_sailor boss 'prose\n' sergeant; echo '- docs lesson' > "$ho_wh/proj/docs/lessons.md"; echo '- boss lesson' > "$ho_wh/proj/boss/lessons.md"
+ho_off docs; ho_off boss; ho_off ann; ho_add "$(ho_free one docs/x docs)"; ho_out="$(cat "$ho_wh/proj/ferdinand-magellan/lessons.md")"; [ "$ho_out" = '- docs lesson' ]; ho_t "handout: lessons come from the sailor of the piece's area" $?
+ho_add "$(ho_free two lib/y other)"; ho_out="$(cat "$ho_wh/proj/james-cook/lessons.md")"; [ "$ho_out" = '- boss lesson' ]; ho_t "handout: else from the highest rank" $?
+ho_new; rm "$ho_wh/proj/ann/lessons.md"; ho_add "$(ho_free one docs/x)"
+[[ "$ho_out" == *"STARTED proj/one ferdinand-magellan "* ]] && [ ! -e "$ho_wh/proj/ferdinand-magellan/lessons.md" ]; ho_t "handout: no lessons anywhere, none is made" $?
+
+# free names: none that any project's Name:, folder or account holds; a pass never gives one twice
+ho_new; mkdir -p "$ho_wh/other/x" "$ho_wh/other/james-cook"; echo 'Name: Ferdinand Magellan (x)' > "$ho_wh/other/x/agent.md"
+ho_add "$(ho_free one docs/x)"; ho_has "handout: a name in use and a folder's slug are skipped" "STARTED proj/one zheng-he "
+ho_new; mkdir -p "$ho_wh/other"; n=0
+while read -r ho_x; do n=$((n+1)); mkdir "$ho_wh/other/s$n"; echo "Name: $ho_x" > "$ho_wh/other/s$n/agent.md"; done < <(python3 -I -B -c 'import importlib.util,sys
+s=importlib.util.spec_from_file_location("r",sys.argv[1]); r=importlib.util.module_from_spec(s); s.loader.exec_module(r); print("\n".join(r.NAMES[1:]))' "$WN_ROOT/scripts/warcamp-roster.py")
+ho_add "$(ho_piece one app/a)" "$(ho_piece two app/two)" "$(ho_free three docs/x)"
+[ "$(grep -h '^Name:' "$ho_wh"/proj/*/agent.md | grep -c 'Ferdinand Magellan')" -eq 1 ] && grep -q '^Name: Ferdinand Magellan ' "$ho_wh/proj/ferdinand-magellan/agent.md"
+ho_t "handout: the last free name goes to the recruit, not to a twin of the same pass" $?
 
 # a switched-off account
 ho_new; ho_off ann; ho_add "$(ho_piece one app/one)"; ho_has "handout: a piece that names a switched-off sailor waits" "waiting: proj/one  the account of ann is switched off"
-ho_add "$(ho_free two app/two)"; ho_has "handout: a switched-off sailor gets no work by fit" "STARTED proj/two deckhand-1 "
-ho_drop two; ho_off deckhand-1; ho_add "$(ho_free three app/three)"; ho_has "handout: its name stays taken" "STARTED proj/three deckhand-2 "
-ho_out="$(jq -c '[.providerInstances["soldier-ann", "soldier-deckhand-1"].enabled]' "$HO/settings.json")"; [ "$ho_out" = '[false,false]' ]; ho_t "handout: the switch is never changed" $?
+ho_add "$(ho_free two app/two)"; ho_has "handout: a switched-off sailor gets no work by fit" "STARTED proj/two ferdinand-magellan "
+ho_drop two; ho_off ferdinand-magellan; ho_add "$(ho_free three app/three)"; ho_has "handout: its name stays taken" "STARTED proj/three james-cook "
+ho_out="$(jq -c '[.providerInstances["soldier-ann", "soldier-ferdinand-magellan"].enabled]' "$HO/settings.json")"; [ "$ho_out" = '[false,false]' ]; ho_t "handout: the switch is never changed" $?
 ho_new; J5_MODE=kill-before ho_add "$(ho_piece one app/one)"; ho_off ann; ho_age; ho_out="$(ho_w handout)"; ho_has "handout: a cut-off start is not resumed on a sailor switched off since" "waiting: proj/one  start failed: the account of ann is switched off"
 [ ! -e "$HO/bin/chats" ]; ho_t "handout: and it gets no chat" $?
 # the failed record by hand: a real failed start of a new sailor waits 30 s
-ho_new; J5_MODE=kill-before ho_add "$(ho_free one docs/x)"; echo '{"event": "failed", "id": "one", "at": "2001-01-01T00:00:00Z"}' >> "$ho_q"; ho_off deckhand-1; ho_out="$(ho_w handout)"
-ho_has "handout: a switched-off deckhand of a failed start is passed over" "STARTED proj/one deckhand-2 "
+ho_new; J5_MODE=kill-before ho_add "$(ho_free one docs/x)"; echo '{"event": "failed", "id": "one", "at": "2001-01-01T00:00:00Z"}' >> "$ho_q"; ho_off ferdinand-magellan; ho_out="$(ho_w handout)"
+ho_has "handout: a switched-off recruit of a failed start is passed over" "STARTED proj/one james-cook "
 ho_out="$(python3 -I -B - "$WN_ROOT/scripts/warcamp-handout.py" 2>&1 <<'EOF2'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("h", sys.argv[1]); h = importlib.util.module_from_spec(spec); spec.loader.exec_module(h)
@@ -9906,6 +9953,18 @@ s_ = ["a", "b", "deckhand-4"]
 assert got({"fits": ["b"], "again": "deckhand-4"}, sailors=s_) == ["deckhand-4"]
 assert got({"fits": ["b"], "again": "a"}, sailors=s_) == ["b"]
 assert got({}) == ["deckhand-1"]
+s_ = ["a", "b", "abel-tasman"]
+assert got({"fits": ["b"], "again": "abel-tasman"}, sailors=s_) == ["abel-tasman"]
+def new(free, named=None, taken=()):
+    one = {"project": "p", "files": ["f"], "after": [], "sailor": named, "heavy": False}
+    s = {"load": 1, "free_gb": 100, "mem_gb": 20, "at_work": 0, "heavy_at_work": 0, "busy": {"ann": "x"}, "taken": ["ann", *taken], "free": free,
+         "projects": {"p": {"blocked": None, "sailors": ["ann"], "captain": 0, "merged": [], "dropped": [], "held": []}},
+         "pieces": [dict(one, id="i", files=["f"]), dict(one, id="j", files=["g"])]}
+    return [x["sailor"] for x in h.decide(s)["starts"]]
+assert new(["abel-tasman", "james-cook"]) == ["abel-tasman", "james-cook"]
+assert new(["abel-tasman", "james-cook"], taken=["abel-tasman"]) == ["james-cook", "deckhand-1"]
+assert new([]) == ["deckhand-1", "deckhand-2"]
+assert new(["abel-tasman"], "ann") == ["ann-2", "ann-3"]
 print("ok")
 EOF2
 )"; [ "$ho_out" = ok ]; ho_t "decide: the fits in order, after the deckhand of a failed start" $?

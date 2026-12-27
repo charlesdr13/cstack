@@ -25,6 +25,13 @@ SETTINGS = os.environ.get("WARCAMP_C13_SETTINGS") or os.path.expanduser("~/.j5co
 PROOF = re.compile(r"(?:^|\D)(\d+) proven, \d+ dropped; open: (\d+)\s*$")
 OPEN = re.compile(r"(?:^|; )open: (\d+)\s*$")
 PAGE_WORDS = 800
+NAMES = """Ferdinand Magellan,James Cook,Zheng He,Ibn Battuta,Vasco da Gama,Leif Erikson,Roald Amundsen,Ernest Shackleton,
+Gudrid Thorbjarnardottir,Jeanne Baret,Abel Tasman,Bartolomeu Dias,John Cabot,Francis Drake,Willem Barents,Henry Hudson,
+Vitus Bering,Louis de Bougainville,Matthew Flinders,George Vancouver,Fridtjof Nansen,Robert Peary,Matthew Henson,Tupaia,
+Ahmad ibn Majid,Pytheas,Hanno,Xu Fu,Rabban Bar Sauma,Juan Sebastian Elcano,Jacques Cartier,Samuel de Champlain,
+Pedro Alvares Cabral,Amerigo Vespucci,Mary Kingsley,Isabella Bird,Freya Stark,Gertrude Bell,Ellen MacArthur,Joshua Slocum,
+Robin Knox-Johnston,Naomi James,Tim Severin,Thor Heyerdahl,Jacques Cousteau,Sylvia Earle""".replace("\n", "").split(",")
+PEOPLE = {n.lower().replace(" ", "-"): n for n in NAMES}  # a recruit's folder -> its person
 # shortcut: known shapes only, it will not catch a bare random string
 SECRET = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY"
                     r"|(?<![A-Za-z0-9])(?:sk-|ghp_|gho_|github_pat_|xox[a-z]-)[A-Za-z0-9_-]{8,}"
@@ -475,10 +482,15 @@ def matched(patterns, files):
     return {f for f in files if any(p.match(f) for p in patterns)}
 
 
+def is_recruit(name):
+    """A sailor the script made for a piece that named none: a person of NAMES, or `deckhand-<n>`."""
+    return name in PEOPLE or bool(re.fullmatch(r"deckhand-\d+", name))
+
+
 def script_recruit(name, soldiers):
-    """`deckhand-<n>`, or a numbered twin of another sailor of the project."""
+    """A recruit, or a numbered twin of another sailor of the project."""
     found = re.fullmatch(r"(.+)-\d+", name)
-    return bool(found) and (found.group(1) == "deckhand" or found.group(1) in soldiers)
+    return is_recruit(name) or bool(found) and found.group(1) in soldiers
 
 
 def enlist(args):

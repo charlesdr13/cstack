@@ -709,9 +709,18 @@ prints it when run in the project's folder or one of its git worktrees.
 `brief`, `after`, `heavy`), all or none, from a C13 thread, which becomes their captain. `handout` starts
 each piece the moment it can run, and prints what it started and why the rest waits. A piece that names a
 soldier goes to it or, when that one is busy, to a numbered twin. A piece that names none goes to the
-deckhand its failed start made, else a free soldier whose `## Yours` covers all its files (highest rank
-first, then name), else a free `deckhand-<n>` (lowest number first), else a new one the script recruits.
-A reused deckhand gets the piece's field, test and files (at most 40 paths). A soldier whose C13 account
+recruit its failed start made, else the first free soldier who fits, else a new recruit. A soldier fits
+when its `## Yours` covers all the piece's files, or its area is the piece's `field` (its `Field:` line or
+folder name, a twin's without the number; case and a final dot do not count), or it is a recruit and covers
+some of the files. Most files covered goes first, then rank, then name. Once a project has 8 recruits, the
+others are asked too before a new one is made. So name the soldier when the area is somebody's, else give
+`field` the same short text each time.
+
+A recruit is a lasting soldier with a person's name (folder `abel-tasman`, account `soldier-abel-tasman`;
+`deckhand-<n>` when the names run out). When it returns, the piece's files are added to its `## Yours` (at
+most 40 paths); its `Field:` and `Name:` stay, and the commands that prove a piece come with the piece.
+One without `lessons.md` starts with a copy from the soldier of that area, else from the highest-ranked
+one that has it. A soldier whose C13 account
 is switched off gets nothing. It also runs by itself,
 silently, after a run records a phase or closes and after `warcamp push`. `next` shows what the last pass
 left waiting; `handout --replay` decides every logged pass again and counts the differences.
@@ -779,7 +788,7 @@ A ship is one captain over one or several repos. A vice admiral's chat, in the f
 3. For each project: `warcamp page <project> --file F`, `warcamp block <project> on` and
    `warcamp vice <project> on`. The block and the vice admiral follow the project the captain's chat sits in,
    so there they cover what the captain does in the other repos too.
-4. Recruit nobody by hand: the hand-out script recruits sailors when pieces are queued.
+4. Recruit nobody by hand: the hand-out script recruits lasting sailors when pieces are queued.
 
 In a ship's repo, `warcamp rules` ends with the other repos and their commands, `warcamp next` (no folder)
 lists their pieces too, and `warcamp show <name>` shows all its projects. Sailors, worktrees, the review log,
@@ -799,7 +808,7 @@ file (the main checkout) and, if C13's settings file exists (`~/.j5code/userdata
 `WARCAMP_C13_SETTINGS`), adds the account `soldier-<name>`. The agent file needs a `Field:` line and at
 least one backticked path under `## Yours`. It refuses a name already in use, a sixth soldier in a
 project, and a soldier whose files are 70% or more already another's. Soldiers the script recruited
-(`deckhand-<n>`, `<soldier>-<n>`) count for neither limit.
+(a person's name, `deckhand-<n>`, `<soldier>-<n>`) count for neither limit.
 
 `show` lists every soldier with its rank, points and last 10 missions (`--json` has up to 40, and the
 last 5 reflections). It reads only local records and

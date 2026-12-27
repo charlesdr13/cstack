@@ -41,8 +41,8 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
 3. Split the work by soldiers' areas into pieces sharing no files, as a JSON list, and run `warcamp queue <repo dir> --file <file>`:
    `[{"id": "parser", "goal": "...", "files": ["src/parse/"], "prove": ["cargo test parse"], "brief": "...", "sailor": "rex", "heavy": true},`
    ` {"id": "parse-screen", "goal": "...", "files": ["app/parse.tsx"], "prove": ["bun test parse"], "field": "React screens", "after": ["parser"]}]`
-4. `id`: always new. `sailor`: the soldier whose area it is, else give `field`. `brief`: the wiki facts (soldiers cannot read it). `after`: pieces that must be merged first. `heavy: true`: a Rust or app build.
-5. The script starts pieces, adds a deckhand for a busy soldier, and `warcamp next` says what waits and why. Over 1 piece waiting for your check stops new starts: check first. Redo a stopped soldier's piece: `warcamp queue <repo dir> --drop <id>`, then queue a new id. Never write to ~/.warcamp by hand.
+4. `id`: always new. `sailor`: the area's soldier, else give `field` the same short text each time. `brief`: the wiki facts (soldiers cannot read it). `after`: pieces that must be merged first. `heavy: true`: a Rust or app build.
+5. The script starts pieces, recruits lasting sailors, and `warcamp next` says what waits and why. Over 1 piece waiting for your check stops new starts: check first. Redo a stopped soldier's piece: `warcamp queue <repo dir> --drop <id>`, then queue a new id. Never write to ~/.warcamp by hand.
 
 ## Check and review
 1. After a soldier's message, t3_thread_wait on its thread: files land when its turn ends. Have the checker read the whole diff and new files once, run the proof commands, and say if anything outside the piece's files changed. After 3 failed tries, tell Charles.
