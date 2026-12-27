@@ -9851,7 +9851,7 @@ pg_with "$PG/linked/deep" "$pg_rules"$'\n\n'"$pg_none" "rules in a linked worktr
 wn_new sh-ship; SH="$BOX/sh_"; sh_wh="$W/wh"; sh_app="$SH/app"; sh_api="$SH/api"; mkdir -p "$SH/out" "$SH/plain"
 for d in app api third twin/app twin/api; do sl_git init -q -b main "$SH/$d"; sl_git -C "$SH/$d" commit -q --allow-empty -m base; done
 sl_git -C "$sh_app" worktree add -q -b other "$SH/linked"
-sh_w() { (cd "${SH_CWD:-$SH/out}" && env WARCAMP_HOME="$sh_wh" WARCAMP_GH_TIMEOUT=2 PATH="${SH_PATH:-$W/bin:$PATH}" bash "$WCS" "$@" 2>&1); }
+sh_w() { (cd "${SH_CWD:-$SH/out}" && env WARCAMP_HOME="$sh_wh" WARCAMP_GH_TIMEOUT=2 SECONDS="${SH_SEC:-0}" PATH="${SH_PATH:-$W/bin:$PATH}" bash "$WCS" "$@" 2>&1); }
 sh_t() { if [ "$2" -eq 0 ]; then echo "  PASS  $1"; pass=$((pass+1)); else echo "  FAIL  $1: ${sh_out:-}"; fail=$((fail+1)); fi; }
 sh_snap() { { find "$sh_wh" -printf '%p %y\n' | sort; find "$sh_wh" -type f -exec cat {} + ; } | sha256sum; }
 sh_files() { cat "$sh_wh/$1/path" "$sh_wh/$1/ship" 2>/dev/null; }
@@ -9865,7 +9865,7 @@ sh_no() { # sh_no LABEL TEXT args...: one REFUSED line with TEXT, exit 1, nothin
   local l="$1" x="$2" rc before; shift 2; before="$(sh_snap)"; sh_out="$(sh_w ship "$@")"; rc=$?
   { [ "$rc" -eq 1 ] && [[ "$sh_out" == "REFUSED: "*"$x"* && "$sh_out" != *$'\n'* ]] && [ "$(sh_snap)" = "$before" ]; }; sh_t "ship refuses $l" $?
 }
-for n in Bad 1a a_b ''; do sh_no "the name '$n'" "bad ship name" "$n" "$sh_api"; done
+for n in Bad 1a a_b '' "$(printf 'a%.0s' {1..65})"; do sh_no "the name '$n'" "bad ship name" "$n" "$sh_api"; done
 sh_no "a folder that is no git repository" "is not a git repository" legion "$sh_api" "$SH/plain"
 SH_CWD="$sh_api" sh_no "an empty folder name, run inside a repo" "is not a git repository" legion "$sh_api" ''
 sh_no "a project that is another repo" "already belongs to $sh_app" legion "$sh_api" "$SH/twin/app"
@@ -9902,10 +9902,29 @@ mv "$sh_api" "$SH/api.away"
 sh_out="$(SH_CWD="$sh_app" sh_w next)"; [ $? -eq 0 ] && [ "$sh_out" = "$sh_own"$'\n\n'"== api ($sh_api)"$'\n'"cannot list pieces: no folder at $sh_api"$'\n\n'"== proj ($W/proj)"$'\n'"${sh_p#*$'\n'}" ]; sh_t "next: a repo that cannot be listed is said, the rest shown, exit 0" $?
 mkdir "$sh_api"; sh_out="$(SH_CWD="$sh_app" sh_w next)"; [ $? -eq 0 ] && [[ "$sh_out" == *"== api ($sh_api)"$'\ncannot list pieces: '*"not a git repository"*"== proj "* ]]; sh_t "next: so is a folder that is no repository" $?
 rmdir "$sh_api"; mv "$SH/api.away" "$sh_api"
+: > "$sh_wh/api/path"; sh_out="$(SH_CWD="$sh_app" sh_w next)"; [ $? -eq 0 ] && [[ "$sh_out" == *"== api ($sh_wh/api/path)"$'\n'"cannot list pieces: no folder at $sh_wh/api/path"$'\n\n'"== proj "* ]]; sh_t "next: so is a repo whose path record is empty" $?
+echo "$sh_api" > "$sh_wh/api/path"
+git init -q "$sh_app/inner"; sh_out="$(SH_CWD="$sh_app/inner" sh_w next)"; [ "$sh_out" = "$(sh_w next "$sh_app/inner")" ] && [[ "$sh_out" == *"no open pieces" ]]; sh_t "next: another repo inside the project's folder is not of its ship" $?
+rm -rf "$sh_app/inner"
+sh_out="$(SH_CWD="$SH/linked" sh_w next)"; [[ "$sh_out" == *"== api "*"== proj "* ]]; sh_t "next: a worktree elsewhere is of the ship" $?
+# `timeout` stub: the listing of api is cut off, or takes 4 s
+mkdir "$SH/cut"; { printf '#!/usr/bin/env bash\nreal=%q\n' "$(command -v timeout)"
+  cat <<'EOF2'
+if [[ "$*" == *"/warcamp-next.sh "*"/sh_/api" ]]; then [ "$SH_CUT" = slow ] || exit "$SH_CUT"; sleep 4; exec "$real" 20 "${@:4}"; fi
+exec "$real" "$@"
+EOF2
+} > "$SH/cut/timeout"; chmod +x "$SH/cut/timeout"
+for n in 124 137; do
+  sh_out="$(SH_CUT=$n SH_CWD="$sh_app" SH_PATH="$SH/cut:$W/bin:$PATH" sh_w next)"; [ $? -eq 0 ] && [[ "$sh_out" == *"== api ($sh_api)"$'\ncannot list pieces: timed out\n\n'"== proj "* ]]; sh_t "next: a repo cut off with $n is said, the rest shown, exit 0" $?
+done
+# started 2 s before the own pieces' limit: that limit does not end the other repos
+sh_out="$(SH_CUT=slow SH_SEC=48 SH_CWD="$sh_app" SH_PATH="$SH/cut:$W/bin:$PATH" sh_w next)"; [ $? -eq 0 ] && [ "$sh_out" = "$sh_want" ]; sh_t "next: the own pieces' limit leaves the other repos running" $?
 
 # show (R5)
 sh_out="$(sh_w show)"; grep -qxF "api ($sh_api)  ship legion" <<<"$sh_out" && grep -qxF "proj ($W/proj)  ship legion" <<<"$sh_out" && [[ "$sh_out" != *third* ]]; sh_t "show: a ship's projects, with no sailors too, say the ship at the end" $?
 sh_out="$(sh_w show legion --json)"; jq -e '[.projects[] | [.project, .ship]] == [["api","legion"],["app","legion"],["proj","legion"]] and .problems == []' <<<"$sh_out" >/dev/null; sh_t "show <ship>: every project of it, as ship in --json" $?
+echo on > "$sh_wh/third/captain-block"; sh_out="$(sh_w show '' --json)"; jq -e '.projects == [] and (.problems | length) == 1' <<<"$sh_out" >/dev/null; sh_t "show '': no project, not every one without a ship" $?
+rm "$sh_wh/third/captain-block"
 
 sh_out="$(sh_w ship legion)"; [ $? -eq 0 ] && [ "$sh_out" = "ship legion: no repos" ] && [ -z "$(find "$sh_wh" -name ship)" ] && [ -f "$sh_wh/api/path" ]; sh_t "ship: with no repos every repo leaves" $?
 

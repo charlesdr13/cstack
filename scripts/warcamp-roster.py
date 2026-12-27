@@ -143,9 +143,8 @@ def ship_of(project):
 def mates(project):
     """The other repos of the project's ship: [(project, folder)]."""
     name = ship_of(project)
-    found = [(n, maybe(os.path.join(HOME, n, "path")).strip()) for n in folders(HOME)
-             if name and n != project and ship_of(n) == name]
-    return [(n, path) for n, path in found if path]
+    records = [(n, os.path.join(HOME, n, "path")) for n in folders(HOME) if name and n != project and ship_of(n) == name]
+    return [(n, maybe(record).strip() or record) for n, record in records]  # no folder: name the empty record
 
 
 # ---- records ---------------------------------------------------------------------------------------
@@ -306,7 +305,7 @@ def collect(only):
     except OSError as e:
         names, problems = [], ["%s: %s" % (HOME, e.strerror)]
     if only is not None:  # a project's name, or a ship's
-        names = [n for n in names if n == only or ship_of(n) == only]
+        names = [n for n in names if n == only or (only and ship_of(n) == only)]
         if not names:
             problems.append("%s: no such project" % only)
     for project in names:
@@ -539,8 +538,8 @@ def recruit(args):
 # ---- ship --------------------------------------------------------------------------------------------
 
 def assemble(name, repos):
-    if not re.fullmatch(r"[a-z][a-z0-9-]*", name):
-        raise Refused("bad ship name: use [a-z][a-z0-9-]*")
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", name):
+        raise Refused("bad ship name: use [a-z][a-z0-9-]*, at most 64 characters")
     wanted = {}
     for repo in repos:  # everything is checked before anything is written
         trees = os.path.isdir(repo) and git(repo, "worktree", "list", "--porcelain")
@@ -642,6 +641,11 @@ def page(args):
     return 1
 
 
+def worktrees(repo):
+    lines = (git(repo, "worktree", "list", "--porcelain") or "").split("\n")
+    return {os.path.realpath(t.removeprefix("worktree ")) for t in lines if t.startswith("worktree ")}
+
+
 def current():
     """The project the current folder belongs to, or None."""
     cwd = os.path.realpath(os.getcwd())
@@ -652,8 +656,7 @@ def current():
             paths[name] = os.path.realpath(path)
     found = [n for n, p in paths.items() if os.path.commonpath([p, cwd]) == p]
     if not found:  # a linked worktree lies elsewhere
-        trees = git(cwd, "worktree", "list", "--porcelain") or ""
-        trees = {os.path.realpath(t.removeprefix("worktree ")) for t in trees.split("\n") if t.startswith("worktree ")}
+        trees = worktrees(cwd)
         found = [n for n, p in paths.items() if p in trees]
     return max(found, key=lambda n: len(paths[n])) if found else None
 
@@ -677,7 +680,10 @@ def here(args):
 def mates_cmd(args):
     """For `warcamp next`: `project<TAB>folder` of each other repo of the current project's ship."""
     project = current()
-    for name, path in mates(project) if project else []:
+    # another repo inside the project's folder is not of its ship
+    if not project or os.path.realpath(maybe(os.path.join(HOME, project, "path")).strip()) not in worktrees(os.getcwd()):
+        return 0
+    for name, path in mates(project):
         print("%s\t%s" % (printable(name, 200), printable(path, 4000)))
     return 0
 

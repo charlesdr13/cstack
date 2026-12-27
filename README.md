@@ -754,7 +754,7 @@ a service whose socket lives elsewhere is reachable.
 
 A ship is one captain over one or several repos.
 
-1. `warcamp ship <name> <repo dir>...` (the name is `[a-z][a-z0-9-]*`). Name every repo of the ship: one left
+1. `warcamp ship <name> <repo dir>...` (the name is `[a-z][a-z0-9-]*`, at most 64 characters). Name every repo of the ship: one left
    out leaves it, and with no repo dirs all do. It works for one repo too.
 2. Start the captain's chat in one of those repos, with its first mission.
 3. For each project: `warcamp page <project> --file F`, `warcamp block <project> on` and
