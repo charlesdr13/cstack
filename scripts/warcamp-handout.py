@@ -35,6 +35,7 @@ HEADER = re.compile(r"^(\(detached \w+\)|\S+)  (\S+)  (.+?)  \(review rounds: [^
 # states of `warcamp next` in which a piece waits for the captain
 CAPTAIN = re.compile(r"uncommitted work|never reviewed|soldier work after|.* changed after the last review|cannot tell what the "
                      r"last review|a finished review is not recorded|reviewed and not pushed|soldier stopped")
+DECKHAND = re.compile(r"deckhand-(\d+)")
 CALLED = "(only what people call you on screen; work and write as usual)"
 NAMES = """Ferdinand Magellan,James Cook,Zheng He,Ibn Battuta,Vasco da Gama,Leif Erikson,Roald Amundsen,Ernest Shackleton,
 Gudrid Thorbjarnardottir,Jeanne Baret,Abel Tasman,Bartolomeu Dias,John Cabot,Francis Drake,Willem Barents,Henry Hudson,
@@ -234,7 +235,8 @@ def decide(s):
             mates = sorted((int(n[len(named) + 1:]), n) for n in p["sailors"] if re.fullmatch(re.escape(named) + r"-\d+", n))
             sailor = next((n for n in [named] + [n for _, n in mates] if n in p["sailors"] and n not in busy), None)
         else:  # the deckhand its failed start made, else whoever fits
-            sailor = next((n for n in [piece.get("again")] + piece.get("fits", []) if n in p["sailors"] and n not in busy), None)
+            again = [n for n in [piece.get("again")] if n and DECKHAND.fullmatch(n)]
+            sailor = next((n for n in again + piece.get("fits", []) if n in p["sailors"] and n not in busy), None)
         why = (p["blocked"] if p["blocked"]
                else "after %s, which %s" % (unmet[0], "was dropped" if unmet[0] in p["dropped"] else "is not merged") if unmet
                else "shares %s with %s" % tuple(clash) if clash
@@ -395,7 +397,7 @@ def fits(project, sailors, files):
     cover, hands = [], []
     for n in sailors:
         folder = os.path.join(roster.HOME, project, n)
-        number = re.fullmatch(r"deckhand-(\d+)", n)
+        number = DECKHAND.fullmatch(n)
         try:
             if roster.matched(roster.yours(maybe(os.path.join(folder, "agent.md"))), files) == set(files):
                 cover.append((-roster.RANKS.index(roster.rank_of(folder)), n))
@@ -503,7 +505,8 @@ def refit(agent, p):
         older = older[max(0, len(older) + len(new) - 40):]  # the oldest go, never one of this piece
         return "".join(line + "\n" for line in [x for x in lines if x not in paths] + older + new)
 
-    agent = re.sub(r"^Field:.*$", lambda _: "Field: %s" % p.get("field"), agent, count=1, flags=re.M)
+    if p.get("field"):  # a piece that names its sailor may have none
+        agent = re.sub(r"^Field:.*$", lambda _: "Field: %s" % p["field"], agent, count=1, flags=re.M)
     return section(section(agent, "Yours", owned), "Test", lambda _: tests(p))
 
 
@@ -511,8 +514,9 @@ def make_sailor(repo, p, sailor):
     """Enlists the deckhand a start names, or fits a used one to the piece; True when it enlisted."""
     project, named = p["project"], p.get("sailor")
     folder = os.path.join(roster.HOME, project, sailor)
-    deckhand = not named and re.fullmatch(r"deckhand-\d+", sailor)
-    if sailor == named or not named and not deckhand:  # a captain's sailor is never remade or rewritten
+    twin = named and sailor != named
+    deckhand = not twin and DECKHAND.fullmatch(sailor)
+    if not twin and not deckhand:  # a captain's sailor is never remade or rewritten
         return False
     agent_path, names = os.path.join(folder, "agent.md"), accounts()[0]
     source = os.path.join(roster.HOME, project, named) if named else None
@@ -574,6 +578,8 @@ def seated(p, start, thread):
 def seat(repo, p, start, lock, resumed=False):
     """Makes the chat of a written `start` and records it."""
     sailor = roster.text(start, "sailor")
+    if "soldier-" + sailor in accounts()[2]:  # switched off since the start was written
+        raise Failed("the account of %s is switched off" % sailor)
     new = make_sailor(repo, p, sailor) or resumed and sailor != p.get("sailor")
     default = default_branch(repo)
     if not default:

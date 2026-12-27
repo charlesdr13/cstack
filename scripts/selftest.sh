@@ -9158,6 +9158,22 @@ wr_out="$(pr_w show abb)"; [ $? -eq 0 ] && [[ "$wr_out" == *"problem: abb: "* ]]
 pr_w rank ddd/vet sergeant --reason up >/dev/null; wr_out="$(pr_w handout)"; [ "$(cat "$pr_wh/ddd/vet/rank")" = lieutenant ]
 wr_t "raised by hand again, the points count again" $?
 
+echo '{"from":"sergeant","to":"private","reason":"by hand"}' > "$pr_wh/ddd/vet/ranks.jsonl"; echo private > "$pr_wh/ddd/vet/rank"; pr_w rank ddd/vet private --reason same >/dev/null; pr_w handout >/dev/null
+[ "$(cat "$pr_wh/ddd/vet/rank")" = private ]; wr_t "the same rank given again does not undo a lowering" $?
+wr_out="$(WARCAMP_HOME="$pr_wh" WARCAMP_C13_SETTINGS="$PR/none.json" python3 -I -B - "$(dirname "$WCS")/warcamp-roster.py" 2>&1 <<'EOF2'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("r", sys.argv[1]); r = importlib.util.module_from_spec(spec); spec.loader.exec_module(r)
+folder, real = r.HOME + "/ccc/low", r.collect
+r.set_rank(folder, "rookie", "test"); open(folder + "/ranks.jsonl", "w").close()
+def slow(only):
+    out = real(only)
+    r.set_rank(folder, "lieutenant", "by hand")
+    return out
+r.collect = slow; r.promote()
+print("rank:", r.rank_of(folder))
+EOF2
+)"; [ "$(tail -1 <<<"$wr_out")" = "rank: lieutenant" ]; wr_t "a rank raised by hand during a pass is not lowered by it" $?
+
 # the limit of five and the 70% count only sailors the script did not recruit
 wr_put() { mkdir -p "$wr_wh/proj/$1"; printf 'Field: f\n## Yours\n- `docs/**`\n' > "$wr_wh/proj/$1/agent.md"; }
 rm -rf "$wr_wh/proj/mo"; for n in ann-3 deckhand-1 deckhand-2 deckhand-3; do wr_put $n; done
@@ -9862,25 +9878,33 @@ ho_add "$(ho_piece three old/1 '{"sailor":null,"field":"f","files":["old/1","new
 [ "$(grep -c '^- `' "$ho_x/agent.md")" -eq 40 ] && grep -qxF -e '- `old/1`' "$ho_x/agent.md" && grep -qxF -e '- `new/a`' "$ho_x/agent.md" && ! grep -qxF -e '- `old/2`' "$ho_x/agent.md" && grep -qxF -e '- `old/3`' "$ho_x/agent.md"
 ho_t "handout: at most 40 paths, the oldest go, never one of the piece" $?
 
+ho_new; ho_add "$(ho_free one docs/x)"; ho_drop one; ho_add "$(ho_piece two lib/y '{"sailor":"deckhand-1","prove":["echo two"]}')"; ho_out="$ho_out $(cat "$ho_x/agent.md")"
+[[ "$ho_out" == *"STARTED proj/two deckhand-1 "* ]] && grep -qxF 'echo two' "$ho_x/agent.md" && grep -qxF -e '- `lib/y`' "$ho_x/agent.md" && grep -qxF 'Field: the one.' "$ho_x/agent.md"
+ho_t "handout: a deckhand asked for by name gets the new test and files too, and keeps its field when none is given" $?
+
 # a switched-off account
 ho_new; ho_off ann; ho_add "$(ho_piece one app/one)"; ho_has "handout: a piece that names a switched-off sailor waits" "waiting: proj/one  the account of ann is switched off"
 ho_add "$(ho_free two app/two)"; ho_has "handout: a switched-off sailor gets no work by fit" "STARTED proj/two deckhand-1 "
 ho_drop two; ho_off deckhand-1; ho_add "$(ho_free three app/three)"; ho_has "handout: its name stays taken" "STARTED proj/three deckhand-2 "
 ho_out="$(jq -c '[.providerInstances["soldier-ann", "soldier-deckhand-1"].enabled]' "$HO/settings.json")"; [ "$ho_out" = '[false,false]' ]; ho_t "handout: the switch is never changed" $?
+ho_new; J5_MODE=kill-before ho_add "$(ho_piece one app/one)"; ho_off ann; ho_age; ho_out="$(ho_w handout)"; ho_has "handout: a cut-off start is not resumed on a sailor switched off since" "waiting: proj/one  start failed: the account of ann is switched off"
+[ ! -e "$HO/bin/chats" ]; ho_t "handout: and it gets no chat" $?
 # the failed record by hand: a real failed start of a new sailor waits 30 s
 ho_new; J5_MODE=kill-before ho_add "$(ho_free one docs/x)"; echo '{"event": "failed", "id": "one", "at": "2001-01-01T00:00:00Z"}' >> "$ho_q"; ho_off deckhand-1; ho_out="$(ho_w handout)"
 ho_has "handout: a switched-off deckhand of a failed start is passed over" "STARTED proj/one deckhand-2 "
 ho_out="$(python3 -I -B - "$WN_ROOT/scripts/warcamp-handout.py" 2>&1 <<'EOF2'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("h", sys.argv[1]); h = importlib.util.module_from_spec(spec); spec.loader.exec_module(h)
-def got(*pieces, busy=()):
+def got(*pieces, busy=(), sailors=("a", "b", "c")):
     s = {"load": 1, "free_gb": 100, "mem_gb": 20, "at_work": 0, "heavy_at_work": 0, "busy": {n: "x" for n in busy}, "taken": ["a", "b", "c"],
-         "projects": {"p": {"blocked": None, "sailors": ["a", "b", "c"], "captain": 0, "merged": [], "dropped": [], "held": []}},
+         "projects": {"p": {"blocked": None, "sailors": list(sailors), "captain": 0, "merged": [], "dropped": [], "held": []}},
          "pieces": [dict(dict(project="p", id="i%d" % n, files=["f%d" % n], after=[], sailor=None, heavy=False), **p) for n, p in enumerate(pieces)]}
     return [x["sailor"] for x in h.decide(s)["starts"]]
 assert got({"fits": ["gone", "b", "a"]}, {"fits": ["b", "a"]}, {"fits": ["b", "a"]}) == ["b", "a", "deckhand-1"]
 assert got({"fits": ["b", "a"]}, busy=["b"]) == ["a"]
-assert got({"fits": ["b"], "again": "c"}) == ["c"]
+s_ = ["a", "b", "deckhand-4"]
+assert got({"fits": ["b"], "again": "deckhand-4"}, sailors=s_) == ["deckhand-4"]
+assert got({"fits": ["b"], "again": "a"}, sailors=s_) == ["b"]
 assert got({}) == ["deckhand-1"]
 print("ok")
 EOF2

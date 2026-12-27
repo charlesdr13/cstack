@@ -424,7 +424,8 @@ def lowered(folder):
     for line in reversed(maybe(os.path.join(folder, "ranks.jsonl")).split("\n")):
         try:
             r = json.loads(line)
-            return RANKS.index(r["to"]) < RANKS.index(r["from"])
+            if r["to"] != r["from"]:
+                return RANKS.index(r["to"]) < RANKS.index(r["from"])
         except (ValueError, KeyError, TypeError, RecursionError):
             continue
     return False
@@ -437,7 +438,8 @@ def promote():
             folder = os.path.join(HOME, p["project"], s["name"])
             who = "%s/%s" % (p["project"], s["name"])
             try:
-                if s["ready_for"] and not lowered(folder):
+                # read again: somebody may have raised it by hand since the points were counted
+                if s["ready_for"] and RANKS.index(rank_of(folder)) < RANKS.index(s["ready_for"]) and not lowered(folder):
                     old = set_rank(folder, s["ready_for"], "points: %d" % s["points"])
                     print(printable("%s: %s -> %s (points: %d)" % (who, old, s["ready_for"], s["points"]), 500))
             except OSError as e:
