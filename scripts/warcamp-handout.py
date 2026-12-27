@@ -233,8 +233,8 @@ def decide(s):
         if named:
             mates = sorted((int(n[len(named) + 1:]), n) for n in p["sailors"] if re.fullmatch(re.escape(named) + r"-\d+", n))
             sailor = next((n for n in [named] + [n for _, n in mates] if n in p["sailors"] and n not in busy), None)
-        elif piece.get("again") in p["sailors"] and piece["again"] not in busy:
-            sailor = piece["again"]  # the deckhand its failed start made
+        else:  # the deckhand its failed start made, else whoever fits
+            sailor = next((n for n in [piece.get("again")] + piece.get("fits", []) if n in p["sailors"] and n not in busy), None)
         why = (p["blocked"] if p["blocked"]
                else "after %s, which %s" % (unmet[0], "was dropped" if unmet[0] in p["dropped"] else "is not merged") if unmet
                else "shares %s with %s" % tuple(clash) if clash
@@ -243,6 +243,7 @@ def decide(s):
                else "8 sailors are at work" if at_work >= 8
                else "%d pieces wait for the captain" % p["captain"] if p["captain"] >= 2
                else "2 heavy pieces are at work" if piece["heavy"] and heavy >= 2
+               else "the account of %s is switched off" % named if named in p.get("off", [])
                else "no sailor %s with a C13 account" % named if named and named not in p["sailors"]
                else "no memory for a new sailor" if not sailor and room < 1
                else None)
@@ -322,14 +323,18 @@ def changed(folder, default):
     return sorted({f for f in out.split("\0") if f and not f.startswith(".charles/")})
 
 
-def project_state(project, listed, busy, names):
+def project_state(project, listed, busy, names, off):
     """What a project with waiting pieces holds; adds its busy sailors to `busy`."""
     repo = maybe(os.path.join(roster.HOME, project, "path")).strip()
-    state = {"blocked": None, "sailors": [], "captain": 0, "merged": [], "dropped": [], "held": []}
+    state = {"blocked": None, "sailors": [], "off": [], "captain": 0, "merged": [], "dropped": [], "held": []}
     if not os.path.isdir(repo):
         state["blocked"] = "no folder for this project"
         return state
-    state["sailors"] = [n for n in roster.soldiers_of(project) if names is None or "soldier-" + n in names]
+    for n in roster.soldiers_of(project):
+        if "soldier-" + n in off:
+            state["off"].append(n)
+        elif names is None or "soldier-" + n in names:
+            state["sailors"].append(n)
     try:
         fetched = run(["git", "-c", "core.hooksPath=/dev/null", "-C", repo, "fetch", "-q", "origin"], 60).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
@@ -375,12 +380,30 @@ def project_state(project, listed, busy, names):
 
 
 def accounts():
-    """The names of C13's accounts, never the rest of the file: it can hold keys."""
+    """(names of C13's accounts, its worktrees folder, names switched off); nothing else: the file can hold keys."""
     try:
         data = json.loads(roster.read(roster.SETTINGS))
-        return set(data.get("providerInstances", {})), data.get("worktreesDirectory")
+        found = data.get("providerInstances", {})
+        off = {n for n, a in found.items() if isinstance(a, dict) and a.get("enabled") is False}
+        return set(found), data.get("worktreesDirectory"), off
     except (OSError, ValueError, AttributeError, TypeError, RecursionError):
-        return None, None
+        return None, None, set()
+
+
+def fits(project, sailors, files):
+    """Who is asked first for a piece that names no sailor: those whose files cover it, then used deckhands."""
+    cover, hands = [], []
+    for n in sailors:
+        folder = os.path.join(roster.HOME, project, n)
+        number = re.fullmatch(r"deckhand-(\d+)", n)
+        try:
+            if roster.matched(roster.yours(maybe(os.path.join(folder, "agent.md"))), files) == set(files):
+                cover.append((-roster.RANKS.index(roster.rank_of(folder)), n))
+            elif number:
+                hands.append((int(number.group(1)), n))
+        except OSError:  # one that cannot be read is not asked
+            continue
+    return [n for _, n in sorted(cover)] + [n for _, n in sorted(hands)]
 
 
 def machine(trees_dir):
@@ -395,7 +418,7 @@ def machine(trees_dir):
 
 
 def snapshot(lists):
-    names, trees_dir = accounts()
+    names, trees_dir, off = accounts()
     load, free, memory = machine(trees_dir)
     taken = {n.removeprefix("soldier-") for n in names or ()}
     for project in roster.folders(roster.HOME):
@@ -429,12 +452,17 @@ def snapshot(lists):
             at_work += coming
             heavy += bool(p.get("heavy")) and (turning or coming)
     for project in sorted({p["project"] for p in waiting}):
-        projects[project] = project_state(project, lists[project], busy, names)
+        projects[project] = project_state(project, lists[project], busy, names, off)
     waiting.sort(key=lambda p: (str(p.get("at")), p["project"]))  # stable: file order breaks ties
+    asked = []
+    for p in waiting:
+        one = {"project": p["project"], "id": p["id"], "files": p["files"], "after": p.get("after", []),
+               "sailor": p.get("sailor"), "again": roster.text(p["last"] or {}, "sailor"), "heavy": bool(p.get("heavy"))}
+        if not one["sailor"]:
+            one["fits"] = fits(p["project"], projects[p["project"]]["sailors"], p["files"])
+        asked.append(one)
     return {"load": load, "free_gb": free, "mem_gb": memory, "at_work": at_work, "heavy_at_work": heavy,
-            "busy": busy, "taken": sorted(taken), "projects": projects,
-            "pieces": [{"project": p["project"], "id": p["id"], "files": p["files"], "after": p.get("after", []),
-                        "sailor": p.get("sailor"), "again": roster.text(p["last"] or {}, "sailor"), "heavy": bool(p.get("heavy"))} for p in waiting]}
+            "busy": busy, "taken": sorted(taken), "projects": projects, "pieces": asked}
 
 
 # ---- starting a piece ------------------------------------------------------------------------------
@@ -447,11 +475,44 @@ class Unsure(Exception):
     """A chat may or may not exist: nothing is recorded, the next pass looks it up."""
 
 
+def tests(p):
+    """The fenced prove commands, in a fence no line of theirs can close."""
+    body = "\n".join(p["prove"])
+    fence = "`" * max([3] + [len(run) + 1 for run in re.findall("`{3,}", body)])
+    return "%ssh\n%s\n%s\n" % (fence, body, fence)
+
+
+def section(agent, title, fill):
+    """`agent` with the text under `## title` replaced by fill(old text); added at the end when missing."""
+    # a fenced block is taken whole: a line in it that looks like a heading ends nothing
+    found = re.search(r"^## %s[ \t]*$\n?((?:\s*^(`{3,}).*?^\2`*[ \t]*$)?.*?)(?=^## |\Z)" % title, agent, re.M | re.S)
+    if not found:
+        agent = agent.rstrip("\n") + "\n\n## %s\n" % title
+        return agent + fill("")
+    after = agent[found.end():]
+    return agent[:found.start()] + "## %s\n" % title + fill(found.group(1)) + ("\n" if after else "") + after
+
+
+def refit(agent, p):
+    """A reused deckhand reads this piece's field, files and test, not the last one's."""
+    def owned(old):
+        lines = [line for line in old.split("\n") if line.strip()]
+        paths = [line for line in lines if re.fullmatch(r"- `.*`", line)]
+        new = list(dict.fromkeys("- `%s`" % f for f in p["files"]))
+        older = [line for line in paths if line not in new]
+        older = older[max(0, len(older) + len(new) - 40):]  # the oldest go, never one of this piece
+        return "".join(line + "\n" for line in [x for x in lines if x not in paths] + older + new)
+
+    agent = re.sub(r"^Field:.*$", lambda _: "Field: %s" % p.get("field"), agent, count=1, flags=re.M)
+    return section(section(agent, "Yours", owned), "Test", lambda _: tests(p))
+
+
 def make_sailor(repo, p, sailor):
-    """Enlists the deckhand a start names; does nothing for a sailor that is whole."""
+    """Enlists the deckhand a start names, or fits a used one to the piece; True when it enlisted."""
     project, named = p["project"], p.get("sailor")
     folder = os.path.join(roster.HOME, project, sailor)
-    if sailor == named:
+    deckhand = not named and re.fullmatch(r"deckhand-\d+", sailor)
+    if sailor == named or not named and not deckhand:  # a captain's sailor is never remade or rewritten
         return False
     agent_path, names = os.path.join(folder, "agent.md"), accounts()[0]
     source = os.path.join(roster.HOME, project, named) if named else None
@@ -471,8 +532,8 @@ def make_sailor(repo, p, sailor):
             line = "Name: %s %s" % (name, old and old.group(1) or CALLED)
             agent = agent[:old.start()] + line + agent[old.end():] if old else line + "\n\n" + agent
         else:
-            agent = "# %s\n\nName: %s %s\n\nField: %s\n\n## Yours\n%s\n## Test\n```sh\n%s\n```\n" % (
-                sailor, name, CALLED, p.get("field"), "".join("- `%s`\n" % f for f in p["files"]), "\n".join(p["prove"]))
+            agent = "# %s\n\nName: %s %s\n\nField: %s\n\n## Yours\n%s\n## Test\n%s" % (
+                sailor, name, CALLED, p.get("field"), "".join("- `%s`\n" % f for f in p["files"]), tests(p))
         with tempfile.NamedTemporaryFile("w", encoding="utf-8") as f:
             f.write(agent)
             f.flush()
@@ -482,6 +543,11 @@ def make_sailor(repo, p, sailor):
                                                      deckhand=True))
             except (Refused, OSError) as e:
                 raise Failed("cannot recruit %s: %s" % (sailor, e))
+    elif deckhand:
+        old = maybe(agent_path)
+        new = refit(old, p)
+        if new != old:
+            roster.replace(agent_path, new.encode("utf-8", "replace"), 0o644)
     lessons = os.path.join(folder, "lessons.md")
     if source and not os.path.exists(lessons) and os.path.isfile(os.path.join(source, "lessons.md")):
         roster.replace(lessons, maybe(os.path.join(source, "lessons.md")).encode(), 0o644)
@@ -617,6 +683,7 @@ def handout():
                            "".join("waiting: %s  %s\n" % w for w in mine).encode("utf-8", "replace"), 0o644)
             for w in mine:
                 print("waiting: %s/%s  %s" % ((project,) + w))
+        roster.promote()
     return 0
 
 

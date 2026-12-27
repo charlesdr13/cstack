@@ -700,8 +700,12 @@ prints it when run in the project's folder or one of its git worktrees.
 
 `queue` takes a JSON list of pieces (`id`, `goal`, `files`, `prove`, `sailor` or `field`, and optional
 `brief`, `after`, `heavy`), all or none, from a C13 thread, which becomes their captain. `handout` starts
-each piece the moment it can run, on its soldier or, when that one is busy, on a new one the script
-recruits (a deckhand), and prints what it started and why the rest waits. It also runs by itself,
+each piece the moment it can run, and prints what it started and why the rest waits. A piece that names a
+soldier goes to it or, when that one is busy, to a numbered twin. A piece that names none goes to the
+deckhand its failed start made, else a free soldier whose `## Yours` covers all its files (highest rank
+first, then name), else a free `deckhand-<n>` (lowest number first), else a new one the script recruits.
+A reused deckhand gets the piece's field, test and files (at most 40 paths). A soldier whose C13 account
+is switched off gets nothing. It also runs by itself,
 silently, after a run records a phase or closes and after `warcamp push`. `next` shows what the last pass
 left waiting; `handout --replay` decides every logged pass again and counts the differences.
 
@@ -779,14 +783,15 @@ not reach across repos.
 ```bash
 warcamp recruit <repo dir> <name> --agent-file F [--rank R]
 warcamp show [<project>] [--json]
-warcamp rank <project>/<soldier> <rookie|private|sergeant|lieutenant> --reason "<text>"
+warcamp rank <project>/<soldier> <deckhand|sailor|bosun|"second mate"|"first mate"> --reason "<text>"
 ```
 
 `recruit` makes the soldier folder (`agent.md`, `rank`, the `claude` link), writes the project's `path`
 file (the main checkout) and, if C13's settings file exists (`~/.j5code/userdata/settings.json`, or
 `WARCAMP_C13_SETTINGS`), adds the account `soldier-<name>`. The agent file needs a `Field:` line and at
 least one backticked path under `## Yours`. It refuses a name already in use, a sixth soldier in a
-project, and a soldier whose files are 70% or more already another's.
+project, and a soldier whose files are 70% or more already another's. Soldiers the script recruited
+(`deckhand-<n>`, `<soldier>-<n>`) count for neither limit.
 
 `show` lists every soldier with its rank, points and last 10 missions (`--json` has up to 40, and the
 last 5 reflections). It reads only local records and
@@ -803,9 +808,11 @@ on each `show`, and only closed runs earn them:
 | -6 | it was reverted (instead of the +3) |
 | -3 | each time the run was reopened |
 
-Every soldier on a mission gets the same points. Points never change a rank by themselves: `ready_for`
-names the next rank at 10 (private), 30 (sergeant) and 60 (lieutenant), and you move it with `rank`,
-which logs the change to `ranks.jsonl`.
+Every soldier on a mission gets the same points. The ranks are deckhand, sailor, bosun, second mate and
+first mate (stored as `rookie`, `private`, `sergeant`, `lieutenant`, `first mate`; `rank` and `recruit`
+take either). `ready_for` names the next one at 10, 30, 60 and 100 points, and each hand-out pass raises
+such a soldier one step. A pass never lowers a rank, and one you lowered stays until you raise it. Every
+change is logged to `ranks.jsonl`. A rank decides only who is asked first.
 
 ## A soldier in C13 Code
 

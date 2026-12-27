@@ -8642,6 +8642,8 @@ wc_new notoml private 'x = 1'; wc_commit src/api.txt; wc_rank "a repo without de
 
 wc_new sergeant sergeant; wc_commit package-lock.json; wc_rank "a sergeant's lockfile change is pushed" sergeant rex
 
+wc_new mate "first mate"; wc_commit src/api.txt; wc_rank "a first mate's rank is logged" "first mate" rex
+
 wc_new late sergeant; wc_commit src/api.txt
 jq -nc --arg d "$W/wt" '{ts:"2026-01-01T00:09:00Z",event:"end",lane:"implement",engine:"claude",run:"im2",dir:$d,soldier:"rex",flow_run_id:"r1",rc:0}' >> "$W/proj/.charles/dispatches.jsonl"; wc_push
 { [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"after the last review started"* ]] && wc_same; }
@@ -9109,6 +9111,59 @@ wr_out="$(wr_w show proj --json)"
 wr_q '.projects[0].soldiers[0].missions | map({(.run): [.points, ([.why[] | select(. == "+2 green")] | length)]}) | add
   | [.r06, .r07, .r08, .r09, .r10] == [[5, 1], [5, 1], [5, 1], [3, 0], [3, 0]]'
 wr_t "a ship phase with head and merge commit earns the green points once; an incomplete one earns nothing" $?
+
+# --- the fifth rank, ranks raised by the hand-out pass, script recruits (wr_) -------------------------
+wr_bad=0
+for a in "deckhand=rookie" "sailor=private" "bosun=sergeant" "second mate=lieutenant" "first mate=first mate" "sergeant=sergeant"; do
+  wr_w rank proj/ann "${a%=*}" --reason r >/dev/null && [ "$(cat "$wr_wh/proj/ann/rank")" = "${a#*=}" ] \
+    && [ "$(tail -1 "$wr_wh/proj/ann/ranks.jsonl" | jq -r .to)" = "${a#*=}" ] || wr_bad=1
+done
+wr_out="$wr_bad"; [ "$wr_bad" -eq 0 ]; wr_t "rank takes stored words and sea names and stores the stored word" $?
+echo admiral > "$wr_wh/proj/bob/rank"; echo "first mate" > "$wr_wh/proj/ann/rank"; echo lieutenant > "$wr_wh/proj/cy/rank"
+wr_out="$(wr_w show proj)"; grep -q '^  ann  first mate  ' <<<"$wr_out" && grep -q '^  bob  deckhand  ' <<<"$wr_out" && grep -q '^  cy  second mate  ' <<<"$wr_out"
+wr_t "show prints the sea names, and an unknown word is a deckhand" $?
+wr_out="$(wr_w show proj --json)"; wr_q '[.projects[0].soldiers[].rank] == ["first mate", "rookie", "lieutenant"]'; wr_t "show --json keeps the stored words" $?
+wr_agent mo '- `nothing-mo/**`'; wr_out="$(wr_w recruit "$wr_p" mo --agent-file "$WR_/mo.md" --rank "second mate")" && [ "$(cat "$wr_wh/proj/mo/rank")" = lieutenant ]
+wr_t "recruit --rank takes a sea name" $?
+
+PR="$WR_/pr"; pr_wh="$PR/wh"; mkdir -p "$PR/repo/.charles"
+python3 -I - "$PR/repo/.charles" <<'EOF2'
+import json, os, sys
+c = sys.argv[1]; log = open(c + "/dispatches.jsonl", "w")
+for i in range(20):  # 20 clean and green runs: 100 points
+    r, d, t = "p%02d" % i, "/pr/%02d" % i, "2026-01-01T%02d:0%%d:00Z" % i
+    for s in ("vet", "low"):
+        for e, m in (("start", 1), ("end", 2)):
+            log.write(json.dumps(dict(ts=t % m, event=e, lane="implement", run=r + s, dir=d, soldier=s, rc=0)) + "\n")
+    log.write(json.dumps(dict(ts=t % 3, event="end", lane="review", run=r + "v", dir=d, flow_run_id=r, rc=0)) + "\n")
+    log.write(json.dumps(dict(ts=t % 4, event="green", dir=d, rc=0)) + "\n")
+    os.makedirs("%s/runs/%s" % (c, r))
+    open("%s/runs/%s/RUN.md" % (c, r), "w").write("- [00:01Z] review\n  ```\n0 proven, 0 dropped; open: 0\n  ```\n## Outcome\nclosed: %s\n" % (t % 9))
+EOF2
+sl_git init -q "$PR/repo"
+pr_sailor() { mkdir -p "$pr_wh/$1/$2"; echo "$PR/repo" > "$pr_wh/$1/path"; echo 'Field: f' > "$pr_wh/$1/$2/agent.md"; echo "$3" > "$pr_wh/$1/$2/rank"; }
+pr_w() { env HOME="$WR_/home" WARCAMP_HOME="$pr_wh" WARCAMP_C13_SETTINGS="$PR/none.json" bash "$WCS" "$@" 2>&1; }
+pr_sailor aaa vet rookie; mkdir "$pr_wh/aaa/vet/ranks.jsonl"  # cannot be written
+pr_sailor abb vet rookie; mkdir "$pr_wh/abb/captain-block"      # cannot be read
+pr_sailor bbb vet lieutenant; pr_sailor ccc low rookie; pr_sailor ddd vet private
+echo '{"from":"sergeant","to":"private","reason":"by hand"}' > "$pr_wh/ddd/vet/ranks.jsonl"
+wr_out="$(pr_w handout)"; wr_rc=$?
+[ "$wr_rc" -eq 0 ] && grep -qxF 'bbb/vet: lieutenant -> first mate (points: 100)' <<<"$wr_out" && [ "$(cat "$pr_wh/bbb/vet/rank")" = "first mate" ] \
+  && jq -e '.from == "lieutenant" and .to == "first mate" and .reason == "points: 100" and .ts' "$pr_wh/bbb/vet/ranks.jsonl" >/dev/null
+wr_t "a hand-out pass raises a sailor whose points reach the next rank, up to first mate" $?
+[ "$(cat "$pr_wh/ccc/low/rank")" = private ]; wr_t "a pass raises one step only" $?
+[ "$(cat "$pr_wh/ddd/vet/rank")" = private ] && [ "$(wc -l < "$pr_wh/ddd/vet/ranks.jsonl")" -eq 1 ]; wr_t "a sailor lowered by hand stays there" $?
+grep -q '^problem: aaa/vet: ' <<<"$wr_out" && [ "$(cat "$pr_wh/aaa/vet/rank")" = rookie ]; wr_t "a sailor that cannot be written stops nobody else" $?
+wr_out="$(pr_w show abb)"; [ $? -eq 0 ] && [[ "$wr_out" == *"problem: abb: "* ]]; wr_t "a project with a flag that cannot be read is named, not fatal" $?
+pr_w rank ddd/vet sergeant --reason up >/dev/null; wr_out="$(pr_w handout)"; [ "$(cat "$pr_wh/ddd/vet/rank")" = lieutenant ]
+wr_t "raised by hand again, the points count again" $?
+
+# the limit of five and the 70% count only sailors the script did not recruit
+wr_put() { mkdir -p "$wr_wh/proj/$1"; printf 'Field: f\n## Yours\n- `docs/**`\n' > "$wr_wh/proj/$1/agent.md"; }
+rm -rf "$wr_wh/proj/mo"; for n in ann-3 deckhand-1 deckhand-2 deckhand-3; do wr_put $n; done
+wr_agent new '- `docs/**`'; wr_out="$(wr_w recruit "$wr_p" new --agent-file "$WR_/new.md")"; [ $? -eq 0 ]; wr_t "script recruits count for neither the five nor the 70%" $?
+wr_put zeta-2; wr_agent six '- `nothing-six/**`'; wr_out="$(wr_w recruit "$wr_p" six --agent-file "$WR_/six.md")"; [[ "$wr_out" == *"five"* ]]
+wr_t "a numbered name with no sailor before the number counts" $?
 
 # --- warcamp reflect (rf_): temp WARCAMP_HOME, a fake claude, no network ------------------------------
 RF="$BOX/rf_"; rf_wh="$RF/wh"; rf_p="$RF/zzrepo"; rf_h="$RF/home"; mkdir -p "$RF/bin" "$rf_p" "$rf_h" "$rf_wh/zzproj/quill"
@@ -9606,12 +9661,12 @@ ho_new; mkdir -p "$ho_p/.charles/dispatches.jsonl"; ho_add "$(ho_piece one app/o
 # R5: a kill at each step, a failure, two at once
 ho_bad=""
 for ho_mode in kill-before kill-after; do
-  ho_new; J5_MODE=$ho_mode ho_add "$(ho_piece one app/one '{"sailor":null,"field":"f"}')"; ho_age; ho_out="$(ho_w handout)"; ho_w handout >/dev/null
+  ho_new; J5_MODE=$ho_mode ho_add "$(ho_piece one lib/one '{"sailor":null,"field":"f"}')"; ho_age; ho_out="$(ho_w handout)"; ho_w handout >/dev/null
   [ "$(ho_chats)" -eq 1 ] && jq -se '.[-1].event == "seated"' "$ho_q" >/dev/null && [ -d "$ho_wh/proj/deckhand-1" ] && [ ! -e "$ho_wh/proj/deckhand-2" ] || ho_bad="$ho_bad $ho_mode:$ho_out"
 done
 # killed between the record and the recruit, and halfway through the recruit
 for ho_mode in record half; do
-  ho_new; J5_MODE=kill-before ho_add "$(ho_piece one app/one '{"sailor":null,"field":"f"}')"; ho_age
+  ho_new; J5_MODE=kill-before ho_add "$(ho_piece one lib/one '{"sailor":null,"field":"f"}')"; ho_age
   if [ $ho_mode = record ]; then rm -rf "$ho_wh/proj/deckhand-1"; else rm "$ho_wh/proj/deckhand-1/claude"; fi
   jq 'del(.providerInstances["soldier-deckhand-1"])' "$HO/settings.json" > "$HO/s" && cp "$HO/s" "$HO/settings.json"; ho_out="$(ho_w handout)"
   [ "$(ho_chats)" -eq 1 ] && [ -L "$ho_wh/proj/deckhand-1/claude" ] && jq -e '.providerInstances["soldier-deckhand-1"]' "$HO/settings.json" >/dev/null || ho_bad="$ho_bad $ho_mode:$ho_out"
@@ -9620,7 +9675,7 @@ ho_out="$ho_bad"; [ -z "$ho_bad" ]; ho_t "handout: killed at any step, a rerun g
 ho_new; J5_MODE=fail ho_add "$(ho_piece one app/one)" "$(ho_piece two app/two '{"sailor":null,"field":"f"}')"
 ho_has "handout: a failed start is recorded and ends the pass" "waiting: proj/one  start failed: no such account" "waiting: proj/two  a start failed in this pass"
 ho_age; ho_out="$(ho_w handout)"; ho_has "handout: the next pass tries it again, after the others" "STARTED proj/two deckhand-1" "STARTED proj/one ann "
-ho_new; J5_MODE=fail ho_add "$(ho_piece one app/one '{"sailor":null,"field":"f"}')"; ho_age; ho_out="$(ho_w handout)"
+ho_new; J5_MODE=fail ho_add "$(ho_piece one lib/one '{"sailor":null,"field":"f"}')"; ho_age; ho_out="$(ho_w handout)"
 [[ "$ho_out" == *"STARTED proj/one deckhand-1 "* ]] && [ ! -e "$ho_wh/proj/deckhand-2" ]; ho_t "handout: a retry reuses the deckhand the failed start made" $?
 ho_new; J5_MODE=kill-before ho_add "$(ho_piece one app/one)"; ho_age
 ( J5_SLOW=1 ho_w handout >/dev/null ) & ho_w handout >/dev/null; wait; [ "$(ho_chats)" -eq 1 ]; ho_t "handout: two passes at once give one chat" $?
@@ -9655,10 +9710,10 @@ ho_new; J5_MODE=kill-before ho_add "$(ho_piece one app/one)"; ho_age; ho_out="$(
 ho_noacc() { jq --arg n "soldier-$1" 'del(.providerInstances[$n])' "$HO/settings.json" > "$HO/s" && cp "$HO/s" "$HO/settings.json"; }
 ho_new; ho_add "$(ho_piece one app/one)" "$(ho_piece two app/two)"; ho_w queue "$ho_p" --drop two >/dev/null; ho_noacc ann-2; ho_add "$(ho_piece three app/three)"
 ho_has "handout: a deckhand without an account gets no piece" "STARTED proj/three ann-3 "
-ho_new; J5_MODE=kill-before ho_add "$(ho_piece one app/one '{"sailor":null,"field":"f"}')"; ho_age; ho_noacc deckhand-1; ho_x="$ho_wh/proj/deckhand-1"
+ho_new; J5_MODE=kill-before ho_add "$(ho_piece one lib/one '{"sailor":null,"field":"f"}')"; ho_age; ho_noacc deckhand-1; ho_x="$ho_wh/proj/deckhand-1"
 echo '- hard won' > "$ho_x/lessons.md"; rm "$ho_x/rank"; mkdir "$ho_x/rank"; ho_out="$(ho_w handout)"
 [[ "$ho_out" == *"start failed: cannot recruit deckhand-1"* ]] && grep -q 'hard won' "$ho_x/lessons.md"; ho_t "handout: a repair that fails deletes nothing" $?
-ho_new; J5_MODE=kill-before ho_add "$(ho_piece one app/one '{"sailor":null,"field":"f"}')"; ho_age; ho_noacc deckhand-1; echo sergeant > "$ho_x/rank"; ho_out="$(ho_w handout)"
+ho_new; J5_MODE=kill-before ho_add "$(ho_piece one lib/one '{"sailor":null,"field":"f"}')"; ho_age; ho_noacc deckhand-1; echo sergeant > "$ho_x/rank"; ho_out="$(ho_w handout)"
 [[ "$ho_out" == *"STARTED proj/one deckhand-1 "* ]] && [ "$(cat "$ho_x/rank")" = sergeant ]; ho_t "handout: a repair keeps the rank" $?
 # C13 finishes the chat 10 s after j5 failed slowly, or after a second stop: still one chat
 for ho_x in slow stopped; do
@@ -9771,6 +9826,65 @@ EOF2
 ho_new; for ho_x in b c d e; do printf 'Field: f.\n## Yours\n- `%s/**`\n' $ho_x > "$HO/x.md"; ho_w recruit "$ho_p" s$ho_x --agent-file "$HO/x.md" >/dev/null; done
 ho_out="$(ho_w recruit "$ho_p" sixth --agent-file "$HO/ann.md")"; ho_has "recruit keeps the limit of five" "REFUSED: proj already has five"
 ho_add "$(ho_piece one app/one)" "$(ho_piece two app/two)"; ho_has "handout: a deckhand passes five sailors and a full overlap" "STARTED proj/two ann-2 "
+
+# --- who gets a piece that names no sailor, a reused deckhand, a switched-off account (ho_) ----------
+ho_free() { ho_piece "$1" "$2" "$(jq -nc --arg f "${3:-the $1.}" --arg c "${4:-true}" '{sailor:null,field:$f,prove:[$c]}')"; }
+ho_sailor() { mkdir -p "$ho_wh/proj/$1"; printf 'Field: f.\n## Yours\n%b' "$2" > "$ho_wh/proj/$1/agent.md"; echo "${3:-rookie}" > "$ho_wh/proj/$1/rank"
+  jq --arg n "soldier-$1" '.providerInstances[$n] = {}' "$HO/settings.json" > "$HO/s" && cp "$HO/s" "$HO/settings.json"; }
+ho_drop() { ho_w queue "$ho_p" --drop "$1" >/dev/null; }
+ho_off() { jq --arg n "soldier-$1" '.providerInstances[$n].enabled = false' "$HO/settings.json" > "$HO/s" && cp "$HO/s" "$HO/settings.json"; }
+ho_new; ho_sailor zed '- `app/**`\n' private; ho_sailor bea '- `app/**`\n'; ho_sailor part '- `app/*.py`\n' sergeant
+for n in deckhand-10 deckhand-2; do ho_sailor $n '- `none/a`\n'; done
+cp "$ho_wh/proj/zed/agent.md" "$HO/zed.md"
+ho_add "$(ho_free one app/)"
+ho_has "handout: a free sailor who covers the piece gets it, highest rank first" "STARTED proj/one zed "
+ho_out="$(tail -1 "$ho_wh/handout.jsonl" | jq -c '.snapshot.pieces[0].fits')"; [ "$ho_out" = '["zed","ann","bea","deckhand-2","deckhand-10"]' ]
+ho_t "handout: fits are by rank then name, then deckhands by number; a pattern for part of a folder is no fit" $?
+cmp -s "$HO/zed.md" "$ho_wh/proj/zed/agent.md"; ho_t "handout: a captain's sailor keeps its agent.md" $?
+ho_drop one; ho_add "$(ho_free two docs/x)"; ho_has "handout: with no fit, the lowest free deckhand" "STARTED proj/two deckhand-2 "
+ho_add "$(ho_free three docs/y)"; ho_has "handout: then the next one" "STARTED proj/three deckhand-10 "
+ho_add "$(ho_free four docs/z)"; ho_has "handout: and a new one when nobody is free" "STARTED proj/four deckhand-1 "
+ho_drop one; ho_add "$(ho_piece five app/q '{"sailor":null,"field":"f","files":["app/q","docs/q"]}')"; ho_has "handout: a sailor who covers only some of the files is no fit" "STARTED proj/five deckhand-3 "
+ho_out="$(ho_w handout --replay)"; [ $? -eq 0 ]; ho_t "handout --replay decides picks by fit the same" $?
+
+# a reused deckhand
+ho_new; ho_add "$(ho_free one docs/x 'the docs.' $'printf one\n## not a heading\n```\ntrue')"; ho_x="$ho_wh/proj/deckhand-1"
+ho_drop one; echo '- hard won' > "$ho_x/lessons.md"; ho_name="$(grep '^Name:' "$ho_x/agent.md")"; cp "$ho_wh/proj/ann/agent.md" "$HO/ann.was"; cp "$ho_x/agent.md" "$HO/deck.was"
+ho_two='printf "\1 \g<0> two"'
+J5_MODE=kill-before ho_add "$(ho_free two lib/y 'the \1 lib.' "$ho_two")"; cp "$ho_x/agent.md" "$HO/deck.new"; ho_out="$(cat "$ho_x/agent.md")"
+grep -qxF 'Field: the \1 lib.' "$ho_x/agent.md" && grep -qxF -e '- `docs/x`' "$ho_x/agent.md" && grep -qxF -e '- `lib/y`' "$ho_x/agent.md" && grep -qxF "$ho_two" "$ho_x/agent.md" \
+  && ! grep -qE 'printf one|not a heading' "$ho_x/agent.md" && [ "$(grep '^Name:' "$ho_x/agent.md")" = "$ho_name" ] && grep -q 'hard won' "$ho_x/lessons.md" && cmp -s "$HO/ann.was" "$ho_wh/proj/ann/agent.md"
+ho_t "handout: a reused deckhand gets the new field, test and files, and keeps name and lessons" $?
+cp "$HO/deck.was" "$ho_x/agent.md"; ho_age; ho_out="$(ho_w handout)"; [[ "$ho_out" == *"STARTED proj/two deckhand-1 "* ]] && cmp -s "$HO/deck.new" "$ho_x/agent.md"
+ho_t "handout: a start cut off before the change makes it when resumed" $?
+ho_drop two; { sed -n '1,/^## Yours/p' "$HO/deck.new"; for n in $(seq 1 40); do printf -- '- `old/%s`\n' "$n"; done; printf '\n'; sed -n '/^## Test/,$p' "$HO/deck.new"; } > "$ho_x/agent.md"
+ho_add "$(ho_piece three old/1 '{"sailor":null,"field":"f","files":["old/1","new/a"]}')"; ho_out="$(cat "$ho_x/agent.md")"
+[ "$(grep -c '^- `' "$ho_x/agent.md")" -eq 40 ] && grep -qxF -e '- `old/1`' "$ho_x/agent.md" && grep -qxF -e '- `new/a`' "$ho_x/agent.md" && ! grep -qxF -e '- `old/2`' "$ho_x/agent.md" && grep -qxF -e '- `old/3`' "$ho_x/agent.md"
+ho_t "handout: at most 40 paths, the oldest go, never one of the piece" $?
+
+# a switched-off account
+ho_new; ho_off ann; ho_add "$(ho_piece one app/one)"; ho_has "handout: a piece that names a switched-off sailor waits" "waiting: proj/one  the account of ann is switched off"
+ho_add "$(ho_free two app/two)"; ho_has "handout: a switched-off sailor gets no work by fit" "STARTED proj/two deckhand-1 "
+ho_drop two; ho_off deckhand-1; ho_add "$(ho_free three app/three)"; ho_has "handout: its name stays taken" "STARTED proj/three deckhand-2 "
+ho_out="$(jq -c '[.providerInstances["soldier-ann", "soldier-deckhand-1"].enabled]' "$HO/settings.json")"; [ "$ho_out" = '[false,false]' ]; ho_t "handout: the switch is never changed" $?
+# the failed record by hand: a real failed start of a new sailor waits 30 s
+ho_new; J5_MODE=kill-before ho_add "$(ho_free one docs/x)"; echo '{"event": "failed", "id": "one", "at": "2001-01-01T00:00:00Z"}' >> "$ho_q"; ho_off deckhand-1; ho_out="$(ho_w handout)"
+ho_has "handout: a switched-off deckhand of a failed start is passed over" "STARTED proj/one deckhand-2 "
+ho_out="$(python3 -I -B - "$WN_ROOT/scripts/warcamp-handout.py" 2>&1 <<'EOF2'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("h", sys.argv[1]); h = importlib.util.module_from_spec(spec); spec.loader.exec_module(h)
+def got(*pieces, busy=()):
+    s = {"load": 1, "free_gb": 100, "mem_gb": 20, "at_work": 0, "heavy_at_work": 0, "busy": {n: "x" for n in busy}, "taken": ["a", "b", "c"],
+         "projects": {"p": {"blocked": None, "sailors": ["a", "b", "c"], "captain": 0, "merged": [], "dropped": [], "held": []}},
+         "pieces": [dict(dict(project="p", id="i%d" % n, files=["f%d" % n], after=[], sailor=None, heavy=False), **p) for n, p in enumerate(pieces)]}
+    return [x["sailor"] for x in h.decide(s)["starts"]]
+assert got({"fits": ["gone", "b", "a"]}, {"fits": ["b", "a"]}, {"fits": ["b", "a"]}) == ["b", "a", "deckhand-1"]
+assert got({"fits": ["b", "a"]}, busy=["b"]) == ["a"]
+assert got({"fits": ["b"], "again": "c"}) == ["c"]
+assert got({}) == ["deckhand-1"]
+print("ok")
+EOF2
+)"; [ "$ho_out" = ok ]; ho_t "decide: the fits in order, after the deckhand of a failed start" $?
 
 # --- soldier sync (R10): real git in a temp repo; no network, no claude ----------------------
 SY_SH="$(cd "$(dirname "$0")/.." && pwd)/scripts/soldier-sync.sh"
