@@ -121,9 +121,9 @@ def records(data):
     for line in data.split("\n"):
         try:
             got = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue  # a cut line
-        if isinstance(got, dict) and (type(got.get("id")) is int or type(got.get("undone")) is int):
+        if isinstance(got, dict) and type(got.get("id", got.get("undone"))) is int:
             out.append(got)
     return out
 
@@ -146,12 +146,9 @@ def append(folder, make):
 # ---- the hook --------------------------------------------------------------------------------------
 
 def fenced(text):
-    """From the first line with ``` to the last, so no data line is lost however the fences are written."""
-    lines = text.split("\n")
-    at = [n for n, line in enumerate(lines) if "```" in line]
-    if not at:
-        return []
-    return ["\n".join(lines[at[0]:None if text.count("```") % 2 else at[-1] + 1])]
+    """From the first line with ``` to the end: a fence left open or named in a sentence loses no data line."""
+    at = text.find("```")
+    return [text[text.rfind("\n", 0, at) + 1:]] if at >= 0 else []
 
 
 def told(item):

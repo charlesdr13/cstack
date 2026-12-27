@@ -9975,8 +9975,8 @@ printf 'no idea\n' > "$VA/reply"; va_bad "no JSON"
 rm "$VA/reply"; va_bad "a failing claude"
 
 va_reply "{\"items\":[$VA_HIS],\"card\":\"Drop it?\"}"
-va_out="$(va_hook "$(jq -nc '{to:"human:c",message:"Lines in the ``` block below.\n```\nDELETE FROM m;\n```\nPick: yes.",expect_reply:true}')")"
-jq -e '.hookSpecificOutput.updatedInput.message | startswith("Drop it?") and contains("DELETE FROM m;")' <<<"$va_out" >/dev/null; va_t "a stray fence in a sentence loses no data line" $?
+va_out="$(va_hook "$(jq -nc '{to:"human:c",message:"Lines in the ``` block below.\n```\nDELETE FROM m;",expect_reply:true}')")"
+jq -e '.hookSpecificOutput.updatedInput.message | startswith("Drop it?") and contains("DELETE FROM m;")' <<<"$va_out" >/dev/null; va_t "a fence in a sentence and one left open lose no data line" $?
 va_reply "{\"items\":[$VA_GO],\"card\":null}"
 va_n="$(va_lines)"; touch "$VA/slow"; va_hook >/dev/null & va_hook "" cap2 >/dev/null; wait; rm "$VA/slow"
 [ "$(va_lines)" = $((va_n + 2)) ] && jq -se '[.[].id] == [range(1; length + 1)]' "$VAL" >/dev/null; va_t "two hooks at once give two ids" $?
@@ -9987,7 +9987,7 @@ va_out="$(va_hook)" && [ -z "$va_out" ]; va_t "an unwritable log: no card" $?
 rmdir "$VAL"; mv "$VA/kept" "$VAL"
 
 # list, undo, test
-cp "$VAL" "$VA/kept"; printf '%s\n' 7 null '{"id":"x"}' >> "$VAL"; va_n="$(va_lines)"
+cp "$VAL" "$VA/kept"; printf '%s\n' 7 null '{"id":"x","undone":3}' "$(printf '[%.0s' {1..200000})" >> "$VAL"; va_n="$(va_lines)"
 va_out="$(va_hook)"; [ "$(va_lines)" = $((va_n + 1)) ] && va_last '.id > 2' && va_w vice proj >/dev/null; va_t "odd log lines are skipped" $?
 cp "$VA/kept" "$VAL"
 va_out="$(va_w vice proj)" && grep -q 'vice admiral on' <<<"$va_out" && grep -q '^2 .* stopped$' <<<"$va_out" \
