@@ -9123,6 +9123,7 @@ kind = ("read" if "Look the question up" in system else "cause" if "Name the one
 with open(h + "/calls.jsonl", "a") as f:
     f.write(json.dumps({"kind": kind, "args": a, "in": q, "env": sorted(os.environ), "cwd": os.listdir("."), "pid": os.getpid()}) + "\n")
 if c.get("hang") == kind: time.sleep(60)
+if c.get("freeze") == kind: os.kill(os.getppid(), 19); time.sleep(60)  # SIGSTOP: reflect cannot act on a stop
 if c.get("touch") == kind: open(c["file"], "w").write("# rewritten meanwhile\n")
 if c.get("fail") == kind: sys.exit(3)
 def out(x): print(json.dumps({"type": "result", "result": x if isinstance(x, str) else "```json\n%s\n```" % json.dumps(x)}))
@@ -9373,6 +9374,136 @@ rf_next; [ "$rf_rc" -eq 0 ] && [ "$rf_out" = "$rf_plain" ]; rf_t "next: a failed
 rm -r "$rf_wh/zzrepo/quill/reflections.jsonl"; sl_git init -q -b main "$RF/other/zzrepo"
 rf_out="$(rf_env timeout 90 bash "$WCS" next "$RF/other/zzrepo" 2>"$RF/err")"; rf_rc=$?; [ "$rf_rc" -eq 0 ] && [[ "$rf_out" != *reflect* ]]; rf_t "next: a same-named project of another folder is not counted" $?
 rm -rf "$rf_wh/zzrepo"
+
+# --- warcamp idle (id_): the rf_ repo and fake claude, temp HOME and C13 records, fake j5 and systemctl --
+ID="$BOX/id_"; id_wh="$ID/wh"; rf_h="$ID/home"; id_db="$ID/db"; id_log="$id_wh/idle.jsonl"; id_proj="$rf_h/.claude/projects"
+id_q="$id_wh/zzproj/quill"; mkdir -p "$ID/bin" "$rf_h/.local/bin"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$ID/bin/j5"
+cat > "$ID/bin/systemctl" <<'EOF2'
+#!/usr/bin/env bash
+d="$(dirname "$0")"; printf '%s\n' "$*" >> "$d/log"
+[ ! -e "$d/broken" ] || { printf 'no bus\n' >&2; exit 1; }
+case "$2" in enable) : > "$d/active" ;; disable) rm -f "$d/active" ;; is-active) [ -e "$d/active" ] ;; esac
+EOF2
+chmod +x "$ID/bin/j5" "$ID/bin/systemctl"
+id_env() { env HOME="$rf_h" PATH="$ID/bin:$RF/bin:$PATH" WARCAMP_HOME="$id_wh" WARCAMP_C13_DB="$id_db" WARCAMP_C13_SETTINGS="$ID/settings.json" \
+  WARCAMP_J5="$ID/bin/j5" WARCAMP_IDLE_POLL=0.2 "$@"; }
+id_w() { rf_out="$(id_env timeout 60 bash "$WCS" idle "$@" 2>"$RF/err")"; rf_rc=$?; }
+id_t() { if [ "$2" -eq 0 ]; then echo "  PASS  $1"; pass=$((pass+1)); else echo "  FAIL  $1: rc=${rf_rc:-} ${rf_out:-} $(tail -n 3 "$RF/err" 2>/dev/null) $(tail -n 2 "$id_log" 2>/dev/null)"; fail=$((fail+1)); fi; }
+id_turn() { # id_turn [STATUS REQUESTED-AGO [COMPLETED-AGO]]: the C13 records, with that one turn
+  python3 -I - "$id_db" "$@" <<'EOF2'
+import os, sqlite3, sys, time
+path, a = sys.argv[1], sys.argv[2:]
+if os.path.exists(path): os.unlink(path)
+at = lambda ago: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - int(ago)))
+db = sqlite3.connect(path)
+db.execute("create table orchestration_v2_projection_runs (status text, requested_at text, completed_at text)")
+if a: db.execute("insert into orchestration_v2_projection_runs values (?, ?, ?)", (a[0], at(a[1]), at(a[2]) if len(a) > 2 else None))
+db.commit()
+EOF2
+}
+id_reset() { rm -rf "$id_wh" "$rf_h/.claude"; mkdir -p "$id_q" "$id_proj/-home-x"; id_turn
+  printf '%s\n' "$rf_p" > "$id_wh/zzproj/path"; cp "$rf_wh/zzproj/quill/agent.md" "$id_q/agent.md"; cp "$RF/lessons.orig" "$id_q/lessons.md"
+  : > "$rf_h/calls.jsonl"; rf_conf "${1:-.}"; }
+id_starts() { [ -e "$id_log" ] && jq -s 'map(select(.event == "start")) | length' "$id_log" || printf '0\n'; }
+sed -i "s/^closed: .*/closed: $(date -u -d '1 minute ago' +%Y-%m-%dT%H:%M:%SZ)/" "$rf_p/.charles/runs/r2/RUN.md"
+sed -i "s/^closed: .*/closed: $(date -u +%Y-%m-%dT%H:%M:%SZ)/" "$rf_p/.charles/runs/rclean/RUN.md"
+
+id_reset; id_snap="$(find "$ID" -type f -exec sha256sum {} + | sort)"; id_w
+[ "$rf_rc" -eq 0 ] && [ "$rf_out" = "$(printf 'idle pass: off\nquiet now: yes\nreflections today: 0 of 6\nsoldier-missions waiting: 2')" ] && [ "$(find "$ID" -type f ! -path "$ID/bin/log" -exec sha256sum {} + | sort)" = "$id_snap" ]
+id_t "idle: the status says off, quiet, none used, two of the last 14 days waiting, and changes nothing" $?
+
+id_no() { # id_no LABEL REASON: a pass starts no reflection and the status says why
+  local bad=0; id_w pass; [ "$rf_rc" -eq 0 ] && [ "$(id_starts)" -eq 0 ] && [ "$(rf_n '')" -eq 0 ] || bad=1
+  id_w; [[ "$rf_out" == *"quiet now: no, $2"* ]] || bad=1; id_t "idle: $1" $bad; }
+id_reset; id_turn running 60; id_no "a chat that works" "a chat is working"
+id_reset; id_turn completed 900 300; id_no "a chat that ended 5 minutes ago" "a chat ended a moment ago"
+id_reset; : > "$id_proj/-home-x/s.jsonl"; id_no "a session file just written" "a session file changed"
+id_reset; mkdir -p "$id_wh/.threads/1"; printf '%s\n' "$rf_p" > "$id_wh/.threads/1/worktree"; : > "$id_wh/.threads/1/turn"; id_no "a soldier's turn" "a soldier is at work"
+id_reset; printf 'junk\n' > "$id_db"; id_no "a database that cannot be read" "cannot tell"
+id_reset; rm "$id_db"; id_no "no database" "cannot tell"
+id_reset; python3 -I -c 'import sqlite3,sys; sqlite3.connect(sys.argv[1]).execute("alter table orchestration_v2_projection_runs rename column status to state")' "$id_db"; id_no "a changed table" "cannot tell"
+
+id_reset; id_turn running 90000; rm -rf "$id_proj"
+mkdir -p "$id_wh/.threads/1" "$id_wh/.threads/2"; printf '%s\n' "$rf_p" > "$id_wh/.threads/1/worktree"; : > "$id_wh/.threads/1/turn"; touch -d '3 hours ago' "$id_wh/.threads/1/turn"
+printf '%s\n' "$ID/gone" > "$id_wh/.threads/2/worktree"; : > "$id_wh/.threads/2/turn"
+id_w; [[ "$rf_out" == *"quiet now: yes"* ]]; id_t "idle: an old turn, an old or gone soldier turn and no projects folder are quiet" $?
+mkdir -p "$id_proj/-home-x"; : > "$id_proj/-home-x/s.jsonl"; touch -d '11 minutes ago' "$id_proj/-home-x/s.jsonl"; id_turn interrupted 900 660
+id_w pass
+[ "$rf_rc" -eq 0 ] && jq -se 'map([.event, .run, .free == true]) == [["start","rclean",false],["end","rclean",true],["start","r2",false],["end","r2",false]]
+  and all(.[]; .project == "zzproj" and (.at | test("Z$"))) and .[3].stopped == null and .[3].result == "check: grep for open locks" and (.[1].result | startswith("NOTHING TO LEARN"))' "$id_log" >/dev/null \
+  && grep -qF -e "$rf_new" "$id_q/lessons.md"
+id_t "idle: a quiet pass goes past a free run to the next, which needs the model, and logs both" $?
+id_w; [[ "$rf_out" == *"reflections today: 1 of 6"*"waiting: 0"*" zzproj r2: check: grep for open locks" && "$rf_out" != *rclean* ]]
+id_t "idle: the status counts no free one and shows the last results" $?
+
+id_again() { rm "$id_q/reflections.jsonl"; : > "$rf_h/calls.jsonl"; cp "$RF/lessons.orig" "$id_q/lessons.md"; rm -rf "$id_proj"; }
+id_again; WARCAMP_IDLE_DAILY=1 id_w pass; [ "$(rf_n '')" -eq 0 ] && [ "$(id_starts)" -eq 2 ]; id_t "idle: the daily limit stops the next one" $?
+jq -nc '{at:"2001-01-01T00:00:00Z",event:"start"}' > "$id_log"; WARCAMP_IDLE_DAILY=1 id_w pass; [ "$(id_starts)" -eq 3 ]; id_t "idle: another day's reflections do not count, and a free one leaves room" $?
+id_again; jq -nc --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{at:$at,event:"start"}' > "$id_log"; WARCAMP_IDLE_DAILY=1 id_w pass
+[ "$(rf_n '')" -eq 0 ] && [ "$(id_starts)" -eq 1 ]; id_t "idle: a start with no end counts" $?
+
+id_reset; jq -nc '{run:"rclean",state:"done",failed:true,note:"claude exited 3"}' > "$id_q/reflections.jsonl"; jq -nc '{run:"r2",state:"done",failed:false}' >> "$id_q/reflections.jsonl"
+id_w; [[ "$rf_out" == *"waiting: 0"* ]]; id_t "idle: one that ended on an error or finished is not picked again" $?
+
+id_reset; mkdir -p "$id_wh/zzproj/bram"; cp "$id_q/agent.md" "$id_wh/zzproj/bram/agent.md"; cp "$RF/lessons.orig" "$id_wh/zzproj/bram/lessons.md"
+jq -c 'if (.run // "") == "r2-i" then ., (.soldier = "bram") else . end' "$RF/log" > "$rf_p/.charles/dispatches.jsonl"
+jq -nc '{run:"rclean",state:"done"}' > "$id_q/reflections.jsonl"; cp "$id_q/reflections.jsonl" "$id_wh/zzproj/bram/"
+id_w pass; [ "$(id_starts)" -eq 1 ] && [ "$(cat "$id_wh"/zzproj/*/reflections.jsonl | jq -s 'map(select(.run == "r2" and .state == "running")) | length')" -eq 1 ]
+id_t "idle: a run of two soldiers is one soldier at a time" $?
+cp "$RF/log" "$rf_p/.charles/dispatches.jsonl"
+
+id_bg() { # a pass whose reflection hangs; sets rf_bg (the pass) and rf_child (the fake claude)
+  : > "$rf_h/calls.jsonl"; id_env bash "$WCS" idle pass > "$RF/out" 2>"$RF/err" & rf_bg=$!
+  id_called; }
+id_called() { for _ in {1..200}; do [ -s "$rf_h/calls.jsonl" ] && break; sleep 0.05; done; rf_child="$(jq -r .pid "$rf_h/calls.jsonl" | head -n 1)"; }
+id_gone() { for _ in {1..40}; do kill -0 "$rf_child" 2>/dev/null || return 0; sleep 0.05; done; return 1; }
+id_stopped() { # id_stopped LABEL WHY TRIES
+  wait "$rf_bg"; rf_rc=$?
+  [ "$rf_rc" -eq 0 ] && [ -n "$rf_child" ] && id_gone && cmp -s "$RF/lessons.orig" "$id_q/lessons.md" \
+    && tail -n 1 "$id_log" | jq -e --arg w "$2" '.event == "end" and .run == "r2" and (.stopped // "" | startswith($w)) and .free != true' >/dev/null \
+    && [ "$(jq -s 'map(select(.run == "r2" and .state == "running")) | length' "$id_q/reflections.jsonl")" -eq "$3" ]
+  id_t "idle: $1" $?; }
+id_hang() { id_reset "$1"; jq -nc '{run:"rclean",state:"done"}' > "$id_q/reflections.jsonl"; }
+id_hang '.hang = "cause"'; id_bg
+id_w pass; [ "$rf_rc" -eq 0 ] && [ "$(id_starts)" -eq 1 ] && [ "$(rf_n '')" -eq 1 ]; id_t "idle: a second pass at once does nothing" $?
+mkdir -p "$id_proj/-tmp-reflect-x"; : > "$id_proj/-tmp-reflect-x/s.jsonl"; sleep 0.8; kill -0 "$rf_child" 2>/dev/null; id_t "idle: a reflection's own session files do not stop it" $?
+: > "$id_proj/-home-x/s.jsonl"; id_stopped "a session that starts stops it, the model call is gone" "work started" 1
+tail -n 1 "$id_q/reflections.jsonl" | jq -e '.failed == true and .note == "stopped by SIGTERM"' >/dev/null; id_t "idle: the record says stopped" $?
+rm -rf "$id_proj"; id_bg; kill -TERM "$(ps -o ppid= -p "$(ps -o ppid= -p "$rf_child" | tr -d ' ')" | tr -d ' ')"; id_stopped "the next quiet pass tries it again; a SIGTERM to the pass stops it" "stopped by SIGTERM" 2
+id_bg; id_turn running 1; id_stopped "a chat that starts is the third stop" "work started" 3
+id_turn; : > "$rf_h/calls.jsonl"; id_w pass; [ "$(rf_n '')" -eq 0 ] && [ "$(id_starts)" -eq 3 ]; id_t "idle: after the third stop it is left alone" $?
+id_hang '.hang = "cause"'; id_bg; printf 'junk\n' > "$id_db"; id_stopped "records that stop being readable stop it" "cannot tell" 1
+# the 40 minutes and the 20 seconds are not settings, so the module is loaded and they are shortened
+id_hang '.freeze = "cause"'; id_t0=$SECONDS
+id_env timeout 90 python3 -I -B -c 'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("idle", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.LONGEST, m.GRACE = 2, 1; sys.exit(m.one_pass())' "$(dirname "$WCS")/warcamp-idle.py" > "$RF/out" 2>"$RF/err" & rf_bg=$!
+id_called; id_stopped "one that runs too long and ignores the stop is killed with its model call" "ran over" 1
+[ $((SECONDS - id_t0)) -lt 30 ]; id_t "idle: and soon" $?
+
+id_reset; : > "$id_wh/zzproj/queue.jsonl"; printf 'junk\n' > "$id_db"
+id_hand() { rm -f "$id_wh/.handout.lock"; printf 'waiting: x  why\n' > "$id_wh/zzproj/waiting"; id_w pass; }
+id_hand; [ "$rf_rc" -eq 0 ] && [ -e "$id_wh/.handout.lock" ] && ! [ -s "$id_wh/zzproj/waiting" ]; id_t "idle: something waiting is handed out, also while it is not quiet" $?
+rm "$id_wh/.handout.lock"; id_w pass; [ ! -e "$id_wh/.handout.lock" ]; id_t "idle: nothing waiting, no hand-out" $?
+jq -nc --arg at "$(date -u -d '30 minutes ago' +%Y-%m-%dT%H:%M:%SZ)" '{event:"failed",id:"x",at:$at}' > "$id_wh/zzproj/queue.jsonl"
+id_hand; [ ! -e "$id_wh/.handout.lock" ] && [ -s "$id_wh/zzproj/waiting" ]; id_t "idle: not within an hour of a failed start" $?
+sed -i 's/"at":"20../"at":"2001/' "$id_wh/zzproj/queue.jsonl"; id_hand; [ -e "$id_wh/.handout.lock" ]; id_t "idle: an older failed start does not hold it back" $?
+
+id_reset; rm -f "$ID/bin/log"; id_u="$rf_h/.config/systemd/user"; id_w on
+[ "$rf_rc" -eq 1 ] && [[ "$rf_out" == "FAILED: "*"does not exist"* ]] && [ ! -e "$id_u" ] && [ ! -e "$ID/bin/log" ]; id_t "idle on: refused without the warcamp link" $?
+ln -s "$WCS" "$rf_h/.local/bin/warcamp"; id_w on; id_w on
+[ "$rf_rc" -eq 0 ] && grep -qx 'Type=oneshot' "$id_u/warcamp-idle.service" && grep -qx 'Nice=10' "$id_u/warcamp-idle.service" && grep -qx 'IOSchedulingClass=idle' "$id_u/warcamp-idle.service" \
+  && grep -qxF "ExecStart=\"$rf_h/.local/bin/warcamp\" idle pass" "$id_u/warcamp-idle.service" && grep -qF "Environment=\"PATH=$ID/bin:$RF/bin:" "$id_u/warcamp-idle.service" \
+  && grep -qx 'OnActiveSec=5min' "$id_u/warcamp-idle.timer" && grep -qx 'OnUnitActiveSec=5min' "$id_u/warcamp-idle.timer" \
+  && [ "$(head -n 2 "$ID/bin/log")" = "$(printf -- '--user daemon-reload\n--user enable --now warcamp-idle.timer')" ] && { id_w; [[ "$rf_out" == "idle pass: on"* ]]; }
+id_t "idle on, twice: the two units, reloaded and started" $?
+: > "$ID/bin/log"; id_w off
+[ "$rf_rc" -eq 0 ] && [ ! -e "$id_u/warcamp-idle.service" ] && [ ! -e "$id_u/warcamp-idle.timer" ] \
+  && [ "$(cat "$ID/bin/log")" = "$(printf -- '--user disable --now warcamp-idle.timer\n--user stop warcamp-idle.service\n--user daemon-reload')" ] && { id_w off; [ "$rf_rc" -eq 0 ]; }
+id_t "idle off, twice: stopped, disabled and removed" $?
+: > "$ID/bin/broken"; id_w on; [ "$rf_rc" -eq 1 ] && [[ "$rf_out" == "FAILED: systemctl --user daemon-reload: no bus" ]]; id_t "idle: a failed systemctl says so" $?
+rm "$ID/bin/broken"
 
 # --- warcamp queue, handout (ho_): temp WARCAMP_HOME and C13 settings, stub j5 and gh, no network ------
 HO="$BOX/ho_"; mkdir -p "$HO/bin" "$HO/home"; ho_wh="$HO/wh"; ho_p="$HO/proj"; ho_q="$ho_wh/proj/queue.jsonl"
