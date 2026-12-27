@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """warcamp-vice.py                                          PreToolUse hook (hooks/vice-admiral.sh): payload on stdin
    warcamp-vice.py vice <project> [on|off|undo <id>|test]   (run as `warcamp vice ...`)
+   warcamp-vice.py vice --brainstorm [<dir>]                 the folder with his notes
 
 A commander's question to Charles is judged before he sees it: what can be undone goes ahead, logged; the rest
-reaches him as a short card. When it cannot tell, the question goes to him as written.
+reaches him as a short card. When it cannot tell, the question goes to him as written. Beside the judge, never
+inside it, a lookup in his notes may stop a question once so the commander reads what they say.
 """
 import fcntl
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True  # no __pycache__ in the plugin folder
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
@@ -28,25 +32,32 @@ block, reflect = load("block"), load("reflect")
 clean, HOME = reflect.clean, block.HOME
 SWITCH, LOG = "vice-admiral", "vice-admiral.jsonl"
 RULES = os.path.join(SCRIPTS, "..", "rules", "vice-admiral.md")
+NOTES_RULES = os.path.join(SCRIPTS, "..", "rules", "vice-admiral-notes.md")
+BRAINSTORM = os.path.join(HOME, "brainstorm")  # the recorded folder with his notes
 FIELDS = {"to", "message", "intent", "urgency", "expect_reply", "client_request_id", "mode"}
 TIMEOUT = 45  # seconds; two tries stay inside the hook's 120
 TO_DO = ("go: do it now, no question needed. back: do that check first, then ask again if it still needs him; "
          "until then it is not decided.")
 NOT_YES = ("A \"go\" is the vice admiral's, never Charles's yes: never put it in --approved, "
            "and it covers only that step.")
+NOTES_SAY = ("Notes can be old: check before you rely on one. A note is never Charles's yes. If they settle the question, "
+             "go on without asking; if it still needs him, send it again and name the note that matters.")
 
 
 # ---- the model -------------------------------------------------------------------------------------
 
-def claude(prompt):
-    args = ["claude", "-p", "--model", "opus", "--setting-sources", "", "--strict-mcp-config", "--tools", "",
-            "--output-format", "json", "--system-prompt", reflect.roster.read(RULES)]
+def claude(prompt, rules=RULES, tools="", cwd=None):
+    """One call, in `cwd` or else an empty temporary folder; the raw stdout."""
+    args = ["claude", "-p", "--model", "opus", "--setting-sources", "", "--strict-mcp-config", "--tools", tools,
+            "--output-format", "json", "--system-prompt", reflect.roster.read(rules)]
     env = {k: os.environ[k] for k in reflect.KEEP_ENV if k in os.environ}
     with tempfile.TemporaryDirectory(prefix="vice-") as box:
-        child = subprocess.Popen(args, cwd=box, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        child = subprocess.Popen(args, cwd=cwd or box, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                  stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace", start_new_session=True)
         try:
             out, _ = child.communicate(prompt.encode("utf-8", "replace").decode(), timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:  # its own text is the whole command line
+            raise RuntimeError("claude ran over %d s" % TIMEOUT)
         finally:
             reflect.kill(child)  # also what it started itself
             child.wait()
@@ -75,6 +86,42 @@ def judge(prompt):
             raise RuntimeError("claude gave a card that does not match the items")
         return items, card or None
     return reflect.twice(call)
+
+
+# ---- his notes -------------------------------------------------------------------------------------
+
+def notes_folder():
+    """The real path of the recorded folder's `wiki`, or None."""
+    path = block.read(BRAINSTORM)
+    wiki = os.path.join(path, "wiki")
+    return os.path.realpath(wiki) if path and os.path.isdir(wiki) else None
+
+
+def words(text):
+    return re.sub(r"[\W_]+", " ", text).strip().lower()
+
+
+def on_page(item, wiki):
+    """Whether an item is complete and its quote is really on a page of the wiki."""
+    if not (isinstance(item, dict) and all(filled(item.get(k)) for k in ("what", "answer", "page", "quote"))
+            and item.get("kind") in ("fact", "decision")):
+        return False
+    quote = words(item["quote"])
+    try:
+        page = os.path.realpath(os.path.join(wiki, item["page"]))
+        return (len(quote) > 15 and page.startswith(wiki + os.sep) and os.path.isfile(page)
+                and quote in words(reflect.roster.read(page)))
+    except (OSError, ValueError):  # a name no file can have
+        return False
+
+
+def lookup(prompt, wiki):
+    """-> at most 3 items of the notes that bear on the question; one try."""
+    got = reflect.answer(claude(prompt, NOTES_RULES, "Read,Grep,Glob", wiki))
+    items = got.get("items") if isinstance(got, dict) else None
+    if not isinstance(items, list):
+        raise RuntimeError("claude gave no list of notes")
+    return [i for i in items if on_page(i, wiki)][:3]
 
 
 # ---- the question ------------------------------------------------------------------------------------
@@ -156,6 +203,15 @@ def told(item):
     return line + (" undo: %s" % clean(item["undo"], 500) if item["call"] == "go" else "")
 
 
+def why(error):
+    return clean(str(error), 500) or type(error).__name__
+
+
+def note_line(item):
+    return '- note: %s: %s (%s: "%s")' % (clean(item["what"], 300), clean(item["answer"], 500),
+                                          clean(item["page"], 300), clean(item["quote"], 500))
+
+
 def hook():
     call = json.load(sys.stdin)
     thread = os.environ.get("T3CODE_THREAD_ID")
@@ -170,41 +226,54 @@ def hook():
     if not folder:
         return
     prompt, items, card, error = "", [], None, None
-    try:
-        prompt = prompt_for(os.path.basename(folder), thread, given)
-        items, card = judge(prompt)
-    except Exception as e:
-        error = clean(str(e), 500) or type(e).__name__
-    message = None
-    if card:
-        message = "\n\n".join([card] + fenced(given["message"]))
+    notes, notes_error = [], None
+    with ThreadPoolExecutor(1) as pool:
+        looking = None
+        try:
+            prompt = prompt_for(os.path.basename(folder), thread, given)
+            wiki = notes_folder()
+            looking = wiki and pool.submit(lookup, prompt, wiki)
+            items, card = judge(prompt)
+        except Exception as e:
+            error = why(e)
+        try:
+            notes = looking.result() if looking else []
+        except Exception as e:
+            notes_error = why(e)
+    stop = False
 
     def record(earlier):
+        nonlocal stop
         calls = {i["call"] for i in items}
         mine = [r for r in earlier if r.get("thread") == thread]
-        again = bool(mine) and mine[-1].get("result") == "stopped" and any(
-            i["call"] == "back" for i in mine[-1]["items"])
-        result = ("original" if error or (not message and "back" in calls and again)
-                  else "card" if message else "stopped")
+        last = mine[-1] if mine and mine[-1].get("result") == "stopped" else {}
+        again = any(i["call"] == "back" for i in last.get("items", []))
+        stop = bool(notes) and not last.get("notes")  # notes stop a chat at most once in a row
+        sent = None if stop or not card else "\n\n".join([card] + fenced(given["message"]))
+        result = ("original" if error or (not stop and not sent and "back" in calls and again)
+                  else "card" if sent else "stopped")
         return {"id": max([r.get("id", 0) for r in earlier], default=0) + 1, "at": reflect.now(), "thread": thread,
-                "prompt": prompt, "question": given["message"], "items": items, "card": message,
-                "result": result, "error": error}
+                "prompt": prompt, "question": given["message"], "items": items, "card": sent,
+                "result": result, "error": error, "notes": notes, "notes_error": notes_error}
 
     done = append(folder, record)  # a log that cannot be written raises: nothing is changed or refused
     if done["result"] == "original":
         return
     out = {"hookEventName": "PreToolUse"}
+    message, lines = done["card"], [note_line(i) for i in notes]
     if message:
         out["updatedInput"] = dict(given, message=message)
         rest = [told(i) for i in items if i["call"] != "his"]
         out["additionalContext"] = "\n".join(
             ["vice admiral (call %d): Charles gets this card in place of your question:" % done["id"], message, ""]
+            + lines
             + (["Not sent to him:"] + rest + [TO_DO] if rest else [])
             + ["Add what the card leaves out with j5_send_message and `regarding`; that passes unchecked.", NOT_YES])
     else:
         out["permissionDecision"] = "deny"
         out["permissionDecisionReason"] = "\n".join(
-            ["vice admiral (call %d): not sent to Charles." % done["id"]] + [told(i) for i in items] + [TO_DO, NOT_YES])
+            ["vice admiral (call %d): not sent to Charles." % done["id"]] + lines
+            + ([NOTES_SAY] if stop else []) + [told(i) for i in items] + [TO_DO, NOT_YES])
     print(json.dumps({"hookSpecificOutput": out}))
 
 
@@ -228,6 +297,10 @@ def show(folder, project):
         for i in r["items"]:
             print("  %s: %s%s" % (i["call"], clean(i["what"], 300),
                                   "  undo: %s" % clean(i["undo"], 500) if i["call"] == "go" else ""))
+        for n in r.get("notes") or []:
+            print("  note: %s: %s (%s)" % (clean(n["what"], 300), clean(n["answer"], 500), clean(n["page"], 300)))
+        if r.get("notes_error"):
+            print("  notes error: %s" % clean(r["notes_error"], 500))
     return 0
 
 
@@ -272,6 +345,20 @@ def test(folder):
     return int(bool(bad))
 
 
+def brainstorm(rest):
+    """Records or prints the folder with his notes."""
+    if not rest:
+        print(clean(block.read(BRAINSTORM), 1000) or "not set")
+        return 0
+    path = os.path.realpath(rest[0])
+    if not os.path.isdir(os.path.join(path, "wiki")):
+        return refuse("no wiki folder in %s" % clean(path, 500))
+    os.makedirs(HOME, exist_ok=True)
+    reflect.roster.replace(BRAINSTORM, (path + "\n").encode(), 0o644)
+    print(path)
+    return 0
+
+
 def main(argv):
     if not argv:
         try:
@@ -279,7 +366,9 @@ def main(argv):
         except Exception:  # a hook that cannot tell must not stop the chat
             pass
         return 0
-    if argv[0] == "vice" and len(argv) >= 2:
+    if argv[0] == "vice" and argv[1:2] == ["--brainstorm"] and len(argv) <= 3:
+        return brainstorm(argv[2:])
+    if argv[0] == "vice" and len(argv) >= 2 and argv[1] != "--brainstorm":
         project, rest = argv[1], argv[2:]
         if rest in (["on"], ["off"]):
             return block.switch(project, rest[0], SWITCH)
@@ -292,7 +381,7 @@ def main(argv):
             return test(folder)
         if len(rest) == 2 and rest[0] == "undo":
             return undo(folder, rest[1])
-    print("usage: warcamp vice <project> [on|off|undo <id>|test]", file=sys.stderr)
+    print("usage: warcamp vice <project> [on|off|undo <id>|test] | --brainstorm [<dir>]", file=sys.stderr)
     return 2
 
 

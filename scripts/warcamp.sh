@@ -3,12 +3,13 @@
 #
 #   warcamp push <dir> --title T --body-file F
 #   warcamp next [<dir>]                (warcamp-next.sh)
-#   warcamp rules                       (rules/commander.md, then the page of this folder's project)
+#   warcamp rules [vice]                (rules/commander.md, then the page of this folder's project;
+#                                        vice: rules/vice-chat.md alone)
 #   warcamp golive ...                  (warcamp-golive.sh)
 #   warcamp show | rank | recruit | page | ship ... (warcamp-roster.py)
 #   warcamp reflect ...                 (warcamp-reflect.py)
 #   warcamp block <project> on|off      (warcamp-block.py)
-#   warcamp vice <project> ...          (warcamp-vice.py)
+#   warcamp vice <project> | --brainstorm ... (warcamp-vice.py)
 #   warcamp queue | handout ...         (warcamp-handout.py)
 #   warcamp idle [on|off|pass]          (warcamp-idle.py)
 #
@@ -22,7 +23,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
 . "$SCRIPT_DIR/run-common.sh"
 
-usage() { echo "usage: warcamp push <dir> --title T --body-file F | next [<dir>] | rules | golive ... | show | rank | recruit | page <project> [--file F] | ship <name> <repo dir>... | reflect <project> [<run>] | reflect --undo <project>/<soldier> | queue <dir> --file F|--drop <id> | handout [--replay] | idle [on|off|pass] | block <project> on|off | vice <project> [on|off|undo <id>|test]" >&2; exit 2; }
+usage() { echo "usage: warcamp push <dir> --title T --body-file F | next [<dir>] | rules [vice] | golive ... | show | rank | recruit | page <project> [--file F] | ship <name> <repo dir>... | reflect <project> [<run>] | reflect --undo <project>/<soldier> | queue <dir> --file F|--drop <id> | handout [--replay] | idle [on|off|pass] | block <project> on|off | vice <project> [on|off|undo <id>|test] | vice --brainstorm [<dir>]" >&2; exit 2; }
 case "${1:-}" in
   show|rank|recruit|page|ship) exec python3 -I "$SCRIPT_DIR/warcamp-roster.py" "$@" ;;
   reflect) shift; exec python3 -I "$SCRIPT_DIR/warcamp-reflect.py" "$@" ;;
@@ -32,13 +33,13 @@ case "${1:-}" in
   queue|handout) exec python3 -I "$SCRIPT_DIR/warcamp-handout.py" "$@" ;;
   next|golive) sub="$1"; shift; exec bash "$SCRIPT_DIR/warcamp-$sub.sh" "$@" ;;
   rules)
-    [ $# -eq 1 ] || usage
-    f="$SCRIPT_DIR/../rules/commander.md"
+    case "$#:${2:-}" in 1:) f=commander ;; 2:vice) f=vice-chat ;; *) usage ;; esac
+    f="$SCRIPT_DIR/../rules/$f.md"
     v="$(jq -r .version "$SCRIPT_DIR/../.claude-plugin/plugin.json" 2>/dev/null)" && [ -r "$f" ] \
       || { echo "Rules unreadable: no $f or plugin version"; exit 1; }
     sha="$(sha256sum < "$f")"
     printf 'Rules %s %s\n' "$v" "${sha:0:8}"; cat "$f" || exit 1
-    python3 -I "$SCRIPT_DIR/warcamp-roster.py" here 2>/dev/null; exit 0 ;;
+    [ $# -eq 2 ] || python3 -I "$SCRIPT_DIR/warcamp-roster.py" here 2>/dev/null; exit 0 ;;
 esac
 [ "${1:-}" = push ] || usage; shift
 DIR=""; TITLE=""; BODYF=""
