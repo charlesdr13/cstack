@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""warcamp-vice.py                                          PreToolUse hook (hooks/vice-admiral.sh): payload on stdin
+   warcamp-vice.py vice <project> [on|off|undo <id>|test]   (run as `warcamp vice ...`)
+
+A commander's question to Charles is judged before he sees it: what can be undone goes ahead, logged; the rest
+reaches him as a short card. When it cannot tell, the question goes to him as written.
+"""
+import fcntl
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True  # no __pycache__ in the plugin folder
+SCRIPTS = os.path.dirname(os.path.abspath(__file__))
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(SCRIPTS, "warcamp-%s.py" % name))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+block, reflect = load("block"), load("reflect")
+clean, HOME = reflect.clean, block.HOME
+SWITCH, LOG = "vice-admiral", "vice-admiral.jsonl"
+RULES = os.path.join(SCRIPTS, "..", "rules", "vice-admiral.md")
+FIELDS = {"to", "message", "intent", "urgency", "expect_reply", "client_request_id", "mode"}
+TIMEOUT = 45  # seconds; two tries stay inside the hook's 120
+NOT_YES = ("A \"go\" is the vice admiral's, never Charles's yes: never put it in --approved, "
+           "and it covers only that step.")
+
+
+# ---- the model -------------------------------------------------------------------------------------
+
+def claude(prompt):
+    args = ["claude", "-p", "--model", "opus", "--setting-sources", "", "--strict-mcp-config", "--tools", "",
+            "--output-format", "json", "--system-prompt", reflect.roster.read(RULES)]
+    env = {k: os.environ[k] for k in reflect.KEEP_ENV if k in os.environ}
+    with tempfile.TemporaryDirectory(prefix="vice-") as box:
+        child = subprocess.Popen(args, cwd=box, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace", start_new_session=True)
+        try:
+            out, _ = child.communicate(prompt.encode("utf-8", "replace").decode(), timeout=TIMEOUT)
+        finally:
+            reflect.kill(child)  # also what it started itself
+            child.wait()
+    if child.returncode:
+        raise RuntimeError("claude exited %d" % child.returncode)
+    return out
+
+
+def filled(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def judge(prompt):
+    """-> (items, card or None); raises when two tries give no valid answer."""
+    def call():
+        got = reflect.answer(claude(prompt))
+        items = got.get("items") if isinstance(got, dict) else None
+        if not (isinstance(items, list) and items and all(
+                isinstance(i, dict) and i.get("call") in ("go", "his", "back") and filled(i.get("what"))
+                and (i["call"] != "go" or filled(i.get("undo"))) for i in items)):
+            raise RuntimeError("claude gave no valid items")
+        his = any(i["call"] == "his" for i in items)
+        if filled(got.get("card")) != his:
+            raise RuntimeError("claude gave a card that does not match the items")
+        return items, got["card"] if his else None
+    return reflect.twice(call)
+
+
+# ---- the question ------------------------------------------------------------------------------------
+
+def history(thread):
+    """The chat's last 4 questions to him, oldest first, from the Inbox tables."""
+    import sqlite3
+    uri = "file:%s?mode=ro" % block.DB.replace("%", "%25").replace("?", "%3f").replace("#", "%23")
+    db = sqlite3.connect(uri, uri=True, timeout=0.2)
+    lines = []
+    try:
+        rows = db.execute("select project_id, exchange_id, sender_id, latest_message, opened_at, status "
+                          "from j5_a2a_human_inbox where instr(sender_id, ?) > 0 order by opened_at desc limit 4",
+                          (thread,)).fetchall()
+        for project, exchange, sender, question, at, status in reversed(rows):
+            if status == "answered":
+                answer = ""
+                for (payload,) in db.execute("select payload from j5_a2a_comm_event where project_id = ? and "
+                                             "exchange_id = ? and sender is not ? order by seq desc",
+                                             (project, exchange, sender)):
+                    said = json.loads(payload)
+                    answer = next((said[k] for k in ("message", "text", "body") if filled(said.get(k))), "")
+                    if answer:
+                        break
+                how = "Charles answered: '%s'" % answer
+            else:
+                how = "still open with him" if status == "open" else "the captain withdrew it"
+            lines += ["--- asked %s, %s" % (at[:16], how), question[:1500]]
+    finally:
+        db.close()
+    return "\n".join(lines) or "(none)"
+
+
+def prompt_for(project, thread, given):
+    return "\n".join(["Captain: %s" % project, "Time now: %s" % reflect.now()[:16], "",
+                      "## This captain's earlier questions", history(thread), "",
+                      "## The question to judge", "About: %s" % given.get("intent", ""), given["message"]])
+
+
+# ---- the log ---------------------------------------------------------------------------------------
+
+def records(data):
+    out = []
+    for line in data.split("\n"):
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            pass  # a cut line
+    return out
+
+
+def append(folder, make):
+    """Adds the record make(earlier records) under the lock, and returns it once it is on disk."""
+    fd = os.open(os.path.join(folder, LOG), os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "r+b") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        os.fchmod(f.fileno(), 0o600)
+        data = f.read().decode("utf-8", "replace")
+        record = make(records(data))
+        cut = "\n" if data and not data.endswith("\n") else ""
+        f.write((cut + json.dumps(record) + "\n").encode())
+        f.flush()
+        os.fsync(f.fileno())
+    return record
+
+
+# ---- the hook --------------------------------------------------------------------------------------
+
+def told(item):
+    line = "- %s: %s (%s)" % (item["call"], clean(item["what"], 300), clean(item.get("why"), 500))
+    return line + (" undo: %s" % clean(item["undo"], 500) if item["call"] == "go" else "")
+
+
+def hook():
+    call = json.load(sys.stdin)
+    thread = os.environ.get("T3CODE_THREAD_ID")
+    if not thread or call.get("agent_id"):
+        return
+    given = call.get("tool_input")
+    if not (isinstance(given, dict) and set(given) <= FIELDS and given.get("expect_reply") is True
+            and str(given.get("to")).startswith("human:") and isinstance(given.get("message"), str)):
+        return
+    persona, root = block.chat(thread)
+    folder = persona == "commander" and block.switched_on(root, SWITCH)
+    if not folder:
+        return
+    prompt, items, card, error = "", [], None, None
+    try:
+        prompt = prompt_for(os.path.basename(folder), thread, given)
+        items, card = judge(prompt)
+    except Exception as e:
+        error = clean(str(e), 500) or type(e).__name__
+    message = None
+    if card:
+        message = "\n\n".join(["\n".join(clean(line, 5000) for line in card.split("\n")).strip()]
+                              + [m[0] for m in re.finditer(r"(`{3,}).*?(?:\1|\Z)", given["message"], re.S)])
+
+    def record(earlier):
+        calls = {i["call"] for i in items}
+        mine = [r for r in earlier if r.get("thread") == thread]
+        again = bool(mine) and mine[-1].get("result") == "stopped" and any(
+            i["call"] == "back" for i in mine[-1]["items"])
+        result = ("original" if error or (not message and "back" in calls and again)
+                  else "card" if message else "stopped")
+        return {"id": max([r.get("id", 0) for r in earlier], default=0) + 1, "at": reflect.now(), "thread": thread,
+                "prompt": prompt, "question": given["message"], "items": items, "card": message,
+                "result": result, "error": error}
+
+    done = append(folder, record)  # a log that cannot be written raises: nothing is changed or refused
+    if done["result"] == "original":
+        return
+    out = {"hookEventName": "PreToolUse"}
+    if message:
+        out["updatedInput"] = dict(given, message=message)
+        rest = [told(i) for i in items if i["call"] != "his"]
+        out["additionalContext"] = "\n".join(
+            ["vice admiral (call %d): Charles gets this card in place of your question:" % done["id"], message, ""]
+            + (["Not sent to him:"] + rest if rest else [])
+            + ["Add what the card leaves out with j5_send_message and `regarding`; that passes unchecked.", NOT_YES])
+    else:
+        out["permissionDecision"] = "deny"
+        out["permissionDecisionReason"] = "\n".join(
+            ["vice admiral (call %d): nothing here is Charles's, so it was not sent to him." % done["id"]]
+            + [told(i) for i in items] + [NOT_YES])
+    print(json.dumps({"hookSpecificOutput": out}))
+
+
+# ---- warcamp vice ----------------------------------------------------------------------------------
+
+def lines_of(folder):
+    """-> (question records, the ids reversed)"""
+    try:
+        found = records(reflect.roster.read(os.path.join(folder, LOG)))
+    except FileNotFoundError:
+        found = []
+    return [r for r in found if "id" in r], {r["undone"] for r in found if "undone" in r}
+
+
+def show(folder, project):
+    print("%s: vice admiral %s" % (project, "on" if block.read(os.path.join(folder, SWITCH)) == "on" else "off"))
+    asked, undone = lines_of(folder)
+    for r in asked[-20:]:
+        print("%d %s %s%s" % (r["id"], clean(r["at"], 30), clean(r["result"], 20),
+                              "  reversed" if r["id"] in undone else ""))
+        for i in r["items"]:
+            print("  %s: %s%s" % (i["call"], clean(i["what"], 300),
+                                  "  undo: %s" % clean(i["undo"], 500) if i["call"] == "go" else ""))
+    return 0
+
+
+def refuse(why):
+    print("warcamp: %s" % why, file=sys.stderr)
+    return 1
+
+
+def undo(folder, number):
+    asked, undone = lines_of(folder)
+    record = next((r for r in asked if str(r["id"]) == number), None)
+    if not record:
+        return refuse("no call %s" % clean(number, 20))
+    go = [i for i in record["items"] if i["call"] == "go"]
+    if not go or record["result"] == "original":  # the captain was never told of that go
+        return refuse("call %s let nothing go" % number)
+    if record["id"] in undone:
+        return refuse("call %s is already reversed" % number)
+    order = "\n".join(["vice admiral: call %s is reversed. Do this now, and say when it is done:" % number]
+                      + ["- %s. Put it back: %s" % (clean(i["what"], 300), clean(i["undo"], 500)) for i in go])
+    try:
+        subprocess.run(["j5", "thread", "send", record["thread"], "-"], input=order, encoding="utf-8",
+                       errors="replace", timeout=60, check=True)
+    except (OSError, subprocess.SubprocessError) as e:
+        return refuse("not sent, so call %s stays as it is (%s)" % (number, clean(str(e), 200)))
+    append(folder, lambda _: {"undone": record["id"], "at": reflect.now()})
+    print("call %s reversed; the captain was told" % number)
+    return 0
+
+
+def test(folder):
+    asked, undone = lines_of(folder)
+    bad = 0
+    for r in (r for r in asked if r["id"] in undone):
+        try:
+            why = "still a go" if any(i["call"] == "go" for i in judge(r["prompt"])[0]) else None
+        except Exception as e:
+            why = "no valid answer (%s)" % clean(str(e), 200)
+        print("call %d: %s" % (r["id"], why or "no go now"))
+        bad += bool(why)
+    print("%d of %d reversed calls fail" % (bad, len(undone)))
+    return int(bool(bad))
+
+
+def main(argv):
+    if not argv:
+        try:
+            hook()
+        except Exception:  # a hook that cannot tell must not stop the chat
+            pass
+        return 0
+    if argv[0] == "vice" and len(argv) >= 2:
+        project, rest = argv[1], argv[2:]
+        if rest in (["on"], ["off"]):
+            return block.switch(project, rest[0], SWITCH)
+        folder = os.path.join(HOME, project)
+        if project.startswith(".") or "/" in project or not block.read(os.path.join(folder, "path")):
+            return refuse("unknown project %s" % clean(project, 100))
+        if not rest:
+            return show(folder, project)
+        if rest == ["test"]:
+            return test(folder)
+        if len(rest) == 2 and rest[0] == "undo":
+            return undo(folder, rest[1])
+    print("usage: warcamp vice <project> [on|off|undo <id>|test]", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

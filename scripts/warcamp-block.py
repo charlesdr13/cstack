@@ -20,7 +20,7 @@ WAYS = {
     "wait": "run it in the background (run_in_background)",
     "run": CHECKER, "live": CHECKER, "read": CHECKER,
     "write": "use `warcamp queue`, or the Write tool for a plan or a /tmp file",
-    "crew": "use `warcamp push` or ship.sh; the block itself is Charles's to switch",
+    "crew": "use `warcamp push` or ship.sh; the block and the vice admiral are Charles's to switch",
     "agent": CHECKER + " (or claude-explorer, claude-reviewer)",
 }
 REFUSED = dict.fromkeys("cargo bun bunx npm npx pnpm yarn node deno tsc vitest pytest go make python python3 perl ruby "
@@ -457,7 +457,7 @@ class Judge:
                 script = os.path.basename(args[flags])
                 if script not in CSTACK:
                     self.refuse("run", shown)
-                elif script in ("warcamp.sh", "warcamp") and args[flags + 1:flags + 2] == ["block"]:
+                elif script in ("warcamp.sh", "warcamp") and args[flags + 1:flags + 2] in (["block"], ["vice"]):
                     self.refuse("crew", "warcamp " + " ".join(args[flags + 1:]))
             elif has(args, "s") or any(op.startswith("<") for op, _ in redirs):
                 self.refuse("run", shown + " (a script on stdin)")
@@ -474,7 +474,7 @@ class Judge:
             self.refuse(REFUSED[prog], shown)
         if prog == "lg" and args[:1] == ["run"]:
             self.refuse("live", shown)
-        if prog in ("warcamp", "warcamp.sh") and args[:1] == ["block"]:
+        if prog in ("warcamp", "warcamp.sh") and args[:1] in (["block"], ["vice"]):
             self.refuse("crew", "warcamp " + " ".join(args))
         if gh[:2] in (["pr", "merge"], ["pr", "create"]):
             self.refuse("crew", shown)
@@ -552,12 +552,14 @@ def chat(thread):
     return (json.loads(row[0]).get("agentPersonaAssignment") or {}).get("personaId"), row[1]
 
 
-def switched_on(root):
+def switched_on(root, switch="captain-block"):
+    """The project folder of this checkout when that switch is on there, else None."""
     for name in os.listdir(HOME) if root and os.path.isdir(HOME) else []:
         path = read(os.path.join(HOME, name, "path"))
         if path and os.path.realpath(path) == os.path.realpath(root):
-            return read(os.path.join(HOME, name, "captain-block")) == "on"
-    return False
+            folder = os.path.join(HOME, name)
+            return folder if read(os.path.join(folder, switch)) == "on" else None
+    return None
 
 
 def hook():
@@ -576,7 +578,7 @@ def hook():
                                                  "permissionDecisionReason": reason}}))
 
 
-def switch(project, state):
+def switch(project, state, name="captain-block"):
     import importlib.util
     sys.dont_write_bytecode = True  # no __pycache__ in the plugin folder
     spec = importlib.util.spec_from_file_location("roster", os.path.join(SCRIPTS, "warcamp-roster.py"))
@@ -586,8 +588,8 @@ def switch(project, state):
     if project.startswith(".") or "/" in project or not read(os.path.join(folder, "path")):
         print("warcamp: unknown project %s" % project, file=sys.stderr)
         return 2
-    roster.replace(os.path.join(folder, "captain-block"), (state + "\n").encode(), 0o644)
-    print("%s: captain block %s" % (project, state))
+    roster.replace(os.path.join(folder, name), (state + "\n").encode(), 0o644)
+    print("%s: %s %s" % (project, name.replace("-", " "), state))
     return 0
 
 

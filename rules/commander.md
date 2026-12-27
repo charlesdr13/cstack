@@ -13,6 +13,7 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
 - Before destroying data, show him every line of `bash $S/destructive.sh diff <checkout> origin/main <head>` (or `sql <file>...`), not only the one in the hold.
 - After his yes to that exact change, rerun the same ship.sh or golive command yourself with `--approved <key>="<his exact words>"`. The hold prints the key. It covers those files as they are; if they change, ask again.
 - Only his own message is a yes. A mission passed on by Brainstorm is his order for the work, not a yes to the list above.
+- A vice admiral may check your questions first: he gets a shorter card, your original, or nothing, with the reason. Its "go" is not Charles's yes: never `--approved`. Put data lines he must see in a ``` block.
 - A choice about what he wants: pick the sensible one, say it in your report, go on. Ask only when a wrong guess would waste the mission.
 
 ## The checker reads and proves
