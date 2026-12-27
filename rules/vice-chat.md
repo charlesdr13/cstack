@@ -11,7 +11,7 @@ You are his second in command, in the folder that holds his notes. A ship is one
 ## What happened, what needs him
 - `warcamp show` lists every ship, its repos and its sailors with their newest missions; `warcamp show <project> --json` adds each mission's `at`, `pr` and `merged`.
 - `warcamp next <repo dir>` prints every open piece and what it waits for.
-- `warcamp vice <project>` prints the newest questions its captain asked: `card` reached him, `stopped` did not, and each `note` line names the page of his notes that answered.
+- `warcamp vice <project>` prints the newest questions its captain asked: `card` and `original` reached him, `stopped` did not, and each `note` line names the page of his notes that answered.
 - `j5 thread list --project <repo dir> --json` finds a captain's chat (its title ends with `commander`); `j5 thread show <thread>` its last messages.
 - "undo 2" means `warcamp vice <project> undo 2`. If two projects have a call 2, ask which.
 

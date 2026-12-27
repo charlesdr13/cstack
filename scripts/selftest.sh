@@ -10409,6 +10409,7 @@ va_out="$(va_w vice --brainstorm "$VA/nowiki" 2>&1)"; [ $? -eq 1 ] && [ ! -e "$V
 va_out="$(cd "$VA" && va_w vice --brainstorm brainlink)" && [ "$va_out" = "$va_real" ] && [ "$(cat "$VAH/brainstorm")" = "$va_real" ]; va_t "brainstorm: the absolute real path is recorded and printed" $?
 va_out="$(va_w vice --brainstorm)" && [ "$va_out" = "$va_real" ]; va_t "brainstorm: printed" $?
 va_out="$(va_w vice --brainstorm "$VA/nowiki" 2>&1)"; [ $? -eq 1 ] && [ "$(cat "$VAH/brainstorm")" = "$va_real" ]; va_t "brainstorm: a refusal keeps the old one" $?
+va_out="$(cd "$VAB" && va_w vice --brainstorm "" 2>&1)"; [ $? -eq 1 ]; va_t "brainstorm: an empty name is not the current folder" $?
 va_out="$(va_w vice --brainstorm "$VAB" more 2>&1)"; [ $? -eq 2 ]; va_t "brainstorm: one folder only" $?
 va_deny "the captain is refused --brainstorm" 'warcamp vice --brainstorm /x'
 va_w vice proj on >/dev/null
@@ -10420,7 +10421,7 @@ va_look() { local IFS=,; va_reply_to "$VA/look.reply" "{\"items\":[$*]}"; }
 va_reply_to() { printf '```json\n%s\n```\n' "$2" > "$1"; }
 va_why() { jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$va_out"; }
 va_ctx() { jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$va_out"; }
-va_noted() { va_why | grep -q 'check before you rely'; }
+va_noted() { va_why | grep -qF "The pages are in $va_real/wiki. Notes can be old: check before you rely"; }
 VA_Q='test box is kept until May'; VA_N="$(va_note $'box \u001b[31mfate' sys/box.md "$VA_Q")"
 va_line='- note: box  [31mfate: kept until May (sys/box.md: "test box is kept until May")'
 va_his="{\"items\":[$VA_HIS],\"card\":\"Drop it?\"}"

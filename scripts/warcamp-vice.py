@@ -40,7 +40,7 @@ TO_DO = ("go: do it now, no question needed. back: do that check first, then ask
          "until then it is not decided.")
 NOT_YES = ("A \"go\" is the vice admiral's, never Charles's yes: never put it in --approved, "
            "and it covers only that step.")
-NOTES_SAY = ("Notes can be old: check before you rely on one. A note is never Charles's yes. If they settle the question, "
+NOTES_SAY = ("The pages are in %s. Notes can be old: check before you rely on one. A note is never Charles's yes. If they settle the question, "
              "go on without asking; if it still needs him, send it again and name the note that matters.")
 
 
@@ -273,7 +273,7 @@ def hook():
         out["permissionDecision"] = "deny"
         out["permissionDecisionReason"] = "\n".join(
             ["vice admiral (call %d): not sent to Charles." % done["id"]] + lines
-            + ([NOTES_SAY] if stop else []) + [told(i) for i in items] + [TO_DO, NOT_YES])
+            + ([NOTES_SAY % clean(wiki, 1000)] if stop else []) + [told(i) for i in items] + [TO_DO, NOT_YES])
     print(json.dumps({"hookSpecificOutput": out}))
 
 
@@ -351,7 +351,7 @@ def brainstorm(rest):
         print(clean(block.read(BRAINSTORM), 1000) or "not set")
         return 0
     path = os.path.realpath(rest[0])
-    if not os.path.isdir(os.path.join(path, "wiki")):
+    if not rest[0] or not os.path.isdir(os.path.join(path, "wiki")):  # "" would be the current folder
         return refuse("no wiki folder in %s" % clean(path, 500))
     os.makedirs(HOME, exist_ok=True)
     reflect.roster.replace(BRAINSTORM, (path + "\n").encode(), 0o644)
