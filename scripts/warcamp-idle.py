@@ -62,7 +62,7 @@ def session_changed(since, skip=None):
         if not isinstance(e, FileNotFoundError):
             raise e
 
-    for folder, dirs, files in os.walk(top, onerror=failed):
+    for folder, dirs, files in os.walk(top, onerror=failed, followlinks=True):
         if folder == top and skip:
             dirs[:] = [d for d in dirs if not d.startswith(skip)]
         for name in files:
@@ -84,7 +84,7 @@ def soldier_turn():
     for name in names:
         try:
             age = time.time() - os.stat(os.path.join(top, name, "turn")).st_mtime
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             continue
         if age < 7200 and os.path.isdir(roster.maybe(os.path.join(top, name, "worktree")).strip()):
             return True
@@ -198,12 +198,12 @@ def kill_tree(pid):
             pass
 
 
-def run_one(project, run, soldier):
-    """One reflection, watched; True when it called no model, so the next one may start."""
+def run_one(project, run, soldier, since):
+    """One reflection, watched for work after `since`; True when it called no model, so the next one may start."""
     log("start", project, run)
     why = None
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        began = time.time()
+        began = time.monotonic()
         child = subprocess.Popen([sys.executable, "-I", os.path.join(SCRIPTS, "warcamp-reflect.py"), project, run,
                                   "--soldier", soldier], stdin=subprocess.DEVNULL, stdout=out, stderr=err,
                                  start_new_session=True)
@@ -211,10 +211,10 @@ def run_one(project, run, soldier):
         while child.poll() is None:
             if STOP:
                 why = "stopped by %s" % signal.Signals(STOP[0]).name
-            elif time.time() - began > LONGEST:
+            elif time.monotonic() - began > LONGEST:
                 why = "ran over %d minutes" % (LONGEST // 60)
-            elif time.time() >= look:
-                why, look = started(began), time.time() + POLL
+            elif time.monotonic() >= look:
+                why, look = started(since), time.monotonic() + POLL
             if why:
                 child.terminate()
                 try:
@@ -241,6 +241,8 @@ def one_pass():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return 0
+    os.ftruncate(lock, 0)
+    os.write(lock, b"%d" % os.getpid())  # for `off`
     for s in reflect.SIGNALS:
         if signal.getsignal(s) != signal.SIG_IGN:
             signal.signal(s, lambda number, _frame: STOP.append(number))
@@ -250,10 +252,11 @@ def one_pass():
             and not any(r.get("event") == "failed" and handout.since(r) < 3600
                         for p in projects for r in handout.records(os.path.join(p, "queue.jsonl")))):
         subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "warcamp-handout.py"), "handout"])
+    since = time.time()  # before the look: work that starts from here on stops every reflection of this pass
     if STOP or used() >= DAILY or busy():
         return 0
     for _, project, run, soldier in waiting():
-        if STOP or not run_one(project, run, soldier):
+        if STOP or started(since) or not run_one(project, run, soldier, since):
             break
     return 0
 
@@ -281,7 +284,7 @@ def on():
         return '"%s"' % value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
 
     os.makedirs(folder, exist_ok=True)
-    roster.replace(service, ("[Unit]\nDescription=warcamp idle pass\n\n[Service]\nType=oneshot\nNice=10\n"
+    roster.replace(service, ("[Unit]\nDescription=warcamp idle pass\n\n[Service]\nType=oneshot\nTimeoutStartSec=90min\nNice=10\n"
                              "IOSchedulingClass=idle\nEnvironment=%s\nExecStart=%s idle pass\n"
                              % (quoted("PATH=" + os.environ.get("PATH", "")), quoted(link))).encode(), 0o644)
     roster.replace(timer, b"[Unit]\nDescription=warcamp idle pass, every 5 minutes\n\n[Timer]\nOnActiveSec=5min\n"
@@ -289,6 +292,29 @@ def on():
     systemctl("daemon-reload")
     systemctl("enable", "--now", "warcamp-idle.timer")
     print("idle pass: on")
+
+
+def stop_pass():
+    """Ends a pass systemd did not start; only a running pass holds the lock."""
+    try:
+        lock = os.open(os.path.join(HOME, ".idle.lock"), os.O_RDONLY)
+    except FileNotFoundError:
+        return
+    try:
+        for second in range(GRACE + 10):
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return
+            except BlockingIOError:
+                pid = os.pread(lock, 20, 0)
+            if second == 0 and pid.isdigit():
+                os.kill(int(pid), signal.SIGTERM)
+            time.sleep(1)
+    except ProcessLookupError:
+        return
+    finally:
+        os.close(lock)
+    raise roster.Refused("a pass is still running, process %s" % pid.decode("ascii", "replace"))
 
 
 def off():
@@ -301,6 +327,7 @@ def off():
         if os.path.exists(path):
             os.unlink(path)
     systemctl("daemon-reload")
+    stop_pass()
     print("idle pass: off")
 
 
