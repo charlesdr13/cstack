@@ -582,6 +582,11 @@ needing an eye becomes a `BLOCKED-HUMAN` item rather than a guess.
   His things reach him as a short card with the question's ``` blocks under it; a question with nothing
   of his is refused, with how to undo each step the commander then takes. A "go" is not Charles's yes.
   When it fails or times out, the question goes as written.
+  Once `warcamp vice --brainstorm <dir>` recorded the folder with your notes, a second call beside it
+  (`rules/vice-admiral-notes.md`, read only, in that folder's `wiki`, one try of 45 s) looks for facts and
+  earlier decisions. A note counts only when its quote is on the page it names. It refuses the question once,
+  with the notes, so the commander checks them; asked again, it goes on as above. A note is never your yes,
+  and a failed lookup changes nothing.
 
 Outside that block there is no edit gate and no subagent gate: the orchestrator may edit inline and
 spawn any subagent. Lane receipts are mirrored to the main checkout's
@@ -683,6 +688,7 @@ warcamp handout [--replay]                 # start every listed piece that can r
 warcamp ship <name> <repo dir>...          # make those repos one ship, under one captain
 warcamp next [<dir>]   # every open piece of the project and the next command for each
 warcamp rules          # rules/commander.md of this install, under its version and hash, then the project's page
+warcamp rules vice     # rules/vice-chat.md, for the vice admiral's own chat; no page
 warcamp page <project> [--file F]          # print or replace what the project does and why
 warcamp golive ...     # put merged code live (warcamp-golive.sh)
 warcamp reflect <project> [<run>]          # learn from what the first review proved
@@ -692,6 +698,7 @@ warcamp block <project> on|off             # stop its commander doing the work i
 warcamp vice <project> [on|off]            # check its questions to Charles; bare: on or off, and the newest 20
 warcamp vice <project> undo <id>           # reverse every "go" of one call: tells the commander to put it back
 warcamp vice <project> test                # judge the reversed calls again; exit 1 if one still gets a "go"
+warcamp vice --brainstorm [<dir>]          # record the folder with your notes (it has a wiki/); bare: print it
 ```
 
 The page is at most 800 words in `~/.warcamp/<project>/page.md`, for a commander that starts fresh. `--file`
@@ -763,7 +770,8 @@ a service whose socket lives elsewhere is reachable.
 
 ## Start a ship
 
-A ship is one captain over one or several repos.
+A ship is one captain over one or several repos. A vice admiral's chat, in the folder with your notes
+(it starts by running `warcamp rules vice`), can do these steps for you.
 
 1. `warcamp ship <name> <repo dir>...` (the name is `[a-z][a-z0-9-]*`, at most 64 characters). Name every repo of the ship: one left
    out leaves it, and with no repo dirs all do. It works for one repo too.

@@ -10236,10 +10236,18 @@ PY
 # only the names of the variables are kept: a value could be a real token
 cat > "$VA/bin/claude" <<SH
 #!/usr/bin/env bash
-cat > "$VA/prompt"; printf '%s\0' "\$@" > "$VA/args"; compgen -e > "$VA/names"; pwd > "$VA/cwd"; printf 'x\n' >> "$VA/calls"
+# the lookup is told apart by its system prompt; its files are look.*
+p="$VA/"; other="$VA/look."; prev=""
+for a; do
+  if [ "\$prev" = --system-prompt ]; then case "\$a" in "You look things up"*) p="$VA/look."; other="$VA/" ;; esac; fi
+  prev="\$a"
+done
+cat > "\${p}prompt"; printf '%s\0' "\$@" > "\${p}args"; compgen -e > "\${p}names"; pwd > "\${p}cwd"; printf 'x\n' >> "\${p}calls"
 [ ! -e "$VA/slow" ] || sleep 1
-[ -e "$VA/reply" ] || exit 1
-jq -Rsc '{result: .}' < "$VA/reply"
+# par: each call answers only once the other has started
+if [ -e "$VA/par" ]; then for _ in {1..50}; do [ -s "\${other}calls" ] && break; sleep 0.1; done; [ -s "\${other}calls" ] || exit 1; fi
+[ -e "\${p}reply" ] || exit 1
+jq -Rsc '{result: .}' < "\${p}reply"
 SH
 cat > "$VA/bin/j5" <<SH
 #!/usr/bin/env bash
@@ -10388,5 +10396,112 @@ va_w block proj on >/dev/null; va_deny "refused with the block on" 'warcamp vice
 jq -e '.hooks.PreToolUse | any(.matcher == "mcp__t3-code__j5_send_message" and .hooks[0].timeout == 120
   and (.hooks[0].command | endswith("/hooks/vice-admiral.sh")))' "$va_root/hooks/hooks.json" >/dev/null; va_t "hooks.json wires it" $?
 
+
+# his notes: the recorded folder, then the lookup next to the judge
+va_rm() { rm -f "$VAL" "$VA/calls" "$VA/look.calls"; }
+VAB="$VA/brain"; mkdir -p "$VAB/wiki/sys" "$VA/nowiki"; ln -s brain "$VA/brainlink"
+printf '# Box\nThe test box is **kept** until May,\nsays the plan.\n' | tee "$VAB/wiki/sys/box.md" > "$VAB/outside.md"
+ln -s ../outside.md "$VAB/wiki/link.md"
+va_real="$(realpath "$VAB")"
+
+va_out="$(va_w vice --brainstorm)" && [ "$va_out" = "not set" ]; va_t "brainstorm: not set" $?
+va_out="$(va_w vice --brainstorm "$VA/nowiki" 2>&1)"; [ $? -eq 1 ] && [ ! -e "$VAH/brainstorm" ]; va_t "brainstorm: a folder without a wiki is refused" $?
+va_out="$(cd "$VA" && va_w vice --brainstorm brainlink)" && [ "$va_out" = "$va_real" ] && [ "$(cat "$VAH/brainstorm")" = "$va_real" ]; va_t "brainstorm: the absolute real path is recorded and printed" $?
+va_out="$(va_w vice --brainstorm)" && [ "$va_out" = "$va_real" ]; va_t "brainstorm: printed" $?
+va_out="$(va_w vice --brainstorm "$VA/nowiki" 2>&1)"; [ $? -eq 1 ] && [ "$(cat "$VAH/brainstorm")" = "$va_real" ]; va_t "brainstorm: a refusal keeps the old one" $?
+va_out="$(cd "$VAB" && va_w vice --brainstorm "" 2>&1)"; [ $? -eq 1 ]; va_t "brainstorm: an empty name is not the current folder" $?
+va_out="$(va_w vice --brainstorm "$VAB" more 2>&1)"; [ $? -eq 2 ]; va_t "brainstorm: one folder only" $?
+va_deny "the captain is refused --brainstorm" 'warcamp vice --brainstorm /x'
+va_w vice proj on >/dev/null
+
+va_note() { # va_note WHAT PAGE QUOTE [KIND]
+  jq -nc --arg w "$1" --arg p "$2" --arg q "$3" --arg k "${4:-fact}" '{what:$w,kind:$k,answer:"kept until May",page:$p,quote:$q}'
+}
+va_look() { local IFS=,; va_reply_to "$VA/look.reply" "{\"items\":[$*]}"; }
+va_reply_to() { printf '```json\n%s\n```\n' "$2" > "$1"; }
+va_why() { jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$va_out"; }
+va_ctx() { jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$va_out"; }
+va_noted() { va_why | grep -qF "The pages are in $va_real/wiki. Notes can be old: check before you rely"; }
+VA_Q='test box is kept until May'; VA_N="$(va_note $'box \u001b[31mfate' sys/box.md "$VA_Q")"
+va_line='- note: box  [31mfate: kept until May (sys/box.md: "test box is kept until May")'
+va_his="{\"items\":[$VA_HIS],\"card\":\"Drop it?\"}"
+
+va_rm; va_reply "$va_his"; va_look "$VA_N"; mv "$VAH/brainstorm" "$VA/path"
+va_out="$(va_hook)"; [ "$(wc -l < "$VA/calls")" = 1 ] && [ ! -e "$VA/look.calls" ] && va_last '.result == "card" and .notes == [] and .notes_error == null'; va_t "no path recorded: one call, no lookup" $?
+mv "$VA/path" "$VAH/brainstorm"; va_rm; mv "$VAB/wiki" "$VA/gone"
+va_out="$(va_hook)"; [ ! -e "$VA/look.calls" ] && va_last '.result == "card" and .notes == [] and .notes_error == null'; va_t "the wiki folder gone: no lookup" $?
+mv "$VA/gone" "$VAB/wiki"
+
+va_rm; touch "$VA/par"; va_out="$(va_hook)"; rm "$VA/par"
+va_last '(.notes | length) == 1 and .error == null and .notes_error == null'; va_t "the lookup runs while the judge does" $?
+[[ "$(tr '\0' '|' < "$VA/look.args")" == "-p|--model|opus|--setting-sources||--strict-mcp-config|--tools|Read,Grep,Glob|--output-format|json|--system-prompt|$(head -n 1 "$va_root/rules/vice-admiral-notes.md")"* ]] \
+  && [ "$(cat "$VA/look.cwd")" = "$va_real/wiki" ] && cmp -s "$VA/prompt" "$VA/look.prompt" && ! grep -q 'T3CODE\|WARCAMP' "$VA/look.names" \
+  && [[ "$(tr '\0' '|' < "$VA/args")" == *'|--tools||--output-format|'* ]]; va_t "the lookup call: tools, prompt, wiki folder; the judge's is as before" $?
+
+[ "$(va_why | sed -n 2p)" = "$va_line" ] && va_noted && va_why | head -n 1 | grep -q 'call 1' && va_why | grep -q "never Charles's yes" \
+  && va_why | grep -q '^- his: drop the table' && va_why | grep -q 'not decided' && va_why | grep -q -- '--approved' && ! va_why | grep -q $'\e' \
+  && jq -e '.hookSpecificOutput | has("updatedInput") | not' <<<"$va_out" >/dev/null && va_last '.result == "stopped" and .card == null'
+va_t "notes: refused also when something is his" $?
+va_out="$(va_hook "" cap2)"; va_noted && va_last '.thread == "cap2" and .result == "stopped"'; va_t "notes: another chat is not affected by that stop" $?
+va_out="$(va_hook)"; va_ctx | grep -qxF -- "$va_line" && jq -e '.hookSpecificOutput.updatedInput.message == "Drop it?\n\n```\nDELETE FROM t;\n  -- 3 rows\n```\nmore\n```sql\nx\n```"' <<<"$va_out" >/dev/null \
+  && va_last '.result == "card" and (.notes | length) == 1'; va_t "notes: asked again, the card goes and the chat still gets them" $?
+va_out="$(va_hook)"; va_noted; va_t "notes: stop again after a question that went through" $?
+
+va_rm; va_reply "{\"items\":[$VA_GO],\"card\":null}"
+va_out="$(va_hook)"; va_noted && va_why | grep -q '^- go: retry'; va_t "notes with only go: refused with both" $?
+va_out="$(va_hook)"; ! va_noted && va_why | grep -qxF -- "$va_line" && va_why | grep -q '^- go: retry'; va_t "a second stop is the judge's, with the notes lines" $?
+va_rm; va_reply "{\"items\":[$VA_BACK],\"card\":null}"
+va_hook >/dev/null; va_out="$(va_hook)" && [ -z "$va_out" ] && va_last '.result == "original" and (.notes | length) == 1'; va_t "a stop with notes counts for back twice" $?
+va_rm; rm "$VA/look.reply"; va_hook >/dev/null; va_look "$VA_N"
+va_out="$(va_hook)"; va_noted; va_t "notes found after a back stop: refused with them" $?
+
+# which items count
+va_counts() { # va_counts NAME WANT_JSON_OF_WHATS ITEM...
+  va_rm; va_look "${@:3}"; va_out="$(va_hook)"
+  va_last "[.notes[].what] == $2 and .notes_error == null and .result == \"$([ "$2" = '[]' ] && echo card || echo stopped)\""; va_t "notes: $1" $?
+}
+va_reply "$va_his"
+va_counts "a quote that is not on the page" '[]' "$(va_note w sys/box.md 'the test box is deleted in May')"
+va_counts "a page outside through .." '[]' "$(va_note w ../outside.md "$VA_Q")" "$(va_note w "$VAB/outside.md" "$VA_Q")"
+va_counts "a page outside through a link" '[]' "$(va_note w link.md "$VA_Q")"
+va_counts "no page, a folder, a NUL in the name" '[]' "$(va_note w nope.md "$VA_Q")" "$(va_note w sys "$VA_Q")" "$(va_note w $'sys/box.md' "$VA_Q" | sed 's/box/\\u0000/')"
+mkfifo "$VAB/wiki/pipe.md"; cat "$VAB/wiki/sys/box.md" > "$VAB/wiki/pipe.md" 2>/dev/null & va_pid=$!
+va_counts "a pipe is not a page" '[]' "$(va_note w pipe.md "$VA_Q")"; kill "$va_pid" 2>/dev/null; wait "$va_pid" 2>/dev/null
+va_counts "a quote of 15 characters" '[]' "$(va_note w sys/box.md '** box is, kept__unt **')"
+va_counts "16 characters; case, marks and lines do not matter" '["a","b"]' "$(va_note a sys/box.md 'box is kept unti')" "$(va_note b sys/box.md 'THE TEST_BOX is kept, until May. Says')"
+va_counts "a wrong kind, an empty field, not an object" '[]' "$(va_note w sys/box.md "$VA_Q" permission)" "$(va_note ' ' sys/box.md "$VA_Q")" \
+  "$(va_note w sys/box.md "$VA_Q" | jq -c 'del(.answer)')" 7 null
+va_counts "4 items: the first 3 that count" '["a","b","c"]' 7 "$(va_note a sys/box.md "$VA_Q")" "$(va_note b sys/box.md "$VA_Q")" "$(va_note c sys/box.md "$VA_Q")" "$(va_note d sys/box.md "$VA_Q")"
+
+# a failed lookup or judge
+va_failed() { # va_failed NAME
+  va_rm; va_out="$(va_hook)"
+  jq -e '.hookSpecificOutput.updatedInput.message | startswith("Drop it?")' <<<"$va_out" >/dev/null && ! va_ctx | grep -q 'note:' \
+    && va_last '.notes == [] and (.notes_error | length) > 0 and .error == null' && [ "$(wc -l < "$VA/look.calls")" = 1 ]; va_t "$1" $?
+}
+va_reply_to "$VA/look.reply" '{"items":5}'; va_failed "a lookup in the wrong shape: the question goes on, one try"
+rm "$VA/look.reply"; va_failed "a failing lookup: the question goes on, one try"
+va_out="$(va_w vice proj)" && grep -q '^  notes error: claude exited 1$' <<<"$va_out"; va_t "list prints the lookup error" $?
+va_rm; va_look "$VA_N"; rm "$VA/reply"
+va_out="$(va_hook)" && [ -z "$va_out" ] && va_last '.result == "original" and (.error | length) > 0 and (.notes | length) == 1 and .notes_error == null'; va_t "a failing judge: the original, notes or not" $?
+
+# the list, test, an old line
+va_rm; va_reply "{\"items\":[$VA_GO],\"card\":null}"; va_hook >/dev/null
+va_out="$(va_w vice proj)" && grep -qxF '  note: box  [31mfate: kept until May (sys/box.md)' <<<"$va_out" && ! grep -q $'\e' <<<"$va_out" \
+  && ! grep -q 'notes error' <<<"$va_out"; va_t "list prints the notes" $?
+va_w vice proj undo 1 >/dev/null; rm -f "$VA/calls" "$VA/look.calls"
+va_w vice proj test >/dev/null 2>&1; [ "$(wc -l < "$VA/calls")" = 1 ] && [ ! -e "$VA/look.calls" ]; va_t "test judges only, without the lookup" $?
+va_rm; jq -nc --argjson b "$VA_BACK" '{id: 1, at: "x", thread: "cap", prompt: "p", question: "q", items: [$b], card: null, result: "stopped", error: null}' > "$VAL"
+va_out="$(va_w vice proj)" && grep -q '^1 x stopped$' <<<"$va_out" && grep -q 'back: count the rows' <<<"$va_out"; va_t "an old line still prints" $?
+va_reply "{\"items\":[$VA_BACK],\"card\":null}"; rm "$VA/look.reply"
+va_out="$(va_hook)" && [ -z "$va_out" ]; va_t "an old back stop still counts" $?
+
+# warcamp rules vice
+printf 'Page of proj.\n' > "$VAH/proj/page.md"
+va_ver="$(jq -r .version "$va_root/.claude-plugin/plugin.json")"; va_sha="$(sha256sum "$va_root/rules/vice-chat.md" | cut -c1-8)"
+va_out="$(cd "$VAR" && va_w rules vice)" && [ "$va_out" = "$(printf 'Rules %s %s\n' "$va_ver" "$va_sha"; cat "$va_root/rules/vice-chat.md")" ] \
+  && (cd "$VAR" && va_w rules) | grep -q 'Page of proj'; va_t "rules vice: the chat's rules, no project page" $?
+va_out="$(va_w rules nope 2>&1)"; [ $? -eq 2 ] && { va_out="$(va_w rules vice more 2>&1)"; [ $? -eq 2 ]; }; va_t "rules with another word is a usage error" $?
+[ "$(wc -w < "$va_root/rules/vice-chat.md")" -le 700 ]; va_t "the chat's rules are at most 700 words" $?
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
