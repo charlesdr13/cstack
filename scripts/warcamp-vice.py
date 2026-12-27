@@ -9,7 +9,6 @@ import fcntl
 import importlib.util
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -31,6 +30,8 @@ SWITCH, LOG = "vice-admiral", "vice-admiral.jsonl"
 RULES = os.path.join(SCRIPTS, "..", "rules", "vice-admiral.md")
 FIELDS = {"to", "message", "intent", "urgency", "expect_reply", "client_request_id", "mode"}
 TIMEOUT = 45  # seconds; two tries stay inside the hook's 120
+TO_DO = ("go: do it now, no question needed. back: do that check first, then ask again if it still needs him; "
+         "until then it is not decided.")
 NOT_YES = ("A \"go\" is the vice admiral's, never Charles's yes: never put it in --approved, "
            "and it covers only that step.")
 
@@ -68,9 +69,11 @@ def judge(prompt):
                 and (i["call"] != "go" or filled(i.get("undo"))) for i in items)):
             raise RuntimeError("claude gave no valid items")
         his = any(i["call"] == "his" for i in items)
-        if filled(got.get("card")) != his:
+        card = got.get("card") if filled(got.get("card")) else ""
+        card = "\n".join(clean(line, 5000) for line in card.split("\n")).strip()
+        if bool(card) != his:
             raise RuntimeError("claude gave a card that does not match the items")
-        return items, got["card"] if his else None
+        return items, card or None
     return reflect.twice(call)
 
 
@@ -117,9 +120,11 @@ def records(data):
     out = []
     for line in data.split("\n"):
         try:
-            out.append(json.loads(line))
+            got = json.loads(line)
         except ValueError:
-            pass  # a cut line
+            continue  # a cut line
+        if isinstance(got, dict) and (type(got.get("id")) is int or type(got.get("undone")) is int):
+            out.append(got)
     return out
 
 
@@ -139,6 +144,15 @@ def append(folder, make):
 
 
 # ---- the hook --------------------------------------------------------------------------------------
+
+def fenced(text):
+    """From the first line with ``` to the last, so no data line is lost however the fences are written."""
+    lines = text.split("\n")
+    at = [n for n, line in enumerate(lines) if "```" in line]
+    if not at:
+        return []
+    return ["\n".join(lines[at[0]:None if text.count("```") % 2 else at[-1] + 1])]
+
 
 def told(item):
     line = "- %s: %s (%s)" % (item["call"], clean(item["what"], 300), clean(item.get("why"), 500))
@@ -166,8 +180,7 @@ def hook():
         error = clean(str(e), 500) or type(e).__name__
     message = None
     if card:
-        message = "\n\n".join(["\n".join(clean(line, 5000) for line in card.split("\n")).strip()]
-                              + [m[0] for m in re.finditer(r"(`{3,}).*?(?:\1|\Z)", given["message"], re.S)])
+        message = "\n\n".join([card] + fenced(given["message"]))
 
     def record(earlier):
         calls = {i["call"] for i in items}
@@ -189,13 +202,12 @@ def hook():
         rest = [told(i) for i in items if i["call"] != "his"]
         out["additionalContext"] = "\n".join(
             ["vice admiral (call %d): Charles gets this card in place of your question:" % done["id"], message, ""]
-            + (["Not sent to him:"] + rest if rest else [])
+            + (["Not sent to him:"] + rest + [TO_DO] if rest else [])
             + ["Add what the card leaves out with j5_send_message and `regarding`; that passes unchecked.", NOT_YES])
     else:
         out["permissionDecision"] = "deny"
         out["permissionDecisionReason"] = "\n".join(
-            ["vice admiral (call %d): nothing here is Charles's, so it was not sent to him." % done["id"]]
-            + [told(i) for i in items] + [NOT_YES])
+            ["vice admiral (call %d): not sent to Charles." % done["id"]] + [told(i) for i in items] + [TO_DO, NOT_YES])
     print(json.dumps({"hookSpecificOutput": out}))
 
 
@@ -237,7 +249,7 @@ def undo(folder, number):
         return refuse("call %s let nothing go" % number)
     if record["id"] in undone:
         return refuse("call %s is already reversed" % number)
-    order = "\n".join(["vice admiral: call %s is reversed. Do this now, and say when it is done:" % number]
+    order = "\n".join(["vice admiral: call %s is reversed. Do this now, and say when it is done. It is not a yes for --approved:" % number]
                       + ["- %s. Put it back: %s" % (clean(i["what"], 300), clean(i["undo"], 500)) for i in go])
     try:
         subprocess.run(["j5", "thread", "send", record["thread"], "-"], input=order, encoding="utf-8",

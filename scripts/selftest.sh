@@ -9926,7 +9926,7 @@ va_quiet "no chat id" "$va_in" ""
 # his only
 va_reply "{\"items\":[$VA_HIS],\"card\":\"Drop the \\u001btable? Yes or no.\\nPick: yes.\"}"
 va_out="$(va_hook)"
-va_card=$'Drop the  table? Yes or no.\nPick: yes.\n\n```\nDELETE FROM t;\n  -- 3 rows\n```\n\n```sql\nx\n```'
+va_card=$'Drop the  table? Yes or no.\nPick: yes.\n\n```\nDELETE FROM t;\n  -- 3 rows\n```\nmore\n```sql\nx\n```'
 jq -e --argjson i "$va_in" --arg c "$va_card" '.hookSpecificOutput | .hookEventName == "PreToolUse" and (has("permissionDecision") | not)
   and .updatedInput == ($i + {message:$c}) and (.additionalContext | contains($c) and contains("regarding") and contains("--approved"))' <<<"$va_out" >/dev/null
 va_t "his only: the card with the blocks under it, told to the chat" $?
@@ -9955,7 +9955,7 @@ va_out="$(va_hook)"
 jq -e '.hookSpecificOutput | (.updatedInput.message | startswith("Drop it?\n\n```")) and (.additionalContext
   | contains("go: retry") and contains("revert it") and contains("back: count the rows"))' <<<"$va_out" >/dev/null; va_t "mixed: card, and the chat gets go and back" $?
 va_reply "{\"items\":[$VA_BACK],\"card\":null}"
-va_out="$(va_hook)"; jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$va_out" >/dev/null && va_last '.result == "stopped"'; va_t "back: refused" $?
+va_out="$(va_hook)"; jq -e '.hookSpecificOutput | .permissionDecision == "deny" and (.permissionDecisionReason | contains("not decided"))' <<<"$va_out" >/dev/null && va_last '.result == "stopped"'; va_t "back: refused" $?
 va_out="$(va_hook "" cap2)"; [ -n "$va_out" ] && va_last '.result == "stopped"'; va_t "back: another chat's first is still stopped" $?
 va_out="$(va_hook)" && [ -z "$va_out" ] && va_last '.result == "original" and .error == null'; va_t "back twice: the original goes to him" $?
 va_out="$(va_hook)"; [ -n "$va_out" ]; va_t "back after that is stopped again" $?
@@ -9968,11 +9968,15 @@ va_bad() { # va_bad NAME
 va_reply '{"items":[{"what":"w","call":"go","why":"y"}],"card":null}'; va_bad "go without undo"
 va_reply '{"items":[],"card":null}'; va_bad "no items"
 va_reply "{\"items\":[$VA_HIS],\"card\":null}"; va_bad "his without a card"
+va_reply "{\"items\":[$VA_HIS],\"card\":\"\\u001b\"}"; va_bad "a card of control characters only"
 va_reply "{\"items\":[$VA_BACK],\"card\":\"x\"}"; va_bad "a card with nothing his"
 va_reply '{"items":[{"what":"w","call":"maybe"}],"card":null}'; va_bad "an unknown call"
 printf 'no idea\n' > "$VA/reply"; va_bad "no JSON"
 rm "$VA/reply"; va_bad "a failing claude"
 
+va_reply "{\"items\":[$VA_HIS],\"card\":\"Drop it?\"}"
+va_out="$(va_hook "$(jq -nc '{to:"human:c",message:"Lines in the ``` block below.\n```\nDELETE FROM m;\n```\nPick: yes.",expect_reply:true}')")"
+jq -e '.hookSpecificOutput.updatedInput.message | startswith("Drop it?") and contains("DELETE FROM m;")' <<<"$va_out" >/dev/null; va_t "a stray fence in a sentence loses no data line" $?
 va_reply "{\"items\":[$VA_GO],\"card\":null}"
 va_n="$(va_lines)"; touch "$VA/slow"; va_hook >/dev/null & va_hook "" cap2 >/dev/null; wait; rm "$VA/slow"
 [ "$(va_lines)" = $((va_n + 2)) ] && jq -se '[.[].id] == [range(1; length + 1)]' "$VAL" >/dev/null; va_t "two hooks at once give two ids" $?
@@ -9983,6 +9987,9 @@ va_out="$(va_hook)" && [ -z "$va_out" ]; va_t "an unwritable log: no card" $?
 rmdir "$VAL"; mv "$VA/kept" "$VAL"
 
 # list, undo, test
+cp "$VAL" "$VA/kept"; printf '%s\n' 7 null '{"id":"x"}' >> "$VAL"; va_n="$(va_lines)"
+va_out="$(va_hook)"; [ "$(va_lines)" = $((va_n + 1)) ] && va_last '.id > 2' && va_w vice proj >/dev/null; va_t "odd log lines are skipped" $?
+cp "$VA/kept" "$VAL"
 va_out="$(va_w vice proj)" && grep -q 'vice admiral on' <<<"$va_out" && grep -q '^2 .* stopped$' <<<"$va_out" \
   && grep -q 'go: retry  \[31mthe build.*undo: revert it' <<<"$va_out" && ! grep -q $'\e' <<<"$va_out" \
   && [ "$(grep -c '^[0-9]' <<<"$va_out")" = "$(va_lines)" ]; va_t "list, without control characters" $?
