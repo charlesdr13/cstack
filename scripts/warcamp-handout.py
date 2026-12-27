@@ -2,7 +2,7 @@
 """warcamp-handout.py queue <repo dir> (--file F | --drop ID) | handout [--replay]   (run as `warcamp ...`)
 
 The captain lists pieces of work once; a pass starts each one the moment it can run, on its sailor or a
-new deckhand. A sailor is what the code calls a soldier, the captain what it calls the commander.
+new recruit. A sailor is what the code calls a soldier, the captain what it calls the commander.
 """
 import argparse
 import calendar
@@ -35,14 +35,7 @@ HEADER = re.compile(r"^(\(detached \w+\)|\S+)  (\S+)  (.+?)  \(review rounds: [^
 # states of `warcamp next` in which a piece waits for the captain
 CAPTAIN = re.compile(r"uncommitted work|never reviewed|soldier work after|.* changed after the last review|cannot tell what the "
                      r"last review|a finished review is not recorded|reviewed and not pushed|soldier stopped")
-DECKHAND = re.compile(r"deckhand-(\d+)")
 CALLED = "(only what people call you on screen; work and write as usual)"
-NAMES = """Ferdinand Magellan,James Cook,Zheng He,Ibn Battuta,Vasco da Gama,Leif Erikson,Roald Amundsen,Ernest Shackleton,
-Gudrid Thorbjarnardottir,Jeanne Baret,Abel Tasman,Bartolomeu Dias,John Cabot,Francis Drake,Willem Barents,Henry Hudson,
-Vitus Bering,Louis de Bougainville,Matthew Flinders,George Vancouver,Fridtjof Nansen,Robert Peary,Matthew Henson,Tupaia,
-Ahmad ibn Majid,Pytheas,Hanno,Xu Fu,Rabban Bar Sauma,Juan Sebastian Elcano,Jacques Cartier,Samuel de Champlain,
-Pedro Alvares Cabral,Amerigo Vespucci,Mary Kingsley,Isabella Bird,Freya Stark,Gertrude Bell,Ellen MacArthur,Joshua Slocum,
-Robin Knox-Johnston,Naomi James,Tim Severin,Thor Heyerdahl,Jacques Cousteau,Sylvia Earle""".replace("\n", "").split(",")
 
 
 def now():
@@ -234,8 +227,8 @@ def decide(s):
         if named:
             mates = sorted((int(n[len(named) + 1:]), n) for n in p["sailors"] if re.fullmatch(re.escape(named) + r"-\d+", n))
             sailor = next((n for n in [named] + [n for _, n in mates] if n in p["sailors"] and n not in busy), None)
-        else:  # the deckhand its failed start made, else whoever fits
-            again = [n for n in [piece.get("again")] if n and DECKHAND.fullmatch(n)]
+        else:  # the recruit its failed start made, else whoever fits
+            again = [n for n in [piece.get("again")] if n and roster.is_recruit(n)]
             sailor = next((n for n in again + piece.get("fits", []) if n in p["sailors"] and n not in busy), None)
         why = (p["blocked"] if p["blocked"]
                else "after %s, which %s" % (unmet[0], "was dropped" if unmet[0] in p["dropped"] else "is not merged") if unmet
@@ -253,10 +246,13 @@ def decide(s):
             waiting.append({"project": project, "id": key, "why": why})
             continue
         if not sailor:
-            n = 2 if named else 1
-            while "%s-%d" % (named or "deckhand", n) in taken:
-                n += 1
-            sailor, new = "%s-%d" % (named or "deckhand", n), True
+            sailor = None if named else next((n for n in s.get("free", []) if n not in taken), None)
+            if not sailor:
+                n = 2 if named else 1
+                while "%s-%d" % (named or "deckhand", n) in taken:
+                    n += 1
+                sailor = "%s-%d" % (named or "deckhand", n)
+            new = True
             taken.add(sailor)
             room -= 1
         busy[sailor] = "%s/%s" % (project, key)
@@ -392,20 +388,51 @@ def accounts():
         return None, None, set()
 
 
-def fits(project, sailors, files):
-    """Who is asked first for a piece that names no sailor: those whose files cover it, then used deckhands."""
-    cover, hands = [], []
+def natural(name):
+    return [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", name)]  # deckhand-2 before deckhand-10
+
+
+def same_area(field, name, agent, sailors):
+    def plain(value):
+        return (value or "").strip().removesuffix(".").strip().lower()
+
+    twin = re.fullmatch(r"(.+)-\d+", name)
+    name = twin.group(1) if twin and twin.group(1) in sailors else name
+    return bool(plain(field)) and plain(field) in (plain(name), plain(roster.field_of(agent)))
+
+
+def fits(project, sailors, files, field):
+    """Who is asked first for a piece that names no sailor: by its files or its area; in a full project, any recruit."""
+    everybody = roster.soldiers_of(project)
+    full = sum(map(roster.is_recruit, everybody)) >= 8  # or odd field texts would recruit without end
+    found, rest = [], []
     for n in sailors:
         folder = os.path.join(roster.HOME, project, n)
-        number = DECKHAND.fullmatch(n)
         try:
-            if roster.matched(roster.yours(maybe(os.path.join(folder, "agent.md"))), files) == set(files):
-                cover.append((-roster.RANKS.index(roster.rank_of(folder)), n))
-            elif number:
-                hands.append((int(number.group(1)), n))
+            agent = maybe(os.path.join(folder, "agent.md"))
+            covered = len(roster.matched(roster.yours(agent), files))
+            key = (-covered, -roster.RANKS.index(roster.rank_of(folder)), natural(n), n)
         except OSError:  # one that cannot be read is not asked
             continue
-    return [n for _, n in sorted(cover)] + [n for _, n in sorted(hands)]
+        hand = roster.is_recruit(n)
+        if covered == len(set(files)) or same_area(field, n, agent, everybody) or hand and covered:
+            found.append(key)
+        elif hand and full:
+            rest.append(key)
+    return [key[-1] for key in sorted(found) + sorted(rest)]
+
+
+def used_names():
+    """Every `Name:` any sailor of any project has."""
+    used = set()
+    for path in glob.glob(os.path.join(glob.escape(roster.HOME), "*", "*", "agent.md")):
+        try:
+            found = re.search(r"^Name:[ \t]*([^(\n]*)", maybe(path), re.M)
+        except OSError:
+            continue
+        if found:
+            used.add(found.group(1).strip())
+    return used
 
 
 def machine(trees_dir):
@@ -456,15 +483,18 @@ def snapshot(lists):
     for project in sorted({p["project"] for p in waiting}):
         projects[project] = project_state(project, lists[project], busy, names, off)
     waiting.sort(key=lambda p: (str(p.get("at")), p["project"]))  # stable: file order breaks ties
+    used = used_names()
+    free_names = [slug for slug, name in roster.PEOPLE.items() if name not in used and slug not in taken]
     asked = []
     for p in waiting:
         one = {"project": p["project"], "id": p["id"], "files": p["files"], "after": p.get("after", []),
                "sailor": p.get("sailor"), "again": roster.text(p["last"] or {}, "sailor"), "heavy": bool(p.get("heavy"))}
         if not one["sailor"]:
-            one["fits"] = fits(p["project"], projects[p["project"]]["sailors"], p["files"])
+            one["fits"] = fits(p["project"], projects[p["project"]]["sailors"], p["files"],
+                               roster.text(p, "field"))
         asked.append(one)
     return {"load": load, "free_gb": free, "mem_gb": memory, "at_work": at_work, "heavy_at_work": heavy,
-            "busy": busy, "taken": sorted(taken), "projects": projects, "pieces": asked}
+            "busy": busy, "taken": sorted(taken), "free": free_names, "projects": projects, "pieces": asked}
 
 
 # ---- starting a piece ------------------------------------------------------------------------------
@@ -477,11 +507,7 @@ class Unsure(Exception):
     """A chat may or may not exist: nothing is recorded, the next pass looks it up."""
 
 
-def tests(p):
-    """The fenced prove commands, in a fence no line of theirs can close."""
-    body = "\n".join(p["prove"])
-    fence = "`" * max([3] + [len(run) + 1 for run in re.findall("`{3,}", body)])
-    return "%ssh\n%s\n%s\n" % (fence, body, fence)
+PROVE = "The commands that prove a piece come with each piece.\n"
 
 
 def section(agent, title, fill):
@@ -496,38 +522,51 @@ def section(agent, title, fill):
 
 
 def refit(agent, p):
-    """A reused deckhand reads this piece's field, files and test, not the last one's."""
+    """A returning recruit's files grow by this piece's; its field and name stay."""
     def owned(old):
-        lines = [line for line in old.split("\n") if line.strip()]
-        paths = [line for line in lines if re.fullmatch(r"- `.*`", line)]
+        lines = old.strip("\n").split("\n") if old.strip("\n") else []
         new = list(dict.fromkeys("- `%s`" % f for f in p["files"]))
+        add = [line for line in new if line not in lines]
+        paths = [line for line in lines if re.fullmatch(r"- `.*`", line)]
         older = [line for line in paths if line not in new]
-        older = older[max(0, len(older) + len(new) - 40):]  # the oldest go, never one of this piece
-        return "".join(line + "\n" for line in [x for x in lines if x not in paths] + older + new)
+        gone = older[:max(0, len(paths) + len(add) - 40)]  # the oldest go, never one of this piece
+        return "".join(line + "\n" for line in lines + add if line not in gone)
 
-    if p.get("field"):  # a piece that names its sailor may have none
-        agent = re.sub(r"^Field:.*$", lambda _: "Field: %s" % p["field"], agent, count=1, flags=re.M)
-    return section(section(agent, "Yours", owned), "Test", lambda _: tests(p))
+    return section(section(agent, "Yours", owned), "Test", lambda _: PROVE)
+
+
+def lessons_for(project, field):
+    """The lessons a new recruit begins with: from its area's sailor, else from the highest-ranked one."""
+    sailors, found = roster.soldiers_of(project), []
+    for n in sailors:
+        folder = os.path.join(roster.HOME, project, n)
+        lessons = os.path.join(folder, "lessons.md")
+        try:
+            if os.path.isfile(lessons):
+                found.append((not same_area(field, n, maybe(os.path.join(folder, "agent.md")), sailors),
+                              -roster.RANKS.index(roster.rank_of(folder)), natural(n), maybe(lessons)))
+        except OSError:
+            continue
+    return min(found)[-1] if found else None
 
 
 def make_sailor(repo, p, sailor):
-    """Enlists the deckhand a start names, or fits a used one to the piece; True when it enlisted."""
+    """Enlists the sailor a start names, or fits a returning recruit to the piece; True when it enlisted."""
     project, named = p["project"], p.get("sailor")
     folder = os.path.join(roster.HOME, project, sailor)
     twin = named and sailor != named
-    deckhand = not twin and DECKHAND.fullmatch(sailor)
-    if not twin and not deckhand:  # a captain's sailor is never remade or rewritten
+    recruit = not twin and roster.is_recruit(sailor)
+    if not twin and not recruit:  # a captain's sailor is never remade or rewritten
         return False
     agent_path, names = os.path.join(folder, "agent.md"), accounts()[0]
-    source = os.path.join(roster.HOME, project, named) if named else None
+    source = os.path.join(roster.HOME, project, named) if twin else None
     made = not os.path.isfile(agent_path) or names is not None and "soldier-" + sailor not in names
     if made:
-        used = set()
-        for other in glob.glob(os.path.join(glob.escape(roster.HOME), "*", "*", "agent.md")):
-            found = re.search(r"^Name:[ \t]*([^(\n]*)", maybe(other), re.M)
-            if found:
-                used.add(found.group(1).strip())
-        name = next((n for n in NAMES if n not in used), sailor)
+        # also the people this pass is still recruiting
+        used = used_names() | {roster.PEOPLE.get(n) for n in p.get("coming", ())}
+        # a twin takes from the end, the other end than the recruits
+        name = roster.PEOPLE.get(sailor) or next(
+            (n for n in (reversed(roster.NAMES) if twin else roster.NAMES) if n not in used), sailor)
         if os.path.isfile(agent_path):  # half made: keep what was written
             agent = maybe(agent_path)
         elif source:
@@ -537,7 +576,7 @@ def make_sailor(repo, p, sailor):
             agent = agent[:old.start()] + line + agent[old.end():] if old else line + "\n\n" + agent
         else:
             agent = "# %s\n\nName: %s %s\n\nField: %s\n\n## Yours\n%s\n## Test\n%s" % (
-                sailor, name, CALLED, p.get("field"), "".join("- `%s`\n" % f for f in p["files"]), tests(p))
+                sailor, name, CALLED, p.get("field"), "".join("- `%s`\n" % f for f in p["files"]), PROVE)
         with tempfile.NamedTemporaryFile("w", encoding="utf-8") as f:
             f.write(agent)
             f.flush()
@@ -547,14 +586,17 @@ def make_sailor(repo, p, sailor):
                                                      deckhand=True))
             except (Refused, OSError) as e:
                 raise Failed("cannot recruit %s: %s" % (sailor, e))
-    elif deckhand:
+    elif recruit:
         old = maybe(agent_path)
         new = refit(old, p)
         if new != old:
             roster.replace(agent_path, new.encode("utf-8", "replace"), 0o644)
     lessons = os.path.join(folder, "lessons.md")
-    if source and not os.path.exists(lessons) and os.path.isfile(os.path.join(source, "lessons.md")):
-        roster.replace(lessons, maybe(os.path.join(source, "lessons.md")).encode(), 0o644)
+    if not os.path.exists(lessons):
+        text = lessons_for(project, p.get("field")) if recruit else \
+            maybe(os.path.join(source, "lessons.md")) if os.path.isfile(os.path.join(source, "lessons.md")) else None
+        if text is not None:
+            roster.replace(lessons, text.encode(), 0o644)
     return made
 
 
@@ -673,8 +715,9 @@ def handout():
             with open(os.path.join(roster.HOME, "handout.jsonl"), "a", encoding="utf-8") as f:
                 f.write(json.dumps({"at": now(), "snapshot": state, "decision": decision}) + "\n")
         # one that failed goes last, the latest failure at the very end, so it cannot end every pass ahead of the others
+        coming = [s["sailor"] for s in decision["starts"] if s["new"]]
         for s in sorted(decision["starts"], key=lambda s: lists[s["project"]][s["id"]]["failed"]):
-            p, key = lists[s["project"]][s["id"]], (s["project"], s["id"])
+            p, key = dict(lists[s["project"]][s["id"]], coming=coming), (s["project"], s["id"])
             if ended:
                 why.setdefault(key, "a start failed in this pass")
                 continue
