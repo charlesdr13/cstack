@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """warcamp-roster.py show [<project>] [--json] | rank <project>/<soldier> <rank> --reason T
    | recruit <repo dir> <name> --agent-file F [--rank R]
-   | page <project> [--file F]                                (run as `warcamp ...`)
+   | page <project> [--file F] | ship <name> <repo dir>...     (run as `warcamp ...`)
 
 Points are worked out from each project's records on every `show` and never stored.
 """
@@ -10,6 +10,7 @@ import datetime
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -133,6 +134,17 @@ def rank_of(folder):
 def field_of(agent):
     found = re.search(r"^Field:[ \t]*(\S.*?)\s*$", agent, re.M)
     return found.group(1) if found else None
+
+
+def ship_of(project):
+    return printable(maybe(os.path.join(HOME, project, "ship")), 200)
+
+
+def mates(project):
+    """The other repos of the project's ship: [(project, folder)]."""
+    name = ship_of(project)
+    records = [(n, os.path.join(HOME, n, "path")) for n in folders(HOME) if name and n != project and ship_of(n) == name]
+    return [(n, maybe(record).strip() or record) for n, record in records]  # no folder: name the empty record
 
 
 # ---- records ---------------------------------------------------------------------------------------
@@ -292,10 +304,10 @@ def collect(only):
         names = []
     except OSError as e:
         names, problems = [], ["%s: %s" % (HOME, e.strerror)]
-    if only is not None:
-        if only not in names:
+    if only is not None:  # a project's name, or a ship's
+        names = [n for n in names if n == only or (only and ship_of(n) == only)]
+        if not names:
             problems.append("%s: no such project" % only)
-        names = [n for n in names if n == only]
     for project in names:
         base = os.path.join(HOME, project)
         try:
@@ -305,7 +317,8 @@ def collect(only):
             continue
         blocked = maybe(os.path.join(base, "captain-block")).strip() == "on"
         vice = maybe(os.path.join(base, "vice-admiral")).strip() == "on"
-        if not soldiers and not blocked and not vice:
+        ship = ship_of(project)
+        if not soldiers and not blocked and not vice and not ship:
             continue
         path, missions = None, []
         try:
@@ -321,6 +334,8 @@ def collect(only):
             entry["captain_block"] = True
         if vice:
             entry["vice_admiral"] = True
+        if ship:
+            entry["ship"] = ship
         for name in soldiers:
             folder = os.path.join(base, name)
             try:
@@ -351,7 +366,8 @@ def show(args):
     for p in out["projects"]:
         lines.append("%s (%s)%s" % (p["project"], p["path"] or "no path",
                                     "  captain block on" if p.get("captain_block") else "")
-                     + ("  vice admiral on" if p.get("vice_admiral") else ""))
+                     + ("  vice admiral on" if p.get("vice_admiral") else "")
+                     + ("  ship " + p["ship"] if p.get("ship") else ""))
         for s in p["soldiers"]:
             lines.append("  %s  %s  %d points%s  %s" % (s["name"], s["rank"], s["points"],
                          "  ready for " + s["ready_for"] if s["ready_for"] else "", s["field"] or ""))
@@ -519,6 +535,46 @@ def recruit(args):
     return 1
 
 
+# ---- ship --------------------------------------------------------------------------------------------
+
+def assemble(name, repos):
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", name):
+        raise Refused("bad ship name: use [a-z][a-z0-9-]*, at most 64 characters")
+    wanted = {}
+    for repo in repos:  # everything is checked before anything is written
+        trees = os.path.isdir(repo) and git(repo, "worktree", "list", "--porcelain")
+        if not trees:
+            raise Refused("%s is not a git repository" % repo)
+        main = trees.split("\n", 1)[0].removeprefix("worktree ")
+        project = os.path.basename(main)
+        other = wanted.get(project, maybe(os.path.join(HOME, project, "path")).strip())
+        if other and os.path.realpath(other) != os.path.realpath(main):
+            raise Refused("project %s already belongs to %s" % (project, other))
+        if ship_of(project) not in ("", name):
+            raise Refused("%s is already in ship %s" % (project, ship_of(project)))
+        wanted[project] = main
+    gone = [n for n in (folders(HOME) if os.path.isdir(HOME) else []) if n not in wanted and ship_of(n) == name]
+    for project, main in wanted.items():
+        base = os.path.join(HOME, project)
+        os.makedirs(base, exist_ok=True)
+        replace(os.path.join(base, "path"), (main + "\n").encode(), 0o644)
+        replace(os.path.join(base, "ship"), (name + "\n").encode(), 0o644)
+    for project in gone:
+        os.unlink(os.path.join(HOME, project, "ship"))
+    print(printable("ship %s: %s" % (name, ", ".join(sorted(wanted)) or "no repos"), 4000))
+
+
+def ship(args):
+    try:
+        assemble(args.name, args.repos)
+        return 0
+    except Refused as e:
+        print("REFUSED: %s" % printable(str(e), 4000))
+    except OSError as e:
+        print("FAILED: %s: %s" % (e.strerror, e.filename))
+    return 1
+
+
 # ---- page --------------------------------------------------------------------------------------------
 
 def page_text(project):
@@ -585,8 +641,13 @@ def page(args):
     return 1
 
 
-def here(args):
-    """For `warcamp rules`: the page of the project the current folder belongs to, or nothing."""
+def worktrees(repo):
+    lines = (git(repo, "worktree", "list", "--porcelain") or "").split("\n")
+    return {os.path.realpath(t.removeprefix("worktree ")) for t in lines if t.startswith("worktree ")}
+
+
+def current():
+    """The project the current folder belongs to, or None."""
     cwd = os.path.realpath(os.getcwd())
     paths = {}
     for name in folders(HOME):
@@ -595,11 +656,35 @@ def here(args):
             paths[name] = os.path.realpath(path)
     found = [n for n, p in paths.items() if os.path.commonpath([p, cwd]) == p]
     if not found:  # a linked worktree lies elsewhere
-        trees = git(cwd, "worktree", "list", "--porcelain") or ""
-        trees = {os.path.realpath(t.removeprefix("worktree ")) for t in trees.split("\n") if t.startswith("worktree ")}
+        trees = worktrees(cwd)
         found = [n for n, p in paths.items() if p in trees]
-    if found:
-        print("\n" + page_text(max(found, key=lambda n: len(paths[n]))))
+    return max(found, key=lambda n: len(paths[n])) if found else None
+
+
+def here(args):
+    """For `warcamp rules`: the current project's page and the other repos of its ship, or nothing."""
+    project = current()
+    if not project:
+        return 0
+    print("\n" + page_text(project))
+    others = mates(project)
+    if others:
+        print("\nShip %s, one captain. Also yours:" % ship_of(project))
+    for name, path in others:
+        folder, q = shlex.quote(path), shlex.quote(name)
+        print(printable("- %s: warcamp page %s, warcamp show %s, warcamp next %s, warcamp queue %s --file F"
+                        % (path, q, q, folder, folder), 4000))
+    return 0
+
+
+def mates_cmd(args):
+    """For `warcamp next`: `project<TAB>folder` of each other repo of the current project's ship."""
+    project = current()
+    # another repo inside the project's folder is not of its ship
+    if not project or os.path.realpath(maybe(os.path.join(HOME, project, "path")).strip()) not in worktrees(os.getcwd()):
+        return 0
+    for name, path in mates(project):
+        print("%s\t%s" % (printable(name, 200), printable(path, 4000)))
     return 0
 
 
@@ -621,6 +706,11 @@ def main():
     p.add_argument("--file")
     p.set_defaults(run=page)
     sub.add_parser("here").set_defaults(run=here)
+    sub.add_parser("mates").set_defaults(run=mates_cmd)
+    p = sub.add_parser("ship")
+    p.add_argument("name")
+    p.add_argument("repos", nargs="*")
+    p.set_defaults(run=ship)
     p = sub.add_parser("recruit")
     p.add_argument("repo")
     p.add_argument("name")

@@ -5,7 +5,7 @@
 #   warcamp next [<dir>]                (warcamp-next.sh)
 #   warcamp rules                       (rules/commander.md, then the page of this folder's project)
 #   warcamp golive ...                  (warcamp-golive.sh)
-#   warcamp show | rank | recruit | page ... (warcamp-roster.py)
+#   warcamp show | rank | recruit | page | ship ... (warcamp-roster.py)
 #   warcamp reflect ...                 (warcamp-reflect.py)
 #   warcamp block <project> on|off      (warcamp-block.py)
 #   warcamp vice <project> ...          (warcamp-vice.py)
@@ -21,9 +21,9 @@ set -uo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
 . "$SCRIPT_DIR/run-common.sh"
 
-usage() { echo "usage: warcamp push <dir> --title T --body-file F | next [<dir>] | rules | golive ... | show | rank | recruit | page <project> [--file F] | reflect <project> [<run>] | reflect --undo <project>/<soldier> | queue <dir> --file F|--drop <id> | handout [--replay] | block <project> on|off | vice <project> [on|off|undo <id>|test]" >&2; exit 2; }
+usage() { echo "usage: warcamp push <dir> --title T --body-file F | next [<dir>] | rules | golive ... | show | rank | recruit | page <project> [--file F] | ship <name> <repo dir>... | reflect <project> [<run>] | reflect --undo <project>/<soldier> | queue <dir> --file F|--drop <id> | handout [--replay] | block <project> on|off | vice <project> [on|off|undo <id>|test]" >&2; exit 2; }
 case "${1:-}" in
-  show|rank|recruit|page) exec python3 -I "$SCRIPT_DIR/warcamp-roster.py" "$@" ;;
+  show|rank|recruit|page|ship) exec python3 -I "$SCRIPT_DIR/warcamp-roster.py" "$@" ;;
   reflect) shift; exec python3 -I "$SCRIPT_DIR/warcamp-reflect.py" "$@" ;;
   block) exec python3 -I "$SCRIPT_DIR/warcamp-block.py" "$@" ;;
   vice) exec python3 -I "$SCRIPT_DIR/warcamp-vice.py" "$@" ;;
