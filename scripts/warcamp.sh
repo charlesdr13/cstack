@@ -10,6 +10,7 @@
 #   warcamp block <project> on|off      (warcamp-block.py)
 #   warcamp vice <project> ...          (warcamp-vice.py)
 #   warcamp queue | handout ...         (warcamp-handout.py)
+#   warcamp idle [on|off|pass]          (warcamp-idle.py)
 #
 # Prints `PUSHED <sha> <pr>` and exits 0, or `REFUSED: <reason>` / `FAILED: <step>` and exits 1.
 # Exit 2 is a usage error. Needs git, gh and jq. Every try, allowed or not, is logged to the
@@ -21,10 +22,11 @@ set -uo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
 . "$SCRIPT_DIR/run-common.sh"
 
-usage() { echo "usage: warcamp push <dir> --title T --body-file F | next [<dir>] | rules | golive ... | show | rank | recruit | page <project> [--file F] | ship <name> <repo dir>... | reflect <project> [<run>] | reflect --undo <project>/<soldier> | queue <dir> --file F|--drop <id> | handout [--replay] | block <project> on|off | vice <project> [on|off|undo <id>|test]" >&2; exit 2; }
+usage() { echo "usage: warcamp push <dir> --title T --body-file F | next [<dir>] | rules | golive ... | show | rank | recruit | page <project> [--file F] | ship <name> <repo dir>... | reflect <project> [<run>] | reflect --undo <project>/<soldier> | queue <dir> --file F|--drop <id> | handout [--replay] | idle [on|off|pass] | block <project> on|off | vice <project> [on|off|undo <id>|test]" >&2; exit 2; }
 case "${1:-}" in
   show|rank|recruit|page|ship) exec python3 -I "$SCRIPT_DIR/warcamp-roster.py" "$@" ;;
   reflect) shift; exec python3 -I "$SCRIPT_DIR/warcamp-reflect.py" "$@" ;;
+  idle) shift; exec python3 -I "$SCRIPT_DIR/warcamp-idle.py" "$@" ;;
   block) exec python3 -I "$SCRIPT_DIR/warcamp-block.py" "$@" ;;
   vice) exec python3 -I "$SCRIPT_DIR/warcamp-vice.py" "$@" ;;
   queue|handout) exec python3 -I "$SCRIPT_DIR/warcamp-handout.py" "$@" ;;

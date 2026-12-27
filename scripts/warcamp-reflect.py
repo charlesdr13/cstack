@@ -552,7 +552,7 @@ def count(root):
     return 0
 
 
-def reflect(project, run):
+def reflect(project, run, only=None):
     base = os.path.join(roster.HOME, project)
     repo = roster.maybe(os.path.join(base, "path")).strip() if plain(project) else ""
     if not repo or not os.path.isdir(repo):
@@ -579,7 +579,7 @@ def reflect(project, run):
     soldiers = roster.soldiers_of(project)
     code = 0
     for who, mission in todo:
-        mine = [n for n in who if n in soldiers]
+        mine = [n for n in who if n in soldiers and (only is None or n == only)]
         if not mine:
             raise Refused("no soldier of %s worked on run %s" % (project, mission["run"]))
         for soldier in mine:
@@ -618,6 +618,7 @@ def main():
     top.add_argument("run", nargs="?")
     top.add_argument("--undo", metavar="project/soldier")
     top.add_argument("--pending", help=argparse.SUPPRESS)
+    top.add_argument("--soldier", help=argparse.SUPPRESS)  # `warcamp idle` takes one at a time
     args = top.parse_args()
     if args.pending:
         return count(args.pending)
@@ -627,7 +628,7 @@ def main():
         if signal.getsignal(s) != signal.SIG_IGN:  # nohup stays nohup
             signal.signal(s, stop)
     try:
-        return undo(args.undo) if args.undo else reflect(args.project, args.run)
+        return undo(args.undo) if args.undo else reflect(args.project, args.run, args.soldier)
     except Refused as e:
         print("REFUSED: %s" % clean(str(e), 300))
     except Stopped as e:

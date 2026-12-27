@@ -687,6 +687,7 @@ warcamp page <project> [--file F]          # print or replace what the project d
 warcamp golive ...     # put merged code live (warcamp-golive.sh)
 warcamp reflect <project> [<run>]          # learn from what the first review proved
 warcamp reflect --undo <project>/<soldier> # put the last replaced line back
+warcamp idle [on|off|pass]                 # while nothing works: hand out what waits and reflect; bare: how it stands
 warcamp block <project> on|off             # stop its commander doing the work itself (off until switched on)
 warcamp vice <project> [on|off]            # check its questions to Charles; bare: on or off, and the newest 20
 warcamp vice <project> undo <id>           # reverse every "go" of one call: tells the commander to put it back
@@ -713,6 +714,12 @@ first diffs, 3 tries with the old file and 3 with the new, shows the new one fin
 reviews proved, without doing worse on the other missions or raising much more noise. Every try is
 logged in the soldier's `reflections.jsonl`; `--undo` puts the old line back. A reflection that
 failed is tried again only when you name its run.
+
+`idle on` adds a systemd user timer (Linux only) that runs `idle pass` every 5 minutes; `idle off` removes
+it. A pass hands out pieces that wait (not for an hour after a failed start). When no chat or soldier has
+worked for 10 minutes it also reflects on one soldier of one merged run of the last 14 days, at most 6 a
+day (`WARCAMP_IDLE_DAILY`, set where the pass runs). Work that starts stops it within 60 seconds; a stopped
+one is tried 3 times. Each is logged in `~/.warcamp/idle.jsonl`.
 
 `block` switches a hook (`hooks/captain-block.sh`) for one project. While on, its commander's own chat is
 refused reading code, building, testing, own programs, live servers, changing files and waiting in the
