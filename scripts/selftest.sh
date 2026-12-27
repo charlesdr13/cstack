@@ -9847,6 +9847,68 @@ printf '\377\n' > "$pg_wh/proj/page.md"; pg_with "$pg_p" "$pg_rules" "rules with
 rm "$pg_wh/proj/page.md" "$pg_wh/inner/page.md"; pg_with "$pg_p" "$pg_rules"$'\n\n'"$pg_none" "rules of a project with no page say so"
 pg_with "$PG/linked/deep" "$pg_rules"$'\n\n'"$pg_none" "rules in a linked worktree of a project with no page say so"
 
+# --- warcamp ship (sh_, R1-R5): temp WARCAMP_HOME, a gh stub for one piece, no network --------------
+wn_new sh-ship; SH="$BOX/sh_"; sh_wh="$W/wh"; sh_app="$SH/app"; sh_api="$SH/api"; mkdir -p "$SH/out" "$SH/plain"
+for d in app api third twin/app twin/api; do sl_git init -q -b main "$SH/$d"; sl_git -C "$SH/$d" commit -q --allow-empty -m base; done
+sl_git -C "$sh_app" worktree add -q -b other "$SH/linked"
+sh_w() { (cd "${SH_CWD:-$SH/out}" && env WARCAMP_HOME="$sh_wh" WARCAMP_GH_TIMEOUT=2 PATH="${SH_PATH:-$W/bin:$PATH}" bash "$WCS" "$@" 2>&1); }
+sh_t() { if [ "$2" -eq 0 ]; then echo "  PASS  $1"; pass=$((pass+1)); else echo "  FAIL  $1: ${sh_out:-}"; fail=$((fail+1)); fi; }
+sh_snap() { { find "$sh_wh" -printf '%p %y\n' | sort; find "$sh_wh" -type f -exec cat {} + ; } | sha256sum; }
+sh_files() { cat "$sh_wh/$1/path" "$sh_wh/$1/ship" 2>/dev/null; }
+
+sh_alone="$(SH_CWD="$sh_app" sh_w rules)"   # in no project yet: the rules alone
+sh_out="$(sh_w ship legion "$SH/linked" "$SH/third")"; { [ $? -eq 0 ] && [ "$sh_out" = "ship legion: app, third" ] \
+  && [ "$(sh_files app)" = "$sh_app"$'\nlegion' ] && [ "$(sh_files third)" = "$SH/third"$'\nlegion' ]; }; sh_t "ship: writes each project's main checkout and name" $?
+sh_before="$(sh_snap)"; sh_out="$(sh_w ship legion "$sh_app" "$SH/third")"; [ $? -eq 0 ] && [ "$(sh_snap)" = "$sh_before" ]; sh_t "ship: twice changes nothing" $?
+
+sh_no() { # sh_no LABEL TEXT args...: one REFUSED line with TEXT, exit 1, nothing written
+  local l="$1" x="$2" rc before; shift 2; before="$(sh_snap)"; sh_out="$(sh_w ship "$@")"; rc=$?
+  { [ "$rc" -eq 1 ] && [[ "$sh_out" == "REFUSED: "*"$x"* && "$sh_out" != *$'\n'* ]] && [ "$(sh_snap)" = "$before" ]; }; sh_t "ship refuses $l" $?
+}
+for n in Bad 1a a_b ''; do sh_no "the name '$n'" "bad ship name" "$n" "$sh_api"; done
+sh_no "a folder that is no git repository" "is not a git repository" legion "$sh_api" "$SH/plain"
+SH_CWD="$sh_api" sh_no "an empty folder name, run inside a repo" "is not a git repository" legion "$sh_api" ''
+sh_no "a project that is another repo" "already belongs to $sh_app" legion "$sh_api" "$SH/twin/app"
+sh_no "a repo of another ship, naming it" "already in ship legion" fleet "$sh_api" "$sh_app"
+sh_no "two repos with one folder name" "project api already belongs to $sh_api" legion "$sh_api" "$SH/twin/api"
+
+# rules (R3)
+sh_out="$(sh_w ship legion "$sh_app")"
+[ "$sh_out" = "ship legion: app" ] && [ ! -e "$sh_wh/third/ship" ] && [ "$(cat "$sh_wh/third/path")" = "$SH/third" ]; sh_t "ship: a repo not named leaves, keeping the rest" $?
+sh_out="$(SH_CWD="$sh_app" sh_w rules)"; [ "$sh_out" = "$sh_alone"$'\n\nNo page yet for app: write one with warcamp page app --file F' ]; sh_t "rules: alone in a ship, as before" $?
+sh_alone="$sh_out"; sh_w ship legion "$sh_app" "$sh_api" "$W/proj" >/dev/null; echo 'The api page.' > "$sh_wh/api/page.md"
+sh_line() { echo "- $2: warcamp page $1, warcamp show $1, warcamp next $2, warcamp queue $2 --file F"; }
+sh_out="$(SH_CWD="$sh_app" sh_w rules)"; [ "$sh_out" = "$sh_alone"$'\n\nShip legion, one captain. Also yours:\n'"$(sh_line api "$sh_api")"$'\n'"$(sh_line proj "$W/proj")" ]; sh_t "rules: ends with the other repos of the ship, without their pages" $?
+
+# next (R4)
+sh_own="$(SH_CWD="$sh_app" sh_w next "$sh_app")"; sh_a="$(sh_w next "$sh_api")"; sh_p="$(sh_w next "$W/proj")"
+sh_want="$sh_own"$'\n\n'"== api ($sh_api)"$'\n'"${sh_a#*$'\n'}"$'\n\n'"== proj ($W/proj)"$'\n'"${sh_p#*$'\n'}"
+sh_out="$(SH_CWD="$sh_app" sh_w next)"; [ $? -eq 0 ] && [ "$sh_out" = "$sh_want" ] && [[ "$sh_p" == *"feat  rex  "* && "$sh_own" != *"=="* ]]; sh_t "next: then each other repo's pieces, without its Rules line; with a folder only that one" $?
+# the own piece's gh call and the other two listings each wait for all three, so one after another cannot pass
+sh_from="$(SH_CWD="$W/proj" sh_w next)"; mkdir "$SH/meet"
+{ printf '#!/usr/bin/env bash\nreal=%q; next=%q; seen=%q\n' "$(command -v git)" "$W/bin/gh" "$SH/arrived"
+  cat <<'EOF2'
+if [ "${0##*/}" = gh ] || [[ "$*" == *"/sh_/a"*" worktree list"* ]]; then
+  : > "$seen.$$"
+  for _ in {1..50}; do a=("$seen".*); [ ${#a[@]} -ge 3 ] && break; sleep 0.1; done
+  [ ${#a[@]} -ge 3 ] || { echo "fatal: listed alone" >&2; exit 1; }
+fi
+[ "${0##*/}" != gh ] || exec "$next" "$@"
+exec "$real" "$@"
+EOF2
+} > "$SH/meet/git"; chmod +x "$SH/meet/git"; cp "$SH/meet/git" "$SH/meet/gh"
+sh_out="$(SH_CWD="$W/proj" SH_PATH="$SH/meet:$PATH" sh_w next)"; [ "$sh_out" = "$sh_from" ] && [[ "$sh_from" == *"feat  rex  "*"== api "*"== app "* ]]; sh_t "next: all repos are read at the same time" $?
+mv "$sh_api" "$SH/api.away"
+sh_out="$(SH_CWD="$sh_app" sh_w next)"; [ $? -eq 0 ] && [ "$sh_out" = "$sh_own"$'\n\n'"== api ($sh_api)"$'\n'"cannot list pieces: no folder at $sh_api"$'\n\n'"== proj ($W/proj)"$'\n'"${sh_p#*$'\n'}" ]; sh_t "next: a repo that cannot be listed is said, the rest shown, exit 0" $?
+mkdir "$sh_api"; sh_out="$(SH_CWD="$sh_app" sh_w next)"; [ $? -eq 0 ] && [[ "$sh_out" == *"== api ($sh_api)"$'\ncannot list pieces: '*"not a git repository"*"== proj "* ]]; sh_t "next: so is a folder that is no repository" $?
+rmdir "$sh_api"; mv "$SH/api.away" "$sh_api"
+
+# show (R5)
+sh_out="$(sh_w show)"; grep -qxF "api ($sh_api)  ship legion" <<<"$sh_out" && grep -qxF "proj ($W/proj)  ship legion" <<<"$sh_out" && [[ "$sh_out" != *third* ]]; sh_t "show: a ship's projects, with no sailors too, say the ship at the end" $?
+sh_out="$(sh_w show legion --json)"; jq -e '[.projects[] | [.project, .ship]] == [["api","legion"],["app","legion"],["proj","legion"]] and .problems == []' <<<"$sh_out" >/dev/null; sh_t "show <ship>: every project of it, as ship in --json" $?
+
+sh_out="$(sh_w ship legion)"; [ $? -eq 0 ] && [ "$sh_out" = "ship legion: no repos" ] && [ -z "$(find "$sh_wh" -name ship)" ] && [ -f "$sh_wh/api/path" ]; sh_t "ship: with no repos every repo leaves" $?
+
 # --- vice admiral (va_): the hook itself, a made-up C13 database, fake claude and j5, temp WARCAMP_HOME ---
 va_root="$(cd "$(dirname "$0")/.." && pwd)"; VA="$BOX/va"; VAR="$VA/repo"; VAH="$VA/home"; VAL="$VAH/proj/vice-admiral.jsonl"
 mkdir -p "$VAR" "$VA/other" "$VAH/proj" "$VA/bin"; printf '%s\n' "$VAR" > "$VAH/proj/path"

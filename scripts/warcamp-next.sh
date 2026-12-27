@@ -5,7 +5,8 @@
 #
 # A piece is a worktree where a soldier lane ran and whose work is not both merged and closed. It writes
 # nothing in the project and never fetches. What it cannot read is said, with the reason. Exit 1 when the
-# pieces cannot be listed at all. Needs git, gh, jq and timeout.
+# pieces cannot be listed at all. Needs git, gh, jq and timeout. Without <dir>, in a repo of a ship
+# (`warcamp ship`), the pieces of the ship's other repos follow, each under its heading.
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
 export GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0   # status must not rewrite the index
@@ -202,6 +203,16 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
 }
 
 # ---- all pieces at once ------------------------------------------------------------------------------
+# no folder given: the ship's other repos too, started first so all are read together
+m=0; mates=(); folder=(); mpids=()
+if [ $# -eq 0 ]; then
+  while IFS=$'\t' read -r p f; do
+    m=$((m+1)); mates[m]="$p"; folder[m]="$f"
+    # ends before this command does, with its whole process group
+    timeout -k 2 $((SECONDS < 54 ? 55 - SECONDS : 1)) bash "$SCRIPT_DIR/warcamp-next.sh" "$f" </dev/null >"$TMP/mate.$m" 2>&1 &
+    mpids[m]=$!
+  done < <(python3 -I "$SCRIPT_DIR/warcamp-roster.py" mates 2>/dev/null)
+fi
 n=0; W=""; BRANCH=""; HEAD=""; pids=(); names=()
 # what `warcamp reflect` would take now, by its own rule; read beside the pieces
 timeout -k 1 10 python3 -I "$SCRIPT_DIR/warcamp-reflect.py" --pending "$ROOT" >"$TMP/reflect" 2>/dev/null &
@@ -221,8 +232,9 @@ while IFS= read -r line; do
 done <<<"$trees"$'\n'
 
 # the whole command ends within 60 s, whatever hangs
-while [ "$SECONDS" -lt 50 ] && [ -n "$(jobs -rp)" ]; do sleep 0.1; done
-late="$(jobs -rp)"; [ -z "$late" ] || kill $late 2>/dev/null
+running() { jobs -rp | grep -vxFf <(printf '%s\n' "${mpids[@]}"); }   # the other repos have their own limit
+while [ "$SECONDS" -lt 50 ] && [ -n "$(running)" ]; do sleep 0.1; done
+late="$(running)"; [ -z "$late" ] || kill $late 2>/dev/null
 
 open=0
 for ((i = 1; i <= n; i++)); do
@@ -241,4 +253,12 @@ if [ -f "$f" ] && waiting="$(LC_ALL=C grep -a '^waiting: ' "$f" | clean)"; then 
 if read -r due < "$TMP/reflect" && [[ "$due" =~ ^[1-9][0-9]*$ ]]; then
   printf 'reflect: %s shipped, not reflected on yet\nnext: warcamp reflect %q\n' "$due" "${ROOT##*/}" | clean
 fi
+for ((i = 1; i <= m; i++)); do
+  wait "${mpids[i]}"; rc=$?
+  printf '\n== %s (%s)\n' "${mates[i]}" "${folder[i]}" | clean
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "cannot list pieces: timed out"
+  elif [ ! -d "${folder[i]}" ]; then printf 'cannot list pieces: no folder at %s\n' "${folder[i]}" | clean
+  else sed '1{/^Rules /d}' "$TMP/mate.$i" | clean
+  fi
+done
 exit 0

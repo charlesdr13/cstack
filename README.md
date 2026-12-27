@@ -680,6 +680,7 @@ A commander (a thread that runs soldiers) uses these too:
 warcamp queue <repo dir> --file F          # put pieces of work on the project's list (- is stdin)
 warcamp queue <repo dir> --drop <id>       # take a piece off
 warcamp handout [--replay]                 # start every listed piece that can run now
+warcamp ship <name> <repo dir>...          # make those repos one ship, under one captain
 warcamp next [<dir>]   # every open piece of the project and the next command for each
 warcamp rules          # rules/commander.md of this install, under its version and hash, then the project's page
 warcamp page <project> [--file F]          # print or replace what the project does and why
@@ -748,6 +749,23 @@ Three honest limits. This stops a confused agent, not an attacker. The green com
 soldier's code outside the sandbox, as it does for every lane. And the sandbox doesn't block Unix
 sockets as such: it hides your home and every top folder that isn't the system's (`/run`, `/tmp`, other disks), so
 a service whose socket lives elsewhere is reachable.
+
+## Start a ship
+
+A ship is one captain over one or several repos.
+
+1. `warcamp ship <name> <repo dir>...` (the name is `[a-z][a-z0-9-]*`). Name every repo of the ship: one left
+   out leaves it, and with no repo dirs all do. It works for one repo too.
+2. Start the captain's chat in one of those repos, with its first mission.
+3. For each project: `warcamp page <project> --file F`, `warcamp block <project> on` and
+   `warcamp vice <project> on`. The block and the vice admiral follow the project the captain's chat sits in,
+   so there they cover what the captain does in the other repos too.
+4. Recruit nobody by hand: the hand-out script recruits sailors when pieces are queued.
+
+In a ship's repo, `warcamp rules` ends with the other repos and their commands, `warcamp next` (no folder)
+lists their pieces too, and `warcamp show <name>` shows all its projects. Sailors, worktrees, the review log,
+the page, the list of pieces and the limit on pieces waiting for the captain stay per repo, and `after` does
+not reach across repos.
 
 ## Recruiting, records, points and ranks
 
