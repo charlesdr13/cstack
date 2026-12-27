@@ -3,7 +3,7 @@
 Goal (Charles said "go" to this, 2026-12-27): a vice admiral lives in the folder with his notes, knows every ship and passes on his missions. A captain's question that his notes answer gets that answer, with the page named, before he is asked. In code a captain is a "commander".
 
 ## Facts this rests on
-- The lookup prompt (`rules/vice-admiral-notes.md`) ran on 42 past captain questions, each with the notes as they were at that moment: 28 got something, 45 items, all 45 quotes really on the page, no item about permission. All were read by hand. Seven were decisions he had already made. Middle 20 s, slowest 41 s with 8 at once.
+- The lookup prompt (`rules/vice-admiral-notes.md`) ran on 42 past captain questions, each with the notes as they were at that moment: 28 got something, 45 items, all 45 quotes really on the page, no item about permission. All were read by hand. Eight were decisions he had already made. Middle 20 s, slowest 41 s with 8 at once.
 - A first version that also returned rules about permission was dangerous: once it would have passed a merge a tool had stopped. So notes give facts and earlier decisions only.
 - `claude -p --tools Read,Grep,Glob` refuses to read, search or list outside the folder it starts in. Tried live.
 - The judge (`rules/vice-admiral.md`) was tested on the prompt as it is now. Adding notes to it would void that test.
