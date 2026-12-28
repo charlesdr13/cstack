@@ -362,6 +362,11 @@ class Judge:
             part = part if len(part) <= 80 else part[:40] + "..." + part[-37:]  # keep the verb and the target
             self.reason = "captain block: `%s` refused: %s" % (part, WAYS[rule])
 
+    def removes(self, args):
+        """`warcamp sweep`, also inside `idle pass`, deletes folders: refused only while the block is on."""
+        if not self.only_block and (args[:1] == ["sweep"] and "--dry-run" not in args or args[:2] == ["idle", "pass"]):
+            self.refuse("crew", "warcamp " + " ".join(args))
+
     def text(self, script):
         self.scripts += 1
         if self.scripts > 50:  # scripts in variables can call each other for ever
@@ -455,6 +460,8 @@ class Judge:
                 self.text(args[flags])
             elif flags < len(args):
                 script = os.path.basename(args[flags])
+                if script in ("warcamp.sh", "warcamp"):
+                    self.removes(args[flags + 1:])
                 if script not in CSTACK:
                     self.refuse("run", shown)
                 elif script in ("warcamp.sh", "warcamp") and args[flags + 1:flags + 2] in (["block"], ["vice"]):
@@ -476,6 +483,8 @@ class Judge:
             self.refuse("live", shown)
         if prog in ("warcamp", "warcamp.sh") and args[:1] in (["block"], ["vice"]):
             self.refuse("crew", "warcamp " + " ".join(args))
+        if prog in ("warcamp", "warcamp.sh"):
+            self.removes(args)
         if gh[:2] in (["pr", "merge"], ["pr", "create"]):
             self.refuse("crew", shown)
         if gh[:2] == ["pr", "diff"]:

@@ -694,6 +694,7 @@ warcamp golive ...     # put merged code live (warcamp-golive.sh)
 warcamp reflect <project> [<run>]          # learn from what the first review proved
 warcamp reflect --undo <project>/<soldier> # put the last replaced line back
 warcamp idle [on|off|pass]                 # while nothing works: hand out what waits and reflect; bare: how it stands
+warcamp sweep [--dry-run]                  # remove the worktree and .soldier copy of merged, closed, saved jobs; branches stay
 warcamp block <project> on|off             # stop its commander doing the work itself (off until switched on)
 warcamp vice <project> [on|off]            # check its questions to Charles; bare: on or off, and the newest 20
 warcamp vice <project> undo <id>           # reverse every "go" of one call: tells the commander to put it back

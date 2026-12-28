@@ -234,6 +234,20 @@ def run_one(project, run, soldier, since):
     return free and not why
 
 
+def sweep():
+    """At most once an hour; a process of its own, so that its failure stops nothing."""
+    stamp = os.path.join(HOME, ".sweep")
+    if handout.age(stamp) < 3600:
+        return
+    try:
+        with open(stamp, "w"):
+            pass
+        os.utime(stamp)
+        subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "warcamp-sweep.py")], timeout=30 * 60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print("sweep: %s" % e, file=sys.stderr)
+
+
 def one_pass():
     os.makedirs(HOME, exist_ok=True)
     lock = os.open(os.path.join(HOME, ".idle.lock"), os.O_RDWR | os.O_CREAT, 0o644)
@@ -246,6 +260,7 @@ def one_pass():
     for s in reflect.SIGNALS:
         if signal.getsignal(s) != signal.SIG_IGN:
             signal.signal(s, lambda number, _frame: STOP.append(number))
+    sweep()  # before the hand-out: it frees the disk a start asks for
     projects = [os.path.join(HOME, n) for n in roster.folders(HOME)]
     # a piece that cannot start is not tried every few minutes
     if (any(roster.maybe(os.path.join(p, "waiting")).strip() for p in projects)
