@@ -21,7 +21,7 @@ And a sailor meets the crew's known mistakes only when the inspector finds them 
 - [ ] **R5** `warcamp next`, uncommitted work: check with `git status` that only the piece's files changed, then the commit command. No helper reads the diff before the review. Every step that starts a review adds: in the same step have `cstack:claude-checker` run the piece's proof commands, unless it is a small fix.
 - [ ] **R6** `rules/commander.md`, "Check and review", says the same in its own short words: `git status` first; the review and the checker (proof commands, does the diff do what the piece asked) start side by side in one step; findings and failed proofs go to the soldier together, at once and word for word; the soldier runs each Repro first; the checker runs only those the soldier calls wrong and every one on money, sign-in or data loss; record after the answer. It keeps: telling Charles after 3 failed tries, the wait for the turn to end, the headers of the review, the record command, 2 rounds as the aim.
 - [ ] **R7** The same file says what a small fix is and what it skips: one area, nothing on money, sign-in or stored data; one piece, no comparison of wiki and code, no checker, one review, then push. The file as a whole has no more words than before (1,647 by `wc -w`): shorten what the change makes redundant.
-- [ ] **R8** `README.md` (the `queue`/`handout` and `next` paragraphs, and the paragraph on `past.md`) matches; version 3.24.0 wherever 3.23.0 stands as the plugin's version.
+- [ ] **R8** `README.md` (the `queue`/`handout` and `next` paragraphs, and the paragraph on `past.md`) matches; version 3.25.0 wherever 3.23.0 stands as the plugin's version.
 
 ## Files
 

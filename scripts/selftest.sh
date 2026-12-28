@@ -8829,8 +8829,8 @@ wf_new() { # wf_new NAME [real]: an empty private repo and one commit; a fake gi
   wc_commit src/a.txt; WC_REMOTE_BEFORE=""
 }
 wf_run() { wc_out="$(env GIT_CONFIG_GLOBAL="$W/gitconfig" WARCAMP_HOME="$W/wh" PATH="$W/bin:${WF_PATH:-$PATH}" bash "$WCS" push "$W/wt" "$@" 2>&1)"; wc_rc=$?; }
-wf_no() { # wf_no LABEL TEXT: refused for TEXT, one line, and the remote is unchanged
-  wf_run --first; { [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == "REFUSED: "*"$2"* ]] && [[ "$wc_out" != *$'\n'* ]] && wc_same; }; wc_t "first: $1" $?
+wf_no() { # wf_no LABEL TEXT [ARG...]: refused for TEXT, one line, and the remote is unchanged
+  wf_run --first "${@:3}"; { [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == "REFUSED: "*"$2"* ]] && [[ "$wc_out" != *$'\n'* ]] && wc_same; }; wc_t "first: $1" $?
 }
 wf_sent() { # wf_sent LABEL: HEAD went to the repo that was checked, and nowhere else
   wf_run --first; { [ "$wc_rc" -eq 0 ] && [ "$(sl_git -C "$W/remote.git" rev-parse refs/heads/trunk)" = "$(wc_head)" ] \
@@ -8883,6 +8883,37 @@ wf_new glfind; echo '[{"Fingerprint":"abc:src/a.txt:rule:1"}]' > "$W/gl-report";
 wf_new glmsg; echo '[{"Fingerprint":":rule:1"}]' > "$W/gl-msgs"; wf_no "a finding in a commit message is refused" "in a commit message"
 wf_new ignany; wf_add .gitleaksignore src/a.txt:rule:1; wf_no "an ignore entry without its commit is refused" "only exact fingerprints"
 
+# --false-alarm: the push takes the fingerprint itself
+wf_two() { wf_new "$1"; echo '[{"Fingerprint":"aaa:src/a.txt:rule:1"},{"Fingerprint":"bbb:src/a.txt:rule:2"}]' > "$W/gl-report"; echo 1 > "$W/gl-rc"; }
+for wc_c in noflag empty missing; do
+  wf_two "fa-$wc_c"
+  case "$wc_c" in noflag) wf_run --title T --body-file "$W/api" --false-alarm x ;; empty) wf_run --first --false-alarm "" ;; missing) wf_run --first --false-alarm ;; esac
+  { [ "$wc_rc" -eq 2 ] && [[ "$wc_out" == "usage: "*"--false-alarm"* ]] && wc_same; }; wc_t "first: --false-alarm ($wc_c) is a usage error" $?
+done
+wf_two fa-one; wf_no "one of two findings given: still refused, in words no chat app blanks out" "found secrets at bbb:src/a.txt:rule:2 (" --false-alarm aaa:src/a.txt:rule:1
+[[ "$wc_out" != *aaa:* && "$wc_out" == *"add --false-alarm <fingerprint>"* ]]; wc_t "first: ...only the open one is listed, with what to do" $?
+wf_two fa-typo; wf_no "a fingerprint that is not reported is refused" "does not report: ccc:x:rule:1" --false-alarm aaa:src/a.txt:rule:1 --false-alarm bbb:src/a.txt:rule:2 --false-alarm ccc:x:rule:1
+wf_two fa-part; wf_no "part of a fingerprint is refused" "does not report: src/a.txt:rule" --false-alarm src/a.txt:rule
+wf_new fa-dash; wf_no "a value that looks like a jq option is refused too" "does not report: --arg x y" --false-alarm --arg --false-alarm x --false-alarm y
+wf_new fa-clean; wf_no "nothing is cleared in advance" "does not report: aaa:x:rule:1" --false-alarm aaa:x:rule:1
+wf_two fa-msg; echo '[{"Fingerprint":":rule:1"}]' > "$W/gl-msgs"; wf_no "a commit message finding stays refused with the flag" "in a commit message" --false-alarm aaa:src/a.txt:rule:1 --false-alarm bbb:src/a.txt:rule:2
+wf_two fa-bad; echo oops > "$W/gl-report"; wf_no "an unreadable report is refused with the flag" "scan broke" --false-alarm aaa:src/a.txt:rule:1
+wf_two fa-nofp; echo '[{"Fingerprint":""}]' > "$W/gl-report"; wf_no "a finding without a fingerprint stays open" "gitleaks found secrets"
+wf_two fa-ok; wf_old="$(printf 'd%.0s' {1..40}):old.txt:rule:3"; wf_add .gitleaksignore "$wf_old"; wf_head="$(wc_head)"
+wf_run --first --false-alarm aaa:src/a.txt:rule:1 --false-alarm bbb:src/a.txt:rule:2; wf_all="$wf_old aaa:src/a.txt:rule:1 bbb:src/a.txt:rule:2"
+{ [ "$wc_rc" -eq 0 ] && [[ "$wc_out" == "cleared as false alarm: $wf_all"$'\n'"PUSHED $wf_head "* ]] && [ "$(wf_last | jq -r .reason)" = "cleared: $wf_all" ]; }
+wc_t "first: given fingerprints go through, named with the committed ones in output and log" $?
+{ [ "$(wc_head)" = "$wf_head" ] && [ -z "$(sl_git -C "$W/wt" status --porcelain --untracked-files=all -- . ':(exclude).charles')" ] \
+  && [ "$(sl_git -C "$W/remote.git" for-each-ref --format='%(refname) %(objectname)')" = "refs/heads/trunk $wf_head" ]; }
+wc_t "first: ...no commit, no file, only HEAD's sha sent" $?
+
+# the captain block lets through every command of the "New repo:" rule
+wf_cmds="$(grep '^New repo:' "$(dirname "$WCS")/../rules/commander.md" | grep -o '`[^`]*`' | tr -d '`' \
+  | sed "s/<owner>/o/g; s/<name>/r/g; s/<dir>/\/tmp\/wt/g; s/<fingerprint>/$(printf 'a%.0s' {1..40}):k.txt:rule:1/g")"
+wc_out="$({ printf '%s\n' "$wf_cmds"; echo 'git commit -m first'; echo 'git push origin main'; } | jq -Rc '{tool:"Bash",input:{command:.},cwd:"/tmp",background:false}' | python3 -I "$(dirname "$WCS")/warcamp-block.py" --replay 2>&1)"; wc_rc=$?
+{ [ "$wc_rc" -eq 0 ] && grep -q -- '^warcamp push .*--first --false-alarm ' <<<"$wf_cmds" && [[ "$(tail -1 <<<"$wc_out")" == refuse* ]] && [ "$(sed '$d' <<<"$wc_out" | sort -u)" = pass ]; }
+wc_t "first: the captain block lets each command of the New repo rule through, and not a plain git push" $?
+
 if [ -n "$WF_GL" ]; then
   # a made-up GitHub-style key, put together here so this file holds nothing key-like
   wf_fake() { printf 'v = "%s_%s"' ghp "$(LC_ALL=C tr -dc A-Za-z0-9 < /dev/urandom | head -c 36)"; }
@@ -8900,8 +8931,15 @@ if [ -n "$WF_GL" ]; then
   wf_new real-ign real; wf_add k.txt "$(wf_fake)"; wf_run --first; echo .gitleaksignore >> "$W/wt/.git/info/exclude"; grep -o '[0-9a-f]\{40\}:k\.txt:[^ ]*:[0-9]*' <<<"$wc_out" > "$W/wt/.gitleaksignore"; [ -s "$W/wt/.gitleaksignore" ]; wc_t "first: ...the refusal names the fingerprint" $?; wf_found "an uncommitted .gitleaksignore does not count"
   wf_new real-clear real; wf_add k.txt "$(wf_fake)"; wf_run --first; wf_fp="$(grep -o '[0-9a-f]\{40\}:k\.txt:[^ ]*:[0-9]*' <<<"$wc_out")"
   wf_add .gitleaksignore "# proven false"$'\n'"$wf_fp"; wf_run --first
-  { [ -n "$wf_fp" ] && [ "$wc_rc" -eq 0 ] && [[ "$wc_out" == "cleared by .gitleaksignore: $wf_fp"$'\n'"PUSHED "* ]] && [ "$(wf_last | jq -r .reason)" = "cleared: $wf_fp" ]; }
+  { [ -n "$wf_fp" ] && [ "$wc_rc" -eq 0 ] && [[ "$wc_out" == "cleared as false alarm: $wf_fp"$'\n'"PUSHED "* ]] && [ "$(wf_last | jq -r .reason)" = "cleared: $wf_fp" ]; }
   wc_t "first: a cleared fingerprint goes through and is named" $?
+  wf_new real-flag real; wf_add k.txt "$(wf_fake)"; wf_run --first; wf_fp="$(grep -o '[0-9a-f]\{40\}:k\.txt:[^ ]*:[0-9]*' <<<"$wc_out")"; wf_head="$(wc_head)"
+  wf_run --first --false-alarm "$wf_fp"
+  { [ -n "$wf_fp" ] && [ "$wc_rc" -eq 0 ] && [[ "$wc_out" == "cleared as false alarm: $wf_fp"$'\n'"PUSHED $wf_head "* && "$wc_out" != *ghp_* ]] \
+    && [ "$(wf_last | jq -r .reason)" = "cleared: $wf_fp" ] && [ "$(sl_git -C "$W/remote.git" rev-parse refs/heads/trunk)" = "$wf_head" ] && [ "$(wc_head)" = "$wf_head" ]; }
+  wc_t "first: the real gitleaks finding goes through with --false-alarm" $?
+  wf_new real-flagmsg real; wf_add k.txt "$(wf_fake)"; wf_run --first; wf_fp="$(grep -o '[0-9a-f]\{40\}:k\.txt:[^ ]*:[0-9]*' <<<"$wc_out")"
+  sl_git -C "$W/wt" commit -q --allow-empty -m "use $(wf_fake)"; wf_no "a real commit message finding stays refused with the flag" "in a commit message" --false-alarm "$wf_fp"
 else
   echo "  SKIP  first: the real-gitleaks scan cases (gitleaks is not installed)"
 fi
