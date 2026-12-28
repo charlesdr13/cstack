@@ -687,6 +687,10 @@ different `wrong` lines from the reflections of all the ship's sailors. The prom
 also lists, per project, the reviews running (started at most 2 hours ago, not ended). Any failure to find
 the name or the lines gives a normal review without them.
 
+The message a piece starts with carries the same lines, from all the ship's sailors, with or without an
+inspector: mistakes to avoid while building and to check the diff against before reporting. With none, or
+if they cannot be read, the piece starts without them.
+
 A commander (a thread that runs soldiers) uses these too:
 
 ```bash
@@ -717,7 +721,8 @@ prints it when run in the project's folder or one of its git worktrees.
 
 `queue` takes a JSON list of pieces (`id`, `goal`, `files`, `prove`, `sailor` or `field`, and optional
 `brief`, `after`, `heavy`), all or none, from a C13 thread, which becomes their captain. `handout` starts
-each piece the moment it can run, and prints what it started and why the rest waits. A piece that names a
+each piece the moment it can run, with the ship's past mistakes in its first message, and prints what it
+started and why the rest waits. A piece that names a
 soldier goes to it or, when that one is busy, to a numbered twin. A piece that names none goes to the
 recruit its failed start made, else the first free soldier who fits, else a new recruit. A soldier fits
 when its `## Yours` covers all the piece's files, or its area is the piece's `field` (its `Field:` line or
@@ -758,7 +763,13 @@ read pass, and helpers, soldiers and other chats are never touched. A commander 
 
 `next` reads only the disk and GitHub, so it is right after a commander's memory is gone. A piece is a
 worktree where a soldier lane ran and whose work is not both merged and closed. It says what it cannot read
-instead of guessing, writes nothing, does not fetch, and ends within 60 s.
+instead of guessing, writes nothing, does not fetch, and ends within 60 s. Uncommitted work is checked with
+`git status` and committed; no helper reads the diff before the review. A step that starts a review also has
+`cstack:claude-checker` run the piece's proof commands beside it, unless it is a small fix. A finished review
+nobody recorded is told before the soldier's later work: its Critical and Required findings go to the
+soldier at once, word for word, to run each `Repro:` and fix what it shows (after two recorded rounds:
+rebuild that part or cut it), and the checker runs only the disputed Repros and those on money, sign-in or
+data loss before the record.
 
 A soldier's folder is `${WARCAMP_HOME:-~/.warcamp}/<project>/<name>/` (`<project>` is the repo
 folder's name): `agent.md` (required), `lessons.md`, and `rank`. `WARCAMP_HOME` also holds the
