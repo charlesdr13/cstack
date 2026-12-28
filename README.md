@@ -682,7 +682,7 @@ off and no force, and opens the PR (or keeps the open one). Every try is logged 
 A new repo has no default branch to review against, so its first commit goes up with:
 
 ```bash
-warcamp push <dir> --first
+warcamp push <dir> --first [--false-alarm <fingerprint>]...
 ```
 
 No review and no PR. It uploads HEAD as the default branch of an empty, private GitHub repo (no `--title` or
@@ -691,8 +691,9 @@ GitHub address, anything under `.github/workflows`, a missing or broken gitleaks
 or commit message. The scan and the push run from a clean temporary repo that borrows the objects, so no
 setting of the real one can hide a file or redirect the push. gitleaks runs with its default rules (they skip
 lock files, images and archives): the repo's config and `gitleaks:allow` comments do not count. A proven false
-alarm is cleared by its exact fingerprint in a committed `.gitleaksignore`. Later pushes go through the review
-as above.
+alarm is cleared by its exact fingerprint: `--false-alarm <fingerprint>` (repeatable), or an entry in a committed
+`.gitleaksignore`. A `--false-alarm` the scan does not report is refused, a finding in a commit message cannot
+be cleared, and what was cleared is printed and logged. Later pushes go through the review as above.
 
 A ship can have one lasting inspector (`warcamp inspector <project> "<name>"`, 1 to 60 printable
 characters, one per ship). It never builds and has no account or rank. When the folder under claude review
