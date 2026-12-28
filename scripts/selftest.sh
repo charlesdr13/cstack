@@ -10813,5 +10813,120 @@ cb_yes 'warcamp sweep --dry-run'
 cb_w block proj off >/dev/null; cb_silent "passes with the block off: warcamp sweep" cap Bash "$(cb_cmd 'warcamp sweep')"
 sw_out="$(bash "$WCS" help 2>&1)"; [[ "$sw_out" == *"sweep [--dry-run]"* ]] && grep -q 'warcamp sweep \[--dry-run\]' "$(dirname "$WCS")/../README.md"; sw_t "help and the README name it" $?
 
+# --- warcamp inspector (in_, R1-R7): temp WARCAMP_HOME, claude review box only, no network -------------
+in_root="$(cd "$(dirname "$0")/.." && pwd)"; IN="$BOX/in_"; in_wh="$IN/wh"; in_app="$IN/app"; in_api="$IN/api"
+mkdir -p "$in_wh" "$IN/tmp" "$IN/stub" "$IN/sleep" "$IN/nopy"
+for d in app api solo twin/app; do
+  env -u GIT_DIR git init -q -b main "$IN/$d"; env -u GIT_DIR git -C "$IN/$d" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null commit -q --allow-empty -m base
+  printf '.charles/\n' >> "$IN/$d/.git/info/exclude"; printf 'x\n' > "$IN/$d/change.txt"
+done
+printf 'plan\n' > "$IN/plan.md"
+env -u GIT_DIR git -C "$in_app" worktree add -q -b side "$IN/linked"; mkdir -p "$IN/linked/deep"; printf 'y\n' > "$IN/linked/deep/change.txt"
+in_w() { WARCAMP_HOME="$in_wh" bash "$in_root/scripts/warcamp.sh" "$@" 2>&1; }
+in_t() { if [ "$2" -eq 0 ]; then echo "  PASS  inspector: $1"; pass=$((pass+1)); else echo "  FAIL  inspector: $1: ${in_out:-}"; fail=$((fail+1)); fi; }
+in_is() { local rc="$1" want="$2"; shift 2; in_out="$(in_w inspector "$@")"; [ $? -eq "$rc" ] && [ "$in_out" = "$want" ]; }
+in_snap() { { find "$in_wh" -printf '%p %y\n' | sort; find "$in_wh" -type f -exec cat {} + ; } | sha256sum; }
+in_no() { # in_no LABEL TEXT args...: one REFUSED line with TEXT, exit 1, nothing written
+  local l="$1" x="$2" before rc; shift 2; before="$(in_snap)"; in_out="$(in_w inspector "$@")"; rc=$?
+  [ "$rc" -eq 1 ] && [[ "$in_out" == "REFUSED: "*"$x"* && "$in_out" != *$'\n'* ]] && [ "$(in_snap)" = "$before" ]; in_t "refuses $l" $?
+}
+
+# R1
+in_w ship fleet "$in_app" "$in_api" >/dev/null; in_w ship lone "$IN/solo" >/dev/null
+in_is 0 none app; in_t "none yet" $?
+in_no "a project with no folder" "nope" nope "Ida Quill"
+in_no "a path for a project" "app/.." app/.. "Ida Quill"
+in_no "an empty name" name app ""
+in_no "a blank name" name app "   "
+in_no "61 characters" name app "$(printf 'a%.0s' {1..61})"
+in_no "a name that is not printable" name app $'Ida\eQuill'
+in_w inspector app "Ida Quill" >/dev/null && [ "$(cat "$in_wh/app/inspector")" = "Ida Quill" ] && in_is 0 "Ida Quill" app && in_is 0 "Ida Quill" api; in_t "set, shown by each repo of the ship" $?
+in_no "a second one on the ship, naming the repo" "app" api "Bo Fenn"
+in_is 0 none solo; in_t "another ship has none" $?
+in_w inspector app "Ida Q" >/dev/null && in_is 0 "Ida Q" app; in_t "the own project's name can be replaced" $?
+in_w inspector app off >/dev/null && [ ! -e "$in_wh/app/inspector" ] && in_is 0 none api && in_w inspector app off >/dev/null; in_t "off removes it, twice is fine" $?
+in_w inspector api "$(printf 'b%.0s' {1..60})" >/dev/null && in_is 0 "$(printf 'b%.0s' {1..60})" app; in_t "60 characters fit, and a mate's counts" $?
+in_w inspector app off >/dev/null; in_is 0 "$(printf 'b%.0s' {1..60})" app; in_t "off leaves a mate's file" $?
+in_w inspector api off >/dev/null; in_w inspector app "Ida Quill" >/dev/null
+
+# R2, R3: the review
+in_run() { # in_run DIR -> in_out, in_rc, in_box, in_id
+  in_out="$(env PATH="${in_path:-$PATH}" TMPDIR="$IN/tmp" WARCAMP_HOME="$in_wh" CHARLES_STATE_DIR="$IN/state" \
+    bash "$in_root/scripts/codex-run.sh" --lane review --engine claude --dir "$1" --plan "$IN/plan.md" "check it" 2>&1)"; in_rc=$?
+  in_box="$(sed -n 's/^charles-box: //p' <<<"$in_out")"; in_id="$(sed -n 's/^charles-run: //p' <<<"$in_out")"
+}
+in_start() { jq -cR --arg r "$in_id" 'fromjson? | select(.run == $r and .event == "start")' "$1/.charles/dispatches.jsonl"; }
+in_heads() { sed -n 's/^\(charles-[a-z]*\):.*/\1/p' <<<"$in_out" | tr '\n' ' '; }
+in_plain() { # the review as it was before there were inspectors
+  [ "$in_rc" -eq 0 ] && [ "$(ls -A "$in_box" | tr '\n' ' ')" = ".charles-review-box changes.diff plan.md " ] \
+    && [ "$(in_heads)" = "charles-run charles-dir charles-box " ] && in_start "$in_app" | jq -se 'length == 1 and (.[0] | has("inspector") | not)' >/dev/null
+}
+mkdir -p "$in_wh/app/ada" "$in_wh/api/bo"; printf 'Field: x\n' > "$in_wh/app/ada/agent.md"; printf 'Field: y\n' > "$in_wh/api/bo/agent.md"
+in_rec() { jq -nc --arg r "$1" --arg at "$2" --arg w "$3" '{run:$r,at:$at,state:"done",wrong:$w}'; }
+in_run "$in_app"; [ "$in_rc" -eq 0 ] && [ ! -e "$in_box/past.md" ] && [ "$(sed -n 's/^charles-inspector: //p' <<<"$in_out")" = "Ida Quill" ]; in_t "no past line: the header, no past.md" $?
+{ for i in 01 02 03 04 05 06 07; do in_rec "a$i" "2026-01-${i}T00:00:00Z" "made-up slip $i"; done
+  echo 'not json'; echo '[1]'; printf '{"run":"nul","at":"2026-01-30T00:00:00Z","state":"done","wrong":null}\n'
+  in_rec dup 2026-01-20T00:00:00Z "made-up slip 09"; in_rec ctl 2026-01-21T00:00:00Z $'tab\there\e'; } > "$in_wh/app/ada/reflections.jsonl"
+{ for i in 08 09 10 11 12 13 14; do in_rec "b$i" "2026-01-${i}T00:00:00Z" "made-up slip $i"; done
+  in_rec long 2026-01-22T00:00:00Z "$(printf 'z%.0s' {1..120})"; } > "$in_wh/api/bo/reflections.jsonl"
+in_want="$(printf -- '- %s\n' "$(printf 'z%.0s' {1..90})" 'tab here' 'made-up slip 09' 'made-up slip 14' 'made-up slip 13' 'made-up slip 12' 'made-up slip 11' 'made-up slip 10' 'made-up slip 08' 'made-up slip 07' 'made-up slip 06' 'made-up slip 05')"
+in_run "$in_app"; [ "$(cat "$in_box/past.md")" = "$in_want" ]; in_t "past.md: newest 12 different lines of the whole ship, cleaned" $?
+[ "$(in_heads)" = "charles-run charles-dir charles-box charles-inspector " ]; in_t "one more header line" $?
+in_start "$in_app" | jq -se '.[0].inspector == "Ida Quill"' >/dev/null; in_t "the start event names it" $?
+jq -nc --arg p "$(sed -n '/^PROMPT:$/,$p' <<<"$in_out" | sed 1d)" '{tool_name:"Agent",tool_input:{subagent_type:"cstack:claude-reviewer",prompt:$p}}' \
+  | TMPDIR="$IN/tmp" bash "$in_root/hooks/claude-lane-receipt.sh"
+jq -se --arg r "$in_id" 'map(select(.run == $r and .event == "end")) | length == 1 and .[0].inspector == "Ida Quill"' "$in_app/.charles/dispatches.jsonl" >/dev/null && [ ! -e "$in_box" ]; in_t "the receipt hook's end event carries it" $?
+in_run "$IN/linked/deep"; [ "$(cat "$in_box/past.md")" = "$in_want" ] && [[ "$in_out" == *$'\ncharles-inspector: Ida Quill\n'* ]]; in_t "a linked worktree counts as its project" $?
+touch "$IN/linked/.charles.toml"
+jq -nc --arg d "$IN/linked" --arg p "charles-dir: $IN/linked
+charles-plan: $IN/plan.md
+
+check it" '{tool_name:"Agent",cwd:$d,tool_input:{subagent_type:"cstack:claude-reviewer",prompt:$p}}' > "$IN/hook.json"
+in_out="$(env TMPDIR="$IN/tmp" WARCAMP_HOME="$in_wh" CHARLES_STATE_DIR="$IN/state" CHARLES_ENGINE=claude bash "$in_root/hooks/claude-lane-dispatch.sh" < "$IN/hook.json" | jq -r '.hookSpecificOutput.updatedInput.prompt')"
+[[ "$in_out" == *$'\ncharles-inspector: Ida Quill\n'* ]]; in_t "the dispatch hook's rewritten prompt keeps the header" $?
+rm "$IN/linked/.charles.toml"
+in_run "$IN/twin/app"; [ "$in_rc" -eq 0 ] && [ ! -e "$in_box/past.md" ] && [[ "$in_out" != *charles-inspector* ]]; in_t "another repo with the same folder name gets nothing" $?
+# other lanes and engines
+in_out="$(env WARCAMP_HOME="$in_wh" CHARLES_STATE_DIR="$IN/state" bash "$in_root/scripts/codex-run.sh" --lane explore --engine claude --dir "$in_app" look 2>&1)"; in_id="$(sed -n 's/^charles-run: //p' <<<"$in_out")"
+in_start "$in_app" | jq -se 'length == 1 and (.[0] | has("inspector") | not)' >/dev/null && [[ "$in_out" != *charles-inspector* ]]; in_t "an explore lane gets no inspector" $?
+printf '#!/usr/bin/env bash\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && echo ok > "$2"; [ "$1" = -C ] && ls "$2" > "%s"; shift; done\n' "$IN/codex-box" > "$IN/stub/codex"; chmod +x "$IN/stub/codex"
+env PATH="$IN/stub:$PATH" TMPDIR="$IN/tmp" WARCAMP_HOME="$in_wh" CHARLES_STATE_DIR="$IN/state" bash "$in_root/scripts/codex-run.sh" --lane review --engine terra --dir "$in_app" --plan "$IN/plan.md" t >/dev/null 2>&1
+[ "$(tr '\n' ' ' < "$IN/codex-box")" = "changes.diff plan.md " ] && ! tail -2 "$in_app/.charles/dispatches.jsonl" | grep -q inspector; in_t "a codex review gets neither past.md nor the field" $?
+
+# R4
+in_show() { in_out="$(in_w show fleet --json)"; }
+in_run "$IN/linked/deep"; in_show
+jq -e '.projects[] | select(.project == "app") | .reviewing | any(.branch != null and .inspector == "Ida Quill")' <<<"$in_out" >/dev/null; in_t "show --json: a real review of a linked worktree is listed" $?
+in_ts() { date -u -d "$1" +%Y-%m-%dT%H:%M:%SZ; }
+in_ev() { jq -nc --arg e "$1" --arg l "$2" --arg r "$3" --arg ts "$(in_ts "$4")" '{event:$e,lane:$l,run:$r,ts:$ts} + (if $e == "start" then {branch:("br-" + $r),flow_run_id:("flow-" + $r),inspector:"Ida Quill"} else {} end)'; }
+{ echo 'broken'; echo '[]'; in_ev start review live '1 hour ago'; in_ev start review old '121 minutes ago'; in_ev start review over '1 minute ago'; in_ev end review over now
+  in_ev start implement work now; printf '{"event":"start","lane":"review","run":"bare","ts":"%s"}\n' "$(in_ts now)"; } > "$in_app/.charles/dispatches.jsonl"
+in_show; jq -e '.problems == [] and (.projects | map(.inspector) == ["Ida Quill","Ida Quill"])
+  and (.projects[] | select(.project == "app") | .reviewing | length == 2
+       and (.[0] | .branch == "br-live" and .run == "flow-live" and .inspector == "Ida Quill" and (.at | type == "string"))
+       and (.[1] | .branch == null and .run == null and .inspector == null and (.at | type == "string")))
+  and (.projects[] | select(.project == "api") | has("reviewing") | not)' <<<"$in_out" >/dev/null; in_t "show --json: inspector and the running reviews only" $?
+in_out="$(in_w show fleet)"; [ "$(grep -c '^[a-z].*inspector Ida Quill' <<<"$in_out")" -eq 2 ]; in_t "show names it on each project's line" $?
+: > "$in_app/.charles/dispatches.jsonl"; in_w inspector app off >/dev/null; in_show
+jq -e '.projects | length == 2 and all(.[]; (has("inspector") or has("reviewing")) | not)' <<<"$in_out" >/dev/null; in_t "show: both keys left out when empty" $?
+
+# R6
+in_run "$in_app"; in_plain; in_t "no inspector set: box, prompt and events as before" $?
+in_w inspector app "Ida Quill" >/dev/null
+printf '#!/usr/bin/env bash\nexit 127\n' > "$IN/nopy/python3"; printf '#!/usr/bin/env bash\nsleep 40\n' > "$IN/sleep/python3"; chmod +x "$IN/nopy/python3" "$IN/sleep/python3"
+in_path="$IN/nopy:$PATH"; in_run "$in_app"; in_plain; in_t "python missing: a normal review" $?
+in_path="$IN/sleep:$PATH"; in_t0=$SECONDS; in_run "$in_app"; in_plain && [ $((SECONDS - in_t0)) -le 20 ]; in_t "over 10 seconds: a normal review, not late" $?
+unset in_path
+rm "$in_wh/app/ada/reflections.jsonl"; mkdir "$in_wh/app/ada/reflections.jsonl"
+in_run "$in_app"; in_plain; in_t "an unreadable record: a normal review" $?
+rmdir "$in_wh/app/ada/reflections.jsonl"; printf '{"run":\n\377\n' > "$in_wh/app/ada/reflections.jsonl"; : > "$in_wh/api/bo/reflections.jsonl"
+in_run "$in_app"; [ "$in_rc" -eq 0 ] && [ ! -e "$in_box/past.md" ]; in_t "broken JSON: the review runs, no past.md" $?
+
+# R5, R7
+grep -q 'past\.md' "$in_root/agents/claude-reviewer.md" && grep -qi 'every case' "$in_root/agents/claude-reviewer.md"; in_t "the reviewer is told about past.md" $?
+grep -q 'warcamp inspector <project>' "$in_root/README.md" && grep -q 'past\.md' "$in_root/README.md" && grep -q '^#   warcamp .*inspector' "$in_root/scripts/warcamp.sh" \
+  && [[ "$(bash "$in_root/scripts/warcamp.sh" help 2>&1)" == *'inspector <project>'* ]]; in_t "the README, the header and the usage line name it" $?
+jq -e '.version == "3.23.0"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.23.0" and .plugins[0].version == "3.23.0"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.23.0" $?
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """warcamp-roster.py show [<project>] [--json] | rank <project>/<soldier> <rank> --reason T
    | recruit <repo dir> <name> --agent-file F [--rank R]
-   | page <project> [--file F] | ship <name> <repo dir>...     (run as `warcamp ...`)
+   | page <project> [--file F] | ship <name> <repo dir>...
+   | inspector <project> [<name>|off]     (run as `warcamp ...`)
 
 Points are worked out from each project's records on every `show` and never stored.
 """
@@ -155,6 +156,15 @@ def mates(project):
     return [(n, maybe(record).strip() or record) for n, record in records]  # no folder: name the empty record
 
 
+def inspector_of(project):
+    """The ship's inspector: the project's own file, else a mate's; "" when there is none."""
+    for name in [project] + [n for n, _ in mates(project)]:
+        found = printable(maybe(os.path.join(HOME, name, "inspector")), 60)
+        if found:
+            return found
+    return ""
+
+
 # ---- records ---------------------------------------------------------------------------------------
 
 def parse_run(md):
@@ -209,8 +219,8 @@ def merges(repo):
     return landed, reverted
 
 
-def missions_of(repo):
-    """[(soldier names, mission)] for every run whose review was the first to grade a soldier's turn."""
+def records_of(repo):
+    """The dispatch log's records; a broken line is skipped."""
     records = []
     try:
         with open(os.path.join(repo, ".charles", "dispatches.jsonl"), encoding="utf-8", errors="replace") as log:
@@ -223,6 +233,24 @@ def missions_of(repo):
                     records.append(record)
     except FileNotFoundError:
         return []
+    return records
+
+
+def reviewing(repo):
+    """Reviews that started at most 2 hours ago and have not ended."""
+    records = records_of(repo)
+    ended = {text(r, "run") for r in records if text(r, "event") == "end" and text(r, "lane") == "review"}
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 7200))
+    return [{"branch": printable(r.get("branch"), 200) or None, "run": printable(r.get("flow_run_id"), 200) or None,
+             "at": r["ts"], "inspector": printable(r.get("inspector"), 60) or None}
+            for r in records if text(r, "event") == "start" and text(r, "lane") == "review"
+            and text(r, "run") not in ended and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", text(r, "ts"))
+            and r["ts"] >= since]
+
+
+def missions_of(repo):
+    """[(soldier names, mission)] for every run whose review was the first to grade a soldier's turn."""
+    records = records_of(repo)
     turns, graded, greens, pushes, reviews, ended = {}, {}, {}, [], {}, {}
     for r in records:
         event, lane, folder = text(r, "event"), text(r, "lane"), text(r, "dir")
@@ -326,14 +354,20 @@ def collect(only):
         except OSError as e:
             problems.append("%s: %s" % (project, e.strerror))
             continue
-        if not soldiers and not blocked and not vice and not ship:
+        try:
+            inspector = inspector_of(project)
+        except OSError as e:
+            inspector = ""
+            problems.append("%s: %s" % (project, e.strerror))
+        if not soldiers and not blocked and not vice and not ship and not inspector:
             continue
-        path, missions = None, []
+        path, missions, running = None, [], []
         try:
             path = maybe(os.path.join(base, "path")).strip() or None
             if path:
                 if not os.path.isdir(path):
                     raise OSError("no folder at %s" % path)
+                running = reviewing(path)
                 missions = missions_of(path)
         except Exception as e:  # one bad project must not hide the others
             problems.append("%s: cannot read its records (%s)" % (project, e))
@@ -344,6 +378,10 @@ def collect(only):
             entry["vice_admiral"] = True
         if ship:
             entry["ship"] = ship
+        if inspector:
+            entry["inspector"] = inspector
+        if running:
+            entry["reviewing"] = running
         for name in soldiers:
             folder = os.path.join(base, name)
             try:
@@ -375,7 +413,8 @@ def show(args):
         lines.append("%s (%s)%s" % (p["project"], p["path"] or "no path",
                                     "  captain block on" if p.get("captain_block") else "")
                      + ("  vice admiral on" if p.get("vice_admiral") else "")
-                     + ("  ship " + p["ship"] if p.get("ship") else ""))
+                     + ("  ship " + p["ship"] if p.get("ship") else "")
+                     + ("  inspector " + p["inspector"] if p.get("inspector") else ""))
         for s in p["soldiers"]:
             lines.append("  %s  %s  %d points%s  %s" % (s["name"], SEA[RANKS.index(s["rank"])], s["points"],
                          "  ready for " + SEA[RANKS.index(s["ready_for"])] if s["ready_for"] else "", s["field"] or ""))
@@ -633,6 +672,60 @@ def ship(args):
     return 1
 
 
+# ---- inspector ---------------------------------------------------------------------------------------
+
+def appoint(project, name):
+    """`inspector <project> [<name>|off]`: print, set or remove."""
+    if project.startswith(".") or "/" in project or not project or not os.path.isdir(os.path.join(HOME, project)):
+        raise Refused("unknown project %s" % project)
+    path = os.path.join(HOME, project, "inspector")
+    if name is None:
+        print(inspector_of(project) or "none")
+    elif name == "off":
+        if os.path.lexists(path):
+            os.unlink(path)
+    else:
+        if not name.strip() or len(name) > 60 or not name.isprintable():
+            raise Refused("bad inspector name: 1 to 60 printable characters")
+        for other, _ in mates(project):
+            if maybe(os.path.join(HOME, other, "inspector")).strip():
+                raise Refused("%s of this ship already has an inspector" % other)
+        replace(path, (name.strip() + "\n").encode(), 0o644)
+
+
+def inspector(args):
+    try:
+        appoint(args.project, args.name)
+        return 0
+    except Refused as e:
+        print("REFUSED: %s" % printable(str(e), 4000))
+    except OSError as e:
+        print("FAILED: %s: %s" % (e.strerror, e.filename))
+    return 1
+
+
+def inspect(_args):
+    """For codex-run.sh: the inspector of the current folder's ship, then the crews' newest past mistakes."""
+    # by main checkout, not by where the folder lies: a linked worktree counts, a namesake repo does not
+    trees = git(".", "worktree", "list", "--porcelain")
+    if not trees:
+        return 0
+    main = trees.split("\n", 1)[0].removeprefix("worktree ")
+    project = os.path.basename(main)
+    known = maybe(os.path.join(HOME, project, "path")).strip()
+    name = known and os.path.realpath(known) == os.path.realpath(main) and inspector_of(project)
+    if not name:
+        return 0
+    records = []
+    for repo in [project] + [n for n, _ in mates(project)]:
+        for soldier in soldiers_of(repo):
+            records += reversed(list(journal(os.path.join(HOME, repo, soldier)).values()))
+    records.sort(key=lambda r: text(r, "at"), reverse=True)
+    wrong = list(dict.fromkeys(w for w in (printable(r.get("wrong"), 90) for r in records) if w))[:12]
+    print("\n".join([name] + ["- " + w for w in wrong]))
+    return 0
+
+
 # ---- page --------------------------------------------------------------------------------------------
 
 def page_text(project):
@@ -765,6 +858,11 @@ def main():
     p.set_defaults(run=page)
     sub.add_parser("here").set_defaults(run=here)
     sub.add_parser("mates").set_defaults(run=mates_cmd)
+    sub.add_parser("inspect").set_defaults(run=inspect)
+    p = sub.add_parser("inspector")
+    p.add_argument("project")
+    p.add_argument("name", nargs="?")
+    p.set_defaults(run=inspector)
     p = sub.add_parser("ship")
     p.add_argument("name")
     p.add_argument("repos", nargs="*")
