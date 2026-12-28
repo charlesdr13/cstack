@@ -9078,7 +9078,6 @@ printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; wn_next
 [ "$wc_rc" -eq 0 ] && [ "$wc_out" = "Rules $wn_ver $wn_sha"$'\n'"no open pieces" ]; wc_t "next: merged and closed is no piece" $?
 
 # R1: its commits went in through another branch's pull request
-wn_new otherpr; wn_pr MERGED "$(wc_head)"; mv "$W/prs" "$W/found"
 wn_rest() { # wn_rest STATE HEAD [MERGE-SHA]: the REST reply for HEAD's commit; "merged" is closed with merged_at
   jq -nc --arg s "$1" --arg h "$2" --arg m "${3:-}" '[{number:7,state:(if $s == "open" then "open" else "closed" end),merged_at:(if $s == "merged" then "2026-01-01T00:00:00Z" else null end),merge_commit_sha:$m,head:{sha:$h}}]' > "$W/pulls"
 }
@@ -9086,6 +9085,12 @@ wn_new otherpr; wn_rest merged "$(sl_git -C "$W/wt" rev-parse HEAD~1)" "$(sl_git
 wn_has "merged through another branch's pull request is merged" "merged (#7), run still open"
 grep -qxF "api repos/{owner}/{repo}/commits/$(wc_head)/pulls" "$W/gh.log"; wc_t "next: asked by HEAD" $?
 wn_new direct; wn_pr MERGED "$(wc_head)"; wn_next; ! grep -q '^api ' "$W/gh.log"; wc_t "next: found by the branch, nothing more is asked" $?
+wn_new head; wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED SUCCESS)]"; wn_next; ! grep -q '^api ' "$W/gh.log"; wc_t "next: nor for an open pull request that ends at HEAD" $?
+# the branch was used again: its old pull request merged at HEAD, a newer open one holds HEAD too
+wn_new reuse; wn_pr MERGED "$(wc_head)"; sed 's/7/5/' "$W/prs" > "$W/old"; wn_pr OPEN aaaa "[$(wn_check build COMPLETED SUCCESS)]"
+jq -sc add "$W/prs" "$W/old" > "$W/both"; mv "$W/both" "$W/prs"; wn_rest open aaaa
+wn_has "a newer open pull request that holds HEAD beats the merged one" "pull request #7 open"
+wn_rest closed aaaa; wn_has "and without HEAD the merged one stands" "merged (#5), run still open"
 
 # the one REST question by HEAD
 wn_new middle; wn_pr OPEN aaaa "[$(wn_check build COMPLETED SUCCESS)]"; wn_rest open aaaa
@@ -9156,7 +9161,7 @@ wn_next "$W/proj"; [ "$wc_out" = "$wn_a" ] && [[ "$wc_out" != *idle* ]]; wc_t "n
 [ "$(wn_snap)" = "$wn_before" ]; wc_t "next: writes nothing" $?
 wc_out="$(cd "$W/wt/src" && env PATH="$W/bin:$PATH" bash "$WCS" next 2>&1)"; wc_rc=$?; [ "$wc_out" = "$wn_a" ]; wc_t "next: with no argument, the current folder" $?
 wn_next "$BOX/plain"; [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"not a git repository"* ]]; wc_t "next: outside a repo says so" $?
-grep -q '^pr view 7 --json statusCheckRollup$' "$WC/gh-all" && grep -q '^api ' "$WC/gh-all" && ! grep -qE -- '--search|commits,|,commits|^pr list.*statusCheckRollup' "$WC/gh-all"; wc_t "next: no call asks for commits, searches, or lists the checks" $?
+grep -q '^pr view 7 --json statusCheckRollup$' "$WC/gh-all" && grep -q '^api ' "$WC/gh-all" && ! grep -qE -- '--search|--json[ =]([a-zA-Z,]*,)?commits(,|$| )|^pr list.*statusCheckRollup' "$WC/gh-all"; wc_t "next: no call asks for commits, searches, or lists the checks" $?
 # the prose in front of each command goes, so the command itself is judged
 cb_passes "captain block passes every command warcamp next printed" < <(sed 's/^next: //; s/.*own tests: //; s/\(check it\|record\|then\): /; /g' "$WC/next-lines" | sort -u)
 

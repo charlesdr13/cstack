@@ -14,13 +14,13 @@ requests an hour, nearly unused, and `repos/{owner}/{repo}/commits/<sha>/pulls` 
 
 ## What must be true when done
 
-- [ ] **R1** `warcamp-next.sh` first asks `gh pr list --head <branch> --state all --limit 10 --json number,state,headRefOid` and no costlier field. When a merged or open pull request in it has HEAD as its `headRefOid`, nothing more is asked to find out whether HEAD is merged or covered.
-- [ ] **R2** Otherwise one REST call, `gh api repos/{owner}/{repo}/commits/<HEAD>/pulls` (run in the folder, so gh fills in the repo), replaces both the `commits` field and the `--search` call: a pull request with `merged_at` set means merged, and the open pull request from R1 found in the reply with state `open` holds HEAD. A pull request whose `merge_commit_sha` is HEAD does not count: HEAD is then the default branch as that merge left it (a fresh worktree), not work that was merged.
-- [ ] **R3** HTTP 422 with `No commit found` (GitHub does not have the commit) and HTTP 409 (empty repo) mean no pull request holds it. Any other failure, a timeout and an unreadable reply give today's `cannot read GitHub: ...` texts, and never `merged`.
-- [ ] **R4** The checks are asked only where they are used, for the open pull request that holds HEAD after every review step passed: `gh pr view <n> --json statusCheckRollup`, with the same timeout and the same three `cannot read GitHub` texts. They are read as today (names, StatusContext, pending, failed).
-- [ ] **R5** For the same facts, every state and next step `warcamp next` prints is word for word as before. The existing `next:` tests keep their expected texts; only the fake `gh` and the tests that name the old calls change.
-- [ ] **R6** New tests: HEAD as a middle commit of an open pull request is covered; a merged pull request whose `merge_commit_sha` is HEAD is not `merged`; an unknown commit (422) is `reviewed and not pushed`; another REST failure is `cannot read GitHub`; no call of `warcamp next` asks for `commits` or uses `--search`; the checks are not asked before the review steps passed.
-- [ ] **R7** Version 3.25.1 wherever 3.25.0 stands as the plugin's version. `README.md` changes only where a sentence becomes false.
+- [x] **R1** `warcamp-next.sh` first asks `gh pr list --head <branch> --state all --limit 10 --json number,state,headRefOid` and no costlier field. When a merged or open pull request in it has HEAD as its `headRefOid`, nothing more is asked to find out whether HEAD is merged or covered. One exception: a merged one at HEAD next to an open one that ends elsewhere (a branch used again) still takes the call in R2, because the open one may hold HEAD.
+- [x] **R2** Otherwise one REST call, `gh api repos/{owner}/{repo}/commits/<HEAD>/pulls` (run in the folder, so gh fills in the repo), replaces both the `commits` field and the `--search` call: a pull request with `merged_at` set means merged, and the open pull request from R1 found in the reply with state `open` holds HEAD. A pull request whose `merge_commit_sha` is HEAD does not count: HEAD is then the default branch as that merge left it (a fresh worktree), not work that was merged.
+- [x] **R3** HTTP 422 with `No commit found` (GitHub does not have the commit) and HTTP 409 (empty repo) mean no pull request holds it. Any other failure, a timeout and an unreadable reply give today's `cannot read GitHub: ...` texts, and never `merged`.
+- [x] **R4** The checks are asked only where they are used, for the open pull request that holds HEAD after every review step passed: `gh pr view <n> --json statusCheckRollup`, with the same timeout and the same three `cannot read GitHub` texts. They are read as today (names, StatusContext, pending, failed).
+- [x] **R5** For the same facts, every state and next step `warcamp next` prints is word for word as before. The existing `next:` tests keep their expected texts; only the fake `gh` and the tests that name the old calls change.
+- [x] **R6** New tests: HEAD as a middle commit of an open pull request is covered; a merged pull request whose `merge_commit_sha` is HEAD is not `merged`; an unknown commit (422) is `reviewed and not pushed`; another REST failure is `cannot read GitHub`; no call of `warcamp next` asks for `commits` or uses `--search`; the checks are not asked before the review steps passed.
+- [x] **R7** Version 3.25.1 wherever 3.25.0 stands as the plugin's version. `README.md` changes only where a sentence becomes false.
 
 ## Files
 
@@ -37,3 +37,19 @@ requests an hour, nearly unused, and `repos/{owner}/{repo}/commits/<sha>/pulls` 
 Live: the points one `warcamp next` over a real ship uses, before and after, and the same output.
 
 Grill waived: one script that only reads, seven requirements.
+
+## Sign-off
+
+review: 1 proven, 1 dropped (fixed)
+
+self-test: 1967 passed, 0 failed; doctor: 20 ok, 0 failing
+
+measured with GitHub's own `rateLimit.cost`: old list 10, old search 10, new list 1, checks 1. One pass over five projects: 70 points before, 6 after.
+
+- [x] **R1** `warcamp-next.sh` first asks `gh pr list --head <branch> --state all --limit 10 --json number,state,headRefOid` and no costlier field. When a merged or open pull request in it has HEAD as its `headRefOid`, nothing more is asked to find out whether HEAD is merged or covered. One exception: a merged one at HEAD next to an open one that ends elsewhere (a branch used again) still takes the call in R2, because the open one may hold HEAD. — test "found by the branch, nothing more is asked", "nor for an open pull request that ends at HEAD", "a newer open pull request that holds HEAD beats the merged one".
+- [x] **R2** Otherwise one REST call, `gh api repos/{owner}/{repo}/commits/<HEAD>/pulls` (run in the folder, so gh fills in the repo), replaces both the `commits` field and the `--search` call: a pull request with `merged_at` set means merged, and the open pull request from R1 found in the reply with state `open` holds HEAD. A pull request whose `merge_commit_sha` is HEAD does not count: HEAD is then the default branch as that merge left it (a fresh worktree), not work that was merged. — tests "asked by HEAD", "a middle commit of an open pull request is covered", "the squash commit a merge left is not merged work"; the replies checked against live GitHub.
+- [x] **R3** HTTP 422 with `No commit found` (GitHub does not have the commit) and HTTP 409 (empty repo) mean no pull request holds it. Any other failure, a timeout and an unreadable reply give today's `cannot read GitHub: ...` texts, and never `merged`. — tests "a commit GitHub does not have is not pushed", "nor is one in an empty repo", "a failed question by HEAD says so", "an unreadable reply by HEAD", "a hung question by HEAD times out".
+- [x] **R4** The checks are asked only where they are used, for the open pull request that holds HEAD after every review step passed: `gh pr view <n> --json statusCheckRollup`, with the same timeout and the same three `cannot read GitHub` texts. They are read as today (names, StatusContext, pending, failed). — the final test on every call made: checks only by `pr view`, never in the list.
+- [x] **R5** For the same facts, every state and next step `warcamp next` prints is word for word as before. The existing `next:` tests keep their expected texts; only the fake `gh` and the tests that name the old calls change. — the existing `next:` tests keep their texts; old and new version side by side on five real projects gave the same words on all five.
+- [x] **R6** New tests: HEAD as a middle commit of an open pull request is covered; a merged pull request whose `merge_commit_sha` is HEAD is not `merged`; an unknown commit (422) is `reviewed and not pushed`; another REST failure is `cannot read GitHub`; no call of `warcamp next` asks for `commits` or uses `--search`; the checks are not asked before the review steps passed. — all of them in `scripts/selftest.sh`, passing.
+- [x] **R7** Version 3.25.1 wherever 3.25.0 stands as the plugin's version. `README.md` changes only where a sentence becomes false. — version files and README read 3.25.1; doctor 20 ok.

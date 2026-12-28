@@ -151,15 +151,15 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
     | ([.[] | select(.state == "OPEN")] | first) as $o
     | @sh "merged=\([.[] | select(.state == "MERGED" and .headRefOid == $h)] | first | .number // "") open=\($o.number // "") covers=\(if $o.headRefOid == $h then 1 else "" end)"'
 
-  # else HEAD may be inside a pull request, this branch's or another's
-  if [ -z "$merged$covers" ]; then
+  # else HEAD may be inside a pull request: another branch's, or a newer open one on this branch used again
+  if [ -z "$covers" ] && { [ -z "$merged" ] || [ -n "$open" ]; }; then
     ask api "repos/{owner}/{repo}/commits/$HEAD/pulls"
     if [ "$rc" -ne 0 ]; then
       case "$(cat "$err")" in *"No commit found"*"(HTTP 422)"*|*"(HTTP 409)"*) reply='[]' ;; *) gh_failed ;; esac
     fi
     # merge_commit_sha = HEAD is the default branch as that merge left it (a fresh worktree), not merged work
-    parse --arg h "$HEAD" --arg o "$open" 'if type != "array" then error("not a list") else . end
-      | @sh "merged=\([.[] | select(.merged_at != null and .merge_commit_sha != $h)] | first | .number // "") covers=\(if any(.[]; .state == "open" and (.number | tostring) == $o) then 1 else "" end)"'
+    parse --arg h "$HEAD" --arg o "$open" --arg m "$merged" 'if type != "array" then error("not a list") else . end
+      | @sh "merged=\([.[] | select(.merged_at != null and .merge_commit_sha != $h)] | first | .number // $m) covers=\(if any(.[]; .state == "open" and (.number | tostring) == $o) then 1 else "" end)"'
   fi
 
   if [ -n "$merged" ] && [ -z "$covers" ]; then
