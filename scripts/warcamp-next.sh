@@ -134,35 +134,32 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
   # ---- GitHub ----
   [ -n "$DEF" ] || say "cannot tell the default branch: no origin/HEAD, origin/main or origin/master here"
   [ -n "$BRANCH" ] || say "HEAD is detached, so its pull request cannot be looked up" "git -C $q switch <branch>"
-  local prs rc pr merged="" open="" covers="" checks="" failed="" err="$TMP/gh.$BASHPID"
-  prs="$(cd "$W" && timeout -k 2 "$GH_TIMEOUT" gh pr list --head "$BRANCH" --state all --limit 10 \
-    --json number,state,headRefOid,commits,statusCheckRollup 2>"$err")"; rc=$?
-  [ "$rc" -ne 124 ] || say "cannot read GitHub: timed out after ${GH_TIMEOUT}s"
-  [ "$rc" -eq 0 ] || say "cannot read GitHub: $(head -n 1 "$err")"
-  # merged: a merged PR holds HEAD; open: the open PR, and whether it holds HEAD; checks read as ship.sh reads them
-  pr="$(jq -r --arg h "$HEAD" '
-    def holds: .headRefOid == $h or any(.commits[]?; .oid == $h);
-    def nm: ((.name // .context // "") | if . == "" then "?" else . end);
-    def res: if .__typename == "StatusContext"
-        then (if .state == "SUCCESS" then "pass" elif (.state == "PENDING" or .state == "EXPECTED") then "pending" else "fail" end)
-        else (if .status != "COMPLETED" then "pending" elif (.conclusion | IN("SUCCESS", "NEUTRAL", "SKIPPED")) then "pass" else "fail" end) end;
-    if type != "array" then error("not a list") else . end
-    | ([.[] | select(.state == "MERGED" and holds)] | first) as $m
-    | ([.[] | select(.state == "OPEN")] | first) as $o
-    | ($o.statusCheckRollup // []) as $c
-    | @sh "merged=\($m.number // "") open=\($o.number // "") covers=\(if $o != null and ($o | holds) then 1 else "" end) checks=\(if ($c | length) == 0 then "none" elif any($c[]; res == "fail") then "failed" elif any($c[]; res == "pending") then "running" else "passed" end) failed=\([$c[] | select(res == "fail") | nm] | join(", "))"
-    ' <<<"$prs" 2>/dev/null)" && [ -n "$pr" ] || say "cannot read GitHub: unreadable reply"
-  eval "$pr"
-
-  # its commits may have gone in through another branch's pull request
-  if [ -z "$merged" ]; then
-    prs="$(cd "$W" && timeout -k 2 "$GH_TIMEOUT" gh pr list --search "$HEAD" --state merged --limit 10 \
-      --json number,state,headRefOid,commits 2>"$err")"; rc=$?
+  local reply rc pr merged="" open="" covers="" checks="" failed="" err="$TMP/gh.$BASHPID"
+  ask() { # ask GH-ARGS...: sets reply and rc
+    reply="$(cd "$W" && timeout -k 2 "$GH_TIMEOUT" gh "$@" 2>"$err")"; rc=$?
     [ "$rc" -ne 124 ] || say "cannot read GitHub: timed out after ${GH_TIMEOUT}s"
-    [ "$rc" -eq 0 ] || say "cannot read GitHub: $(head -n 1 "$err")"
-    merged="$(jq -r --arg h "$HEAD" 'if type != "array" then error("not a list") else . end
-      | [.[] | select(.state == "MERGED" and (.headRefOid == $h or any(.commits[]?; .oid == $h)))] | first | .number // empty' \
-      <<<"$prs" 2>/dev/null)" || say "cannot read GitHub: unreadable reply"
+  }
+  gh_failed() { say "cannot read GitHub: $(head -n 1 "$err")"; }
+  parse() { # parse JQ-ARGS...: evals the assignments jq makes of the reply
+    pr="$(jq -r "$@" <<<"$reply" 2>/dev/null)" && [ -n "$pr" ] || say "cannot read GitHub: unreadable reply"
+    eval "$pr"
+  }
+  ask pr list --head "$BRANCH" --state all --limit 10 --json number,state,headRefOid
+  [ "$rc" -eq 0 ] || gh_failed
+  # merged: a merged PR ends at HEAD; open: the open PR; covers: it ends at HEAD
+  parse --arg h "$HEAD" 'if type != "array" then error("not a list") else . end
+    | ([.[] | select(.state == "OPEN")] | first) as $o
+    | @sh "merged=\([.[] | select(.state == "MERGED" and .headRefOid == $h)] | first | .number // "") open=\($o.number // "") covers=\(if $o.headRefOid == $h then 1 else "" end)"'
+
+  # else HEAD may be inside a pull request, this branch's or another's
+  if [ -z "$merged$covers" ]; then
+    ask api "repos/{owner}/{repo}/commits/$HEAD/pulls"
+    if [ "$rc" -ne 0 ]; then
+      case "$(cat "$err")" in *"No commit found"*"(HTTP 422)"*|*"(HTTP 409)"*) reply='[]' ;; *) gh_failed ;; esac
+    fi
+    # merge_commit_sha = HEAD is the default branch as that merge left it (a fresh worktree), not merged work
+    parse --arg h "$HEAD" --arg o "$open" 'if type != "array" then error("not a list") else . end
+      | @sh "merged=\([.[] | select(.merged_at != null and .merge_commit_sha != $h)] | first | .number // "") covers=\(if any(.[]; .state == "open" and (.number | tostring) == $o) then 1 else "" end)"'
   fi
 
   if [ -n "$merged" ] && [ -z "$covers" ]; then
@@ -209,6 +206,16 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
     [ "$DEAD" = 0 ] || say "reviewed and not pushed" "warcamp push refuses a folder with a lane that never ended: move the work to a new worktree and run"
     say "reviewed and not pushed${open:+ (#$open lacks the last commit)}" "warcamp push $q --title \"<title>\" --body-file <file>"
   fi
+  # checks, read as ship.sh reads them
+  ask pr view "$open" --json statusCheckRollup
+  [ "$rc" -eq 0 ] || gh_failed
+  parse 'def nm: ((.name // .context // "") | if . == "" then "?" else . end);
+    def res: if .__typename == "StatusContext"
+        then (if .state == "SUCCESS" then "pass" elif (.state == "PENDING" or .state == "EXPECTED") then "pending" else "fail" end)
+        else (if .status != "COMPLETED" then "pending" elif (.conclusion | IN("SUCCESS", "NEUTRAL", "SKIPPED")) then "pass" else "fail" end) end;
+    if type != "object" or (has("statusCheckRollup") | not) then error("no checks") else .statusCheckRollup // [] end
+    | . as $c | @sh "checks=\(if ($c | length) == 0 then "none" elif any($c[]; res == "fail") then "failed" elif any($c[]; res == "pending") then "running" else "passed" end) failed=\([$c[] | select(res == "fail") | nm] | join(", "))"'
+
   local ship lock lpid=""
   ship="bash $(printf %q "$SCRIPT_DIR")/ship.sh $(printf %q "$ROOT") $open --run $RUN --commander \"<why a revert puts everything back>\""
   [ "$CLOSED" = 0 ] || ship="bash $(printf %q "$SCRIPT_DIR")/run-state.sh reopen $(printf %q "$ROOT") --run $RUN, then $ship"

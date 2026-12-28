@@ -8956,8 +8956,19 @@ cat > "$WC/gh-next" <<'EOF2'
 st="$(dirname "$0")/.."; printf '%s\n' "$*" >> "$st/gh.log"
 [ ! -e "$st/gh-hang" ] || exec sleep 30
 [ ! -e "$st/gh-fail" ] || { echo "HTTP 502: bad gateway" >&2; exit 1; }
-[[ "$*" != *--search* ]] || { [ ! -e "$st/search-fail" ] || { printf 'HTTP 502: search down\n' >&2; exit 1; }; [ ! -e "$st/found" ] || exec cat "$st/found"; }
-cat "$st/prs" 2>/dev/null || echo '[]'
+case "$1 $2" in
+  "api "*) k=pulls ;;
+  "pr view") k=view ;;
+  *) k=list ;;
+esac
+[ ! -e "$st/$k-hang" ] || exec sleep 30
+[ ! -e "$st/$k-err" ] || { printf '{"message":"no"}\n'; cat "$st/$k-err" >&2; exit 1; }
+[ ! -e "$st/$k" ] || exec cat "$st/$k"
+case "$k" in
+  pulls) printf '[]\n' ;;
+  view) jq -c --argjson n "$3" 'first(.[] | select(.number == $n)) | {statusCheckRollup}' "$st/prs" ;;
+  list) jq -c 'map({number, state, headRefOid})' "$st/prs" 2>/dev/null || printf '[]\n' ;;
+esac
 EOF2
 wn_new() { # wn_new NAME: wc_new's repo, one commit, the plan bound in the run, a gh stub for `pr list`
   wc_new "wn-$1" sergeant; cp "$WC/gh-next" "$W/bin/gh"; chmod +x "$W/bin/gh"
@@ -8967,13 +8978,13 @@ wn_seen() { # as codex-run logs it: the commit each review started from, where a
   local f="$W/proj/.charles/dispatches.jsonl"
   jq -c --arg h "$(wc_head)" 'if .event == "start" and .lane == "review" then .head //= $h else . end' "$f" > "$W/seen" 2>/dev/null && ! cmp -s "$W/seen" "$f" && cat "$W/seen" > "$f"
 }
-wn_next() { wn_seen; wc_out="$(env WARCAMP_HOME="$W/wh" WARCAMP_GH_TIMEOUT=2 PATH="$W/bin:$PATH" bash "$WCS" next "${1-$W/wt}" 2>&1)"; wc_rc=$?; grep '^next: ' <<<"$wc_out" >> "$WC/next-lines"; }
+wn_next() { wn_seen; : > "$W/gh.log"; wc_out="$(env WARCAMP_HOME="$W/wh" WARCAMP_GH_TIMEOUT=2 PATH="$W/bin:$PATH" bash "$WCS" next "${1-$W/wt}" 2>&1)"; wc_rc=$?; grep '^next: ' <<<"$wc_out" >> "$WC/next-lines"; cat "$W/gh.log" >> "$WC/gh-all"; }
 wn_has() { # wn_has LABEL TEXT...: next succeeds and prints every TEXT
   local label="$1" t rc=0; shift; wn_next
   [ "$wc_rc" -eq 0 ] || rc=1; for t in "$@"; do [[ "$wc_out" == *"$t"* ]] || rc=1; done; wc_t "next: $label" "$rc"
 }
 wn_pr() { # wn_pr STATE HEAD [CHECKS]
-  jq -nc --arg s "$1" --arg h "$2" --argjson c "${3:-[]}" '[{number:7,state:$s,headRefOid:$h,commits:[{oid:$h}],statusCheckRollup:$c}]' > "$W/prs"
+  jq -nc --arg s "$1" --arg h "$2" --argjson c "${3:-[]}" '[{number:7,state:$s,headRefOid:$h,statusCheckRollup:$c}]' > "$W/prs"
 }
 wn_check() { jq -nc --arg n "$1" --arg s "$2" --arg c "${3:-}" '{__typename:"CheckRun",name:$n,status:$s,conclusion:$c}'; }
 wn_drop() { sed -i "$1" "$W/proj/.charles/dispatches.jsonl"; }
@@ -8995,7 +9006,7 @@ cb_passes() { # LABEL, one command per line on stdin
 }
 [ "$(wc -w < "$WN_ROOT/rules/commander.md")" -le 1647 ]; wc_t "the commander rules are at most 1647 words" $?
 cb_passes "captain block passes every command in the commander rules" < <(grep -o '`[^`]*`' "$WN_ROOT/rules/commander.md" | tr -d '`')
-: > "$WC/next-lines"
+: > "$WC/next-lines"; : > "$WC/gh-all"
 mkdir -p "$WC/golive"; cp "$WN_ROOT"/scripts/{warcamp.sh,run-common.sh} "$WC/golive/"
 printf '#!/usr/bin/env bash\nprintf "[%%s]" "$@"; exit 7\n' > "$WC/golive/warcamp-golive.sh"
 wc_out="$(bash "$WC/golive/warcamp.sh" golive /d --deploy 'a b' 2>&1)"; wc_rc=$?
@@ -9068,11 +9079,42 @@ printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; wn_next
 
 # R1: its commits went in through another branch's pull request
 wn_new otherpr; wn_pr MERGED "$(wc_head)"; mv "$W/prs" "$W/found"
+wn_rest() { # wn_rest STATE HEAD [MERGE-SHA]: the REST reply for HEAD's commit; "merged" is closed with merged_at
+  jq -nc --arg s "$1" --arg h "$2" --arg m "${3:-}" '[{number:7,state:(if $s == "open" then "open" else "closed" end),merged_at:(if $s == "merged" then "2026-01-01T00:00:00Z" else null end),merge_commit_sha:$m,head:{sha:$h}}]' > "$W/pulls"
+}
+wn_new otherpr; wn_rest merged "$(sl_git -C "$W/wt" rev-parse HEAD~1)" "$(sl_git -C "$W/wt" rev-parse HEAD~1)"
 wn_has "merged through another branch's pull request is merged" "merged (#7), run still open"
-grep -q -- "--search $(wc_head) --state merged" "$W/gh.log"; wc_t "next: asked by HEAD" $?
-touch "$W/search-fail"; wn_has "a failed question by HEAD calls nothing merged" "cannot read GitHub: HTTP 502: search down"
+grep -qxF "api repos/{owner}/{repo}/commits/$(wc_head)/pulls" "$W/gh.log"; wc_t "next: asked by HEAD" $?
+wn_new direct; wn_pr MERGED "$(wc_head)"; wn_next; ! grep -q '^api ' "$W/gh.log"; wc_t "next: found by the branch, nothing more is asked" $?
+
+# the one REST question by HEAD
+wn_new middle; wn_pr OPEN aaaa "[$(wn_check build COMPLETED SUCCESS)]"; wn_rest open aaaa
+wn_has "a middle commit of an open pull request is covered" "pull request #7 open, checks passed"
+wn_rest closed aaaa; wn_has "a closed pull request holds nothing" "reviewed and not pushed (#7 lacks the last commit)"
+wn_new fresh; wn_rest merged aaaa "$(wc_head)"; wn_has "the squash commit a merge left is not merged work" "reviewed and not pushed"
 [[ "$wc_out" != *"merged (#"* ]]; wc_t "next: and says no merge" $?
-wn_new direct; wn_pr MERGED "$(wc_head)"; wn_next; ! grep -q -- --search "$W/gh.log"; wc_t "next: found by the branch, nothing more is asked" $?
+wn_new unknown; printf 'gh: No commit found for SHA: %s (HTTP 422)\n' "$(wc_head)" > "$W/pulls-err"; wn_has "a commit GitHub does not have is not pushed" "reviewed and not pushed"
+printf 'gh: Git Repository is empty. (HTTP 409)\n' > "$W/pulls-err"; wn_has "nor is one in an empty repo" "reviewed and not pushed"
+for wn_e in 'gh: Server Error (HTTP 502)' 'gh: Validation Failed (HTTP 422)'; do
+  printf '%s\n' "$wn_e" > "$W/pulls-err"; wn_has "a failed question by HEAD says so: $wn_e" "cannot read GitHub: $wn_e"
+  [[ "$wc_out" != *"merged (#"* && "$wc_out" != *"not pushed"* ]]; wc_t "next: and guesses no state" $?
+done
+rm "$W/pulls-err"
+for wn_e in '' 'junk' '{}'; do
+  printf '%s' "$wn_e" > "$W/pulls"; wn_has "an unreadable reply by HEAD '$wn_e'" "cannot read GitHub: unreadable reply"
+done
+rm "$W/pulls"; touch "$W/pulls-hang"; wn_has "a hung question by HEAD times out" "cannot read GitHub: timed out after 2s"
+
+# the checks: only for the open pull request that holds HEAD, after the review steps
+wn_new early; wn_pr OPEN "$(wc_head)"; wn_drop '/"lane":"review"/d'; wn_has "an unreviewed piece with an open pull request" "never reviewed"
+! grep -q '^pr view' "$W/gh.log"; wc_t "next: the checks are not asked before the review" $?
+wn_new openfix; wn_pr OPEN "$(wc_head)"; sed -i 's/open: 0/open: 2/' "$W/proj/.charles/runs/r1/RUN.md"; wn_has "open findings with an open pull request" "findings open"
+! grep -q '^pr view' "$W/gh.log"; wc_t "next: nor while findings are open" $?
+wn_new view; wn_pr OPEN "$(wc_head)"; printf 'HTTP 502: view down\n' > "$W/view-err"; wn_has "a failed question for the checks says so" "cannot read GitHub: HTTP 502: view down"
+rm "$W/view-err"; for wn_e in '' 'junk' '[]' '{}'; do
+  printf '%s' "$wn_e" > "$W/view"; wn_has "unreadable checks '$wn_e'" "cannot read GitHub: unreadable reply"
+done
+rm "$W/view"; touch "$W/view-hang"; wn_has "hung checks time out" "cannot read GitHub: timed out after 2s"
 
 # the outcome `run-state.sh close` appends to the plan is not uncommitted work; any other edit is
 for wnc in "" "## Outcome"; do
@@ -9114,6 +9156,7 @@ wn_next "$W/proj"; [ "$wc_out" = "$wn_a" ] && [[ "$wc_out" != *idle* ]]; wc_t "n
 [ "$(wn_snap)" = "$wn_before" ]; wc_t "next: writes nothing" $?
 wc_out="$(cd "$W/wt/src" && env PATH="$W/bin:$PATH" bash "$WCS" next 2>&1)"; wc_rc=$?; [ "$wc_out" = "$wn_a" ]; wc_t "next: with no argument, the current folder" $?
 wn_next "$BOX/plain"; [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"not a git repository"* ]]; wc_t "next: outside a repo says so" $?
+grep -q '^pr view 7 --json statusCheckRollup$' "$WC/gh-all" && grep -q '^api ' "$WC/gh-all" && ! grep -qE -- '--search|commits,|,commits|^pr list.*statusCheckRollup' "$WC/gh-all"; wc_t "next: no call asks for commits, searches, or lists the checks" $?
 # the prose in front of each command goes, so the command itself is judged
 cb_passes "captain block passes every command warcamp next printed" < <(sed 's/^next: //; s/.*own tests: //; s/\(check it\|record\|then\): /; /g' "$WC/next-lines" | sort -u)
 
@@ -11096,7 +11139,7 @@ in_run "$in_app"; [ "$in_rc" -eq 0 ] && [ ! -e "$in_box/past.md" ]; in_t "broken
 grep -q 'past\.md' "$in_root/agents/claude-reviewer.md" && grep -qi 'every case' "$in_root/agents/claude-reviewer.md"; in_t "the reviewer is told about past.md" $?
 grep -q 'warcamp inspector <project>' "$in_root/README.md" && grep -q 'past\.md' "$in_root/README.md" && grep -q '^#   warcamp .*inspector' "$in_root/scripts/warcamp.sh" \
   && [[ "$(bash "$in_root/scripts/warcamp.sh" help 2>&1)" == *'inspector <project>'* ]]; in_t "the README, the header and the usage line name it" $?
-jq -e '.version == "3.25.0"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.25.0" and .plugins[0].version == "3.25.0"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.25.0" $?
+jq -e '.version == "3.25.1"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.25.1" and .plugins[0].version == "3.25.1"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.25.1" $?
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
