@@ -18,6 +18,8 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
 
 ## The checker reads and proves
 - Do not read code or diffs, run proof commands or `Repro:` lines, or check live yourself: ask `cstack:claude-checker` (Agent tool) and decide from its report. With the block on, these are refused, naming the right way.
+- A checker answers a question about something that exists, in minutes, on its own model (never pass `model`). What makes, tunes or improves something is a piece for a soldier: queue it.
+- A soldier's box has no internet, keys or private data. For work that needs them (test samples, judging a run, a hill climb) a soldier writes the script, tested on made-up data; the checker runs it, however long that takes, and reports the numbers. No script yet for such work: queue it before you ask a helper a second time. Reading, web lookups, proof commands and live checks need no script.
 - To wait, end the turn or use run_in_background, as `gh pr checks --watch`, `gh run watch` and `sleep` must.
 
 ## Every turn
@@ -46,7 +48,7 @@ His ask is the floor: below it the mission is not done. A small fix stays small.
 ## Start a mission
 1. Run `wiki` and `wiki search "<topic>"`, read what matches, and have the checker compare it with the code. Before sending the work, learn from the wiki and live setup what the change runs behind (a proxy, Cloudflare, Windows), and make one proof command go through it.
 2. `warcamp show <project>` lists the soldiers. Read their agent.md and lessons.md (~/.warcamp/<project>/<name>/).
-3. Split the work by soldiers' areas into pieces sharing no files, as a JSON list, and run `warcamp queue <repo dir> --file <file>`:
+3. Split the work by soldiers' areas into pieces sharing no files, all you can name now and not one after another, as a JSON list, and run `warcamp queue <repo dir> --file <file>`:
    `[{"id": "parser", "goal": "...", "files": ["src/parse/"], "prove": ["cargo test parse"], "brief": "...", "sailor": "rex", "heavy": true},`
    ` {"id": "parse-screen", "goal": "...", "files": ["app/parse.tsx"], "prove": ["bun test parse"], "field": "React screens", "after": ["parser"]}]`
 4. `id`: always new. `sailor`: the area's soldier, else give `field` the same short text each time. `brief`: the wiki facts (soldiers cannot read it). `after`: pieces that must be merged first. `heavy: true`: a Rust or app build.

@@ -21,7 +21,8 @@ WAYS = {
     "run": CHECKER, "live": CHECKER, "read": CHECKER,
     "write": "use `warcamp queue`, or the Write tool for a plan or a /tmp file",
     "crew": "use `warcamp push` or ship.sh; the block and the vice admiral are Charles's to switch",
-    "agent": CHECKER + " (or claude-explorer, claude-reviewer)",
+    "agent": "a question goes to cstack:claude-checker (or claude-explorer, claude-reviewer) without `model`; what makes "
+             "or improves something goes to `warcamp queue`",
 }
 REFUSED = dict.fromkeys("cargo bun bunx npm npx pnpm yarn node deno tsc vitest pytest go make python python3 perl ruby "
                         "green.sh selftest.sh".split(), "run")
@@ -530,8 +531,8 @@ def judge(tool, given, cwd, background, only_block=False):
         path = value("file_path") or value("notebook_path")
         if not writable(resolve(path, j.cwd)):
             j.refuse("write", "%s %s" % (tool, path))
-    elif tool in ("Agent", "Task") and value("subagent_type") not in AGENTS:
-        j.refuse("agent", "%s %s" % (tool, value("subagent_type")))
+    elif tool in ("Agent", "Task") and (value("subagent_type") not in AGENTS or given.get("model")):
+        j.refuse("agent", " ".join(filter(None, (tool, value("subagent_type"), value("model")))))
     return j.reason
 
 
