@@ -8600,6 +8600,7 @@ st="$(dirname "$0")/.."; printf '%s\n' "$*" >> "$st/gh.log"
 case "$1 $2" in
   "pr list") cat "$st/pr-existing" 2>/dev/null; exit 0 ;;
   "pr create") [ ! -e "$st/gh-fail" ] || exit 1; echo "https://example.invalid/o/r/pull/9" ;;
+  "api --hostname") [ "$4" = repos/o/r ] && cat "$st/api" 2>/dev/null || exit 1 ;;
   *) exit 9 ;;
 esac
 EOF2
@@ -8804,6 +8805,106 @@ wc_new deadelsewhere sergeant; wc_commit src/api.txt
 [ "$wc_rc" -eq 0 ]; wc_t "a new run in a new worktree gets past a lane that died on the same branch" $?
 wc_new timedout sergeant; wc_commit src/api.txt; wc_add start implement im2 r1 '{soldier:"rex"}'; wc_add end implement im2 r1 '{soldier:"rex",rc:124}'; wc_push
 [ "$wc_rc" -eq 0 ]; wc_t "a soldier lane that timed out changed nothing and does not block the push" $?
+
+# warcamp push --first (wf_): the first upload. github.com/o/r is a local bare repo by the global git config.
+WF_GL="$(command -v gitleaks || true)"
+mkdir -p "$WC/nogl"; (IFS=:; for d in $PATH; do ln -s "$d"/* "$WC/nogl/" 2>/dev/null; done); rm -f "$WC/nogl/gitleaks"
+cat > "$WC/fake-gitleaks" <<'EOF2'
+#!/usr/bin/env bash
+st="$(dirname "$0")/.."; printf '%s\n' "$*" >> "$st/gl.log"
+while [ $# -gt 0 ]; do [ "$1" != -r ] || out="$2"; shift; done
+if grep -q '^stdin ' <<<"$(tail -n 1 "$st/gl.log")"; then cat "$st/gl-msgs" 2>/dev/null > "$out" || echo '[]' > "$out"; echo '9:00PM INF scanned ~9 bytes (9 bytes) in 1ms'; exit 0; fi
+cat "$st/gl-report" 2>/dev/null > "$out" || echo '[]' > "$out"
+cat "$st/gl-say" 2>/dev/null || echo '9:00PM INF 1 commits scanned.'
+exit "$(cat "$st/gl-rc" 2>/dev/null || echo 0)"
+EOF2
+wf_new() { # wf_new NAME [real]: an empty private repo and one commit; a fake gitleaks unless real
+  W="$WC/first-$1"; rm -rf "$W"; mkdir -p "$W/wt" "$W/bin" "$W/wh"; cp "$WC/bin/gh" "$W/bin/gh"
+  [ "${2:-}" = real ] || { cp "$WC/fake-gitleaks" "$W/bin/gitleaks"; chmod +x "$W/bin/gitleaks"; }
+  sl_git init -q --bare -b main "$W/remote.git"; sl_git init -q -b main "$W/wt"
+  git config -f "$W/gitconfig" "url.$W/remote.git.insteadOf" https://github.com/o/r.git
+  echo '{"visibility":"private","default_branch":"trunk"}' > "$W/api"
+  sl_git -C "$W/wt" remote add origin https://github.com/o/r.git
+  printf '#!/bin/sh\ntouch "%s/hook-ran"\n' "$W" > "$W/wt/.git/hooks/pre-push"; chmod +x "$W/wt/.git/hooks/pre-push"
+  wc_commit src/a.txt; WC_REMOTE_BEFORE=""
+}
+wf_run() { wc_out="$(env GIT_CONFIG_GLOBAL="$W/gitconfig" WARCAMP_HOME="$W/wh" PATH="$W/bin:${WF_PATH:-$PATH}" bash "$WCS" push "$W/wt" "$@" 2>&1)"; wc_rc=$?; }
+wf_no() { # wf_no LABEL TEXT: refused for TEXT, one line, and the remote is unchanged
+  wf_run --first; { [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == "REFUSED: "*"$2"* ]] && [[ "$wc_out" != *$'\n'* ]] && wc_same; }; wc_t "first: $1" $?
+}
+wf_sent() { # wf_sent LABEL: HEAD went to the repo that was checked, and nowhere else
+  wf_run --first; { [ "$wc_rc" -eq 0 ] && [ "$(sl_git -C "$W/remote.git" rev-parse refs/heads/trunk)" = "$(wc_head)" ] \
+    && { [ ! -e "$W/other.git" ] || [ -z "$(sl_git -C "$W/other.git" for-each-ref)" ]; }; }; wc_t "first: $1" $?
+}
+wf_last() { jq -sc 'map(select(.event == "warcamp")) | last' "$W/wt/.charles/dispatches.jsonl"; }
+wf_add() { printf '%s\n' "$2" > "$W/wt/$1"; sl_git -C "$W/wt" add -Af -- "$1"; sl_git -C "$W/wt" commit -qm "add $1"; }
+
+wf_new ok; sl_git -C "$W/wt" tag v1; sl_git -C "$W/wt" branch other; git config -f "$W/gitconfig" push.followTags true; wf_run --first
+{ [ "$wc_rc" -eq 0 ] && [ "$wc_out" = "PUSHED $(wc_head) https://github.com/o/r" ] && [ ! -e "$W/hook-ran" ] \
+  && [ "$(sl_git -C "$W/remote.git" for-each-ref --format='%(refname) %(objectname)')" = "refs/heads/trunk $(wc_head)" ] \
+  && [ "$(sl_git -C "$W/wt" symbolic-ref refs/remotes/origin/HEAD)" = refs/remotes/origin/trunk ] \
+  && [ "$(wf_last | jq -r '[.action, .branch, .rank, (.soldiers | length)] | join(" ")')" = "pushed trunk  0" ] \
+  && grep -q -- "^git .*--log-opts=-m .*$(wc_head) -c [^ ]*/rules.toml .*--ignore-gitleaks-allow --redact" "$W/gl.log" && grep -q -- '^stdin -c [^ ]*/rules.toml .*--ignore-gitleaks-allow --redact' "$W/gl.log"; }
+wc_t "first: uploads HEAD as GitHub's default branch, one ref, no hook, origin/HEAD set, logged" $?
+WC_REMOTE_BEFORE="$(sl_git -C "$W/remote.git" for-each-ref)"; wc_commit src/b.txt; wf_run --title T --body-file "$W/api"
+{ [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == "REFUSED: no review of"* ]] && wc_same; }; wc_t "first: the next push meets the review gate" $?
+for wc_c in --title --body-file; do
+  wf_new usage; wf_run --first "$wc_c" ""; { [ "$wc_rc" -eq 2 ] && wc_same; }; wc_t "first: $wc_c is a usage error" $?
+done
+# the message needs a reviewed run, so the empty origin is met with one
+wc_new emptyorigin sergeant; wc_commit src/api.txt; rm -rf "$W/remote.git"; sl_git init -q --bare -b main "$W/remote.git"; WC_REMOTE_BEFORE=""
+wc_no "first: a reviewed push to an empty origin is refused and names --first" "--first"
+
+for wc_c in heads tags; do
+  wf_new "$wc_c"; sl_git -C "$W/wt" push -q --no-verify "$W/remote.git" "HEAD:refs/$wc_c/x"; WC_REMOTE_BEFORE="$(sl_git -C "$W/remote.git" for-each-ref)"
+  wf_no "origin with a ref under $wc_c is refused" "not empty"
+done
+wf_new gone; rm -rf "$W/remote.git"; wf_run --first; [ "$wc_rc" -eq 1 ] && [ "$wc_out" = "REFUSED: cannot read origin" ]; wc_t "first: an origin that cannot be read is refused" $?
+wf_new dirty; echo x > "$W/wt/new.txt"; wf_no "an unclean tree is refused" "not clean"
+wf_new nocommit; sl_git -C "$W/wt" update-ref -d refs/heads/main; sl_git -C "$W/wt" read-tree --empty; rm -r "$W/wt/src"; wf_no "a repo without a commit is refused" "no commit"
+wf_new public; echo '{"visibility":"public","default_branch":"main"}' > "$W/api"; wf_no "a public repo is refused" "private"
+wf_new badapi; echo oops > "$W/api"; wf_no "an unreadable GitHub answer is refused" "private"
+wf_new noapi; rm "$W/api"; wf_no "GitHub that cannot be asked is refused" "cannot ask GitHub"
+wf_new wf; mkdir -p "$W/wt/.github/workflows"; wf_add .github/workflows/ci.yml x; wf_no "a workflow file is refused" "workflows"
+wf_new two; sl_git -C "$W/wt" config --add remote.origin.pushurl https://github.com/o/r.git; sl_git -C "$W/wt" config --add remote.origin.pushurl https://github.com/o/other.git; wf_no "a second push address is refused" "exactly one GitHub address"
+wf_new notgh; sl_git -C "$W/wt" remote set-url origin "$W/remote.git"; wf_no "an address that is not GitHub is refused" "exactly one GitHub address"
+wf_new nodef; echo '{"visibility":"private"}' > "$W/api"; wf_no "GitHub that names no default branch is refused" "no default branch"
+wf_new shallow; wc_commit src/b.txt; sl_git clone -q --depth 1 "file://$W/wt" "$W/sh"; rm -rf "$W/wt"; mv "$W/sh" "$W/wt"; sl_git -C "$W/wt" remote set-url origin https://github.com/o/r.git; wf_no "a shallow clone is refused" "whole history"
+# no setting may send the push to another repo than the one that was checked
+wf_new rewrite; sl_git init -q --bare "$W/other.git"; sl_git -C "$W/wt" config "url.$W/other.git.insteadOf" https://github.com/o/r.git; wf_sent "a rewrite in the repo's config redirects nothing"
+wf_new urlname; sl_git init -q --bare "$W/other.git"; sl_git -C "$W/wt" config remote.https://github.com/o/r.git.pushurl "$W/other.git"; wf_sent "a remote named after the address redirects nothing"
+wf_new envrw; sl_git init -q --bare "$W/other.git"; export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$W/other.git.insteadOf" GIT_CONFIG_VALUE_0=https://github.com/o/r.git; wf_sent "a rewrite in the environment redirects nothing"; unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+wf_new pushrw; sl_git init -q --bare "$W/other.git"; git config -f "$W/gitconfig" "url.$W/other.git.pushInsteadOf" https://github.com/; wf_sent "a push-only rewrite redirects nothing"
+wf_new nogl; rm "$W/bin/gitleaks"; WF_PATH="$WC/nogl"; wf_no "gitleaks missing is refused" "gitleaks is not installed"; WF_PATH=""
+wf_new glerr; printf '9:00PM ERR bad revision\n9:00PM INF 1 commits scanned.\n' > "$W/gl-say"; wf_no "an ERR line from gitleaks is a broken scan" "scan broke"
+wf_new glzero; echo '9:00PM INF 0 commits scanned.' > "$W/gl-say"; wf_no "0 commits scanned is a broken scan" "scan broke"
+wf_new glrc; echo 2 > "$W/gl-rc"; wf_no "a failing gitleaks is a broken scan" "scan broke"
+wf_new glfind; echo '[{"Fingerprint":"abc:src/a.txt:rule:1"}]' > "$W/gl-report"; echo 1 > "$W/gl-rc"; wf_no "a finding is refused with its fingerprint" "abc:src/a.txt:rule:1"
+wf_new glmsg; echo '[{"Fingerprint":":rule:1"}]' > "$W/gl-msgs"; wf_no "a finding in a commit message is refused" "in a commit message"
+wf_new ignany; wf_add .gitleaksignore src/a.txt:rule:1; wf_no "an ignore entry without its commit is refused" "only exact fingerprints"
+
+if [ -n "$WF_GL" ]; then
+  # a made-up GitHub-style key, put together here so this file holds nothing key-like
+  wf_fake() { printf 'v = "%s_%s"' ghp "$(LC_ALL=C tr -dc A-Za-z0-9 < /dev/urandom | head -c 36)"; }
+  wf_found() { wf_no "$1" "gitleaks found secrets"; [[ "$wc_out" != *ghp_* ]]; wc_t "first: ...and nothing secret is printed ($1)" $?; }
+  wf_new real-clean real; wf_run --first; [ "$wc_rc" -eq 0 ]; wc_t "first: the real gitleaks passes a clean repo" $?
+  wf_new real-find real; wf_add k.txt "$(wf_fake)"; wf_found "a finding is refused"
+  wf_new real-msg real; wf_key="$(wf_fake)"; sl_git -C "$W/wt" commit -q --allow-empty -m "use $wf_key"; wf_no "a finding only in a commit message is refused" "in a commit message"; [[ "$wc_out" != *ghp_* ]]; wc_t "first: ...and is not printed" $?
+  wf_new real-root real; sl_git -C "$W/wt" config log.showRoot false; wf_fake > "$W/wt/k.txt"; sl_git -C "$W/wt" add -A; sl_git -C "$W/wt" commit -q --amend -m root; wf_found "a finding in the root commit, despite log.showRoot"
+  wf_new real-merge real; sl_git -C "$W/wt" checkout -q -b side; wc_commit src/side.txt; sl_git -C "$W/wt" checkout -q main; wc_commit src/main.txt
+  sl_git -C "$W/wt" merge -q --no-commit side >/dev/null 2>&1; wf_add k.txt "$(wf_fake)"; sl_git -C "$W/wt" rm -q k.txt; sl_git -C "$W/wt" commit -qm gone; sl_git -C "$W/wt" config log.diffMerges off; wf_found "a finding only in a merge commit, despite log.diffMerges"
+  wf_new real-allow real; wf_add k.txt "$(wf_fake) # gitleaks:allow"; wf_found "an inline allow comment does not count"
+  wf_new real-config real; wf_add .gitleaks.toml $'[allowlist]\npaths = [\'\'\'.*\'\'\']'; wf_add k.txt "$(wf_fake)"; wf_found "a repo config that allows everything does not count"
+  wf_new real-attr real; wf_add .gitattributes '*.txt -diff'; wf_add k.txt "$(wf_fake)"; wf_found "a -diff attribute hides nothing"
+  wf_new real-graft real; wf_add k.txt "$(wf_fake)"; sl_git -C "$W/wt" rm -q k.txt; sl_git -C "$W/wt" commit -qm gone; sl_git -C "$W/wt" config advice.graftFileDeprecated false; wc_head > "$W/wt/.git/info/grafts"; wf_found "a grafts file hides nothing"
+  wf_new real-ign real; wf_add k.txt "$(wf_fake)"; wf_run --first; echo .gitleaksignore >> "$W/wt/.git/info/exclude"; grep -o '[0-9a-f]\{40\}:k\.txt:[^ ]*:[0-9]*' <<<"$wc_out" > "$W/wt/.gitleaksignore"; [ -s "$W/wt/.gitleaksignore" ]; wc_t "first: ...the refusal names the fingerprint" $?; wf_found "an uncommitted .gitleaksignore does not count"
+  wf_new real-clear real; wf_add k.txt "$(wf_fake)"; wf_run --first; wf_fp="$(grep -o '[0-9a-f]\{40\}:k\.txt:[^ ]*:[0-9]*' <<<"$wc_out")"
+  wf_add .gitleaksignore "# proven false"$'\n'"$wf_fp"; wf_run --first
+  { [ -n "$wf_fp" ] && [ "$wc_rc" -eq 0 ] && [[ "$wc_out" == "cleared by .gitleaksignore: $wf_fp"$'\n'"PUSHED "* ]] && [ "$(wf_last | jq -r .reason)" = "cleared: $wf_fp" ]; }
+  wc_t "first: a cleared fingerprint goes through and is named" $?
+else
+  echo "  SKIP  first: the real-gitleaks scan cases (gitleaks is not installed)"
+fi
 
 # R10: the mission record names the soldiers, or says plain
 wc_new mission sergeant; bash "$MS" "$W/proj" --run r1 >/dev/null 2>&1
@@ -10926,7 +11027,7 @@ in_run "$in_app"; [ "$in_rc" -eq 0 ] && [ ! -e "$in_box/past.md" ]; in_t "broken
 grep -q 'past\.md' "$in_root/agents/claude-reviewer.md" && grep -qi 'every case' "$in_root/agents/claude-reviewer.md"; in_t "the reviewer is told about past.md" $?
 grep -q 'warcamp inspector <project>' "$in_root/README.md" && grep -q 'past\.md' "$in_root/README.md" && grep -q '^#   warcamp .*inspector' "$in_root/scripts/warcamp.sh" \
   && [[ "$(bash "$in_root/scripts/warcamp.sh" help 2>&1)" == *'inspector <project>'* ]]; in_t "the README, the header and the usage line name it" $?
-jq -e '.version == "3.23.0"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.23.0" and .plugins[0].version == "3.23.0"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.23.0" $?
+jq -e '.version == "3.24.0"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.24.0" and .plugins[0].version == "3.24.0"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.24.0" $?
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
