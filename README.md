@@ -73,9 +73,9 @@ bigger slices go to implement lanes, one per disjoint slice. Nothing gates its
 edits or its subagents.
 
 **The reviewer cannot see the implementer.** The review lane runs in a
-`mktemp -d` containing exactly two files, `plan.md` and `changes.diff`,
-read-only. It cannot reach the repo, the transcripts, or `git log`. It is not
-asked to ignore the implementer's reasoning; it is unable to find it.
+`mktemp -d` containing only `plan.md` and `changes.diff` (plus `past.md` for a
+claude review of a ship with an inspector), read-only. It cannot reach the repo,
+the transcripts, or `git log`. It is not asked to ignore the implementer's reasoning; it is unable to find it.
 
 ```mermaid
 flowchart LR
@@ -679,6 +679,14 @@ tree is clean, and HEAD is on a branch other than the remote's default. Otherwis
 off and no force, and opens the PR (or keeps the open one). Every try is logged to the dispatch log;
 `mission.json` gets a `soldier` field (the names, or `plain`).
 
+A ship can have one lasting inspector (`warcamp inspector <project> "<name>"`, 1 to 60 printable
+characters, one per ship). It never builds and has no account or rank. When the folder under claude review
+belongs to such a ship (a linked worktree counts), the review box also holds `past.md`: the newest 12
+different `wrong` lines from the reflections of all the ship's sailors. The prompt says `charles-inspector:
+<name>`, the review's `start` and `end` events carry the name, and `warcamp show` prints it. `show --json`
+also lists, per project, the reviews running (started at most 2 hours ago, not ended). Any failure to find
+the name or the lines gives a normal review without them.
+
 A commander (a thread that runs soldiers) uses these too:
 
 ```bash
@@ -686,6 +694,7 @@ warcamp queue <repo dir> --file F          # put pieces of work on the project's
 warcamp queue <repo dir> --drop <id>       # take a piece off
 warcamp handout [--replay]                 # start every listed piece that can run now
 warcamp ship <name> <repo dir>...          # make those repos one ship, under one captain
+warcamp inspector <project> ["<name>"|off] # name the ship's inspector; bare: who it is
 warcamp next [<dir>]   # every open piece of the project and the next command for each
 warcamp rules          # rules/commander.md of this install, under its version and hash, then the project's page
 warcamp rules vice     # rules/vice-chat.md, for the vice admiral's own chat; no page

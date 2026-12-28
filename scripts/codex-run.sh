@@ -713,8 +713,10 @@ log_start() {
      --arg allow_main_tree "$ALLOW_MAIN_TREE" \
      --arg flow_run_id "${FLOW_RUN_ID:-}" --arg spec_path "${SPEC_PATH:-}" \
      --arg grill "${GRILL_BASIS:-}" --arg soldier "$SOLDIER" \
+     --arg inspector "$INSPECTOR" \
      '{ts:$ts,event:"start",lane:$lane,engine:$engine,run:$run,dir:$dir,task:$task}
       | if $soldier == "" then . else . + {soldier:$soldier} end
+      | if $inspector == "" then . else . + {inspector:$inspector} end
       | if $head == "" then . else . + {head:$head} end
       | if $branch == "" then . else . + {branch:$branch} end
       | if $flow_run_id == "" then . else . + {flow_run_id:$flow_run_id} end
@@ -1203,7 +1205,8 @@ run_review() {
   # once the reviewer subagent's PostToolUse receipt fires.
   if [ "$ENGINE_SET" -eq 1 ] && [ "$ENGINE" = "claude" ]; then
     : > "$box/.charles-review-box"
-    print_spawn_block review "charles-box: $box"
+    [ -z "$PAST" ] || printf '%s\n' "$PAST" > "$box/past.md" || rm -f "$box/past.md"
+    print_spawn_block review "charles-box: $box${INSPECTOR:+$'\n'charles-inspector: $INSPECTOR}"
     return 0
   fi
 
@@ -1350,6 +1353,14 @@ if [ "$LANE" != "review" ]; then
 fi
 [ "$REQ_SET" -eq 0 ] || [ "$LANE" = "implement" ] || { echo "codex-run.sh: --req is only valid with --lane implement" >&2; exit 2; }
 [ "$VALIDATE_ONLY" -eq 0 ] || [ "$LANE" = "implement" ] || { echo "codex-run.sh: --validate-only is only valid with --lane implement" >&2; exit 2; }
+# A claude review of a ship with an inspector: its name, then past mistakes. Looked up once, outside
+# the lock below; any failure means a review without them.
+INSPECTOR="" PAST=""
+if [ "$LANE" = "review" ] && [ "$ENGINE" = "claude" ] \
+  && found="$(cd "$DIR" && timeout -k 1 9 python3 -I "$SCRIPT_DIR/warcamp-roster.py" inspect 2>/dev/null)"; then
+  INSPECTOR="${found%%$'\n'*}"
+  [ "$found" = "$INSPECTOR" ] || PAST="${found#*$'\n'}"
+fi
 # Validation reads run and spec state, and log_start records what it resolved, so
 # both run under the run-state lock a concurrent close or spec bind takes. fd 8,
 # not 9: implement.lock below owns fd 9 and exec 9> would silently drop this lock.
