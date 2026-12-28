@@ -66,7 +66,7 @@ His ask is the floor: below it the mission is not done. A small fix stays small.
 5. At open: 0, tick Sign-off with proof per requirement and commit it.
 
 ## Push, merge, go live
-New repo: `gh repo create <owner>/<name> --private`, `git remote add origin https://github.com/<owner>/<name>.git`, commit, `warcamp push <dir> --first`. Later pushes are reviewed as usual. A false alarm: once the checker proves it, commit its fingerprint in `.gitleaksignore`.
+New repo: `gh repo create <owner>/<name> --private`, `git remote add origin https://github.com/<owner>/<name>.git`, commit, `warcamp push <dir> --first`. Later pushes are reviewed as usual. A false alarm: once the checker proves it, run `warcamp push <dir> --first --false-alarm <fingerprint>`.
 
 1. `warcamp push <wt> --title T --body-file F`. GitHub runs the full test suite, never this laptop.
 2. Right after it, in the background: `bash $S/ship.sh <checkout> <n> --run <id> --commander "<why a revert puts everything back>" --timeout 5400`. It shows holds fast, waits for tests, merges. "HOLD: branch behind base": main moved, rerun it. Destructive or unjudgeable is held: ask Charles. Red status not from the repo's tests: read why, add `--skip-check <name>`.

@@ -2,7 +2,8 @@
 # warcamp.sh — push a soldier's work: check the review saw it, push, open the PR.
 #
 #   warcamp push <dir> --title T --body-file F
-#   warcamp push <dir> --first          (HEAD becomes the default branch of an empty, private GitHub repo;
+#   warcamp push <dir> --first [--false-alarm <fingerprint>]...
+#                                       (HEAD becomes the default branch of an empty, private GitHub repo;
 #                                        gitleaks must pass, no workflow files; no review, no PR)
 #   warcamp next [<dir>]                (warcamp-next.sh)
 #   warcamp rules [vice]                (rules/commander.md, then the page of this folder's project;
@@ -27,7 +28,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
 . "$SCRIPT_DIR/run-common.sh"
 
-usage() { echo "usage: warcamp push <dir> --title T --body-file F|--first | next [<dir>] | rules [vice] | golive ... | show | rank | recruit | page <project> [--file F] | ship <name> <repo dir>... | inspector <project> [<name>|off] | reflect <project> [<run>] | reflect --undo <project>/<soldier> | queue <dir> --file F|--drop <id> | handout [--replay] | idle [on|off|pass] | sweep [--dry-run] | block <project> on|off | vice <project> [on|off|undo <id>|test] | vice --brainstorm [<dir>]" >&2; exit 2; }
+usage() { echo "usage: warcamp push <dir> --title T --body-file F|--first [--false-alarm <fingerprint>]... | next [<dir>] | rules [vice] | golive ... | show | rank | recruit | page <project> [--file F] | ship <name> <repo dir>... | inspector <project> [<name>|off] | reflect <project> [<run>] | reflect --undo <project>/<soldier> | queue <dir> --file F|--drop <id> | handout [--replay] | idle [on|off|pass] | sweep [--dry-run] | block <project> on|off | vice <project> [on|off|undo <id>|test] | vice --brainstorm [<dir>]" >&2; exit 2; }
 case "${1:-}" in
   show|rank|recruit|page|ship|inspector) exec python3 -I "$SCRIPT_DIR/warcamp-roster.py" "$@" ;;
   reflect) shift; exec python3 -I "$SCRIPT_DIR/warcamp-reflect.py" "$@" ;;
@@ -47,17 +48,19 @@ case "${1:-}" in
     [ $# -eq 2 ] || python3 -I "$SCRIPT_DIR/warcamp-roster.py" here 2>/dev/null; exit 0 ;;
 esac
 [ "${1:-}" = push ] || usage; shift
-DIR=""; TITLE=""; BODYF=""; FIRST=""; PRTEXT=""
+DIR=""; TITLE=""; BODYF=""; FIRST=""; PRTEXT=""; ALARMS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --title) [ $# -ge 2 ] || usage; TITLE="$2"; PRTEXT=1; shift 2 ;;
     --body-file) [ $# -ge 2 ] || usage; BODYF="$2"; PRTEXT=1; shift 2 ;;
     --first) FIRST=1; shift ;;
+    --false-alarm) [ $# -ge 2 ] && [ -n "$2" ] || usage; ALARMS+=("$2"); shift 2 ;;
     -*) usage ;;
     *) [ -z "$DIR" ] || usage; DIR="$1"; shift ;;
   esac
 done
 [ -d "$DIR" ] || usage
+[ -n "$FIRST" ] || [ "${#ALARMS[@]}" -eq 0 ] || usage
 if [ -n "$FIRST" ]; then [ -z "$PRTEXT" ] || usage; else [ -n "$TITLE" ] && [ -r "$BODYF" ] || usage; fi
 for t in git gh jq; do command -v "$t" >/dev/null 2>&1 || { echo "warcamp: $t is required" >&2; exit 2; }; done
 DIR="$(cd "$DIR" && pwd -P)"; [ -n "$FIRST" ] || BODYF="$(realpath "$BODYF")"
@@ -124,19 +127,21 @@ if [ -n "$FIRST" ]; then
   }
   # -m: merge commits; --text: the user's own attributes file cannot hide text either
   leaks '[1-9][0-9]* commits scanned' git "$C" --log-opts="-m --root --text $SHA"
-  if [ "$n" -gt 0 ]; then
-    fps="$(jq -r '.[].Fingerprint' "$TMP/leaks.json" | sort -u | tr '\n' ' ')"
-    refuse "gitleaks found secrets: ${fps}(remove them from history; a proven false alarm: add its exact fingerprint to a committed .gitleaksignore)"
-  fi
+  # jq compares whole strings; -j with a space each, so even an empty fingerprint counts as open
+  unknown="$(jq -j '($ARGS.positional - [.[].Fingerprint])[] | "\(.) "' --args -- ${ALARMS[@]+"${ALARMS[@]}"} < "$TMP/leaks.json")" || refuse "cannot read the gitleaks report"
+  [ -z "$unknown" ] || refuse "--false-alarm names what this scan does not report: ${unknown% }"
+  fps="$(jq -j '([.[].Fingerprint] | unique - $ARGS.positional)[] | "\(.) "' --args -- ${ALARMS[@]+"${ALARMS[@]}"} < "$TMP/leaks.json")" || refuse "cannot read the gitleaks report"
+  # "at", no colon: chat apps blank out what follows "secrets:", and the captain must copy it
+  [ -z "$fps" ] || refuse "gitleaks found secrets at ${fps}(remove them from history; once the checker proves one false, add --false-alarm <fingerprint>)"
   c log --format=%B "$SHA" > "$TMP/messages" || refuse "cannot read the commit messages"
   leaks 'scanned ~[1-9]' stdin < "$TMP/messages"
   [ "$n" -eq 0 ] || refuse "gitleaks found a secret in a commit message: reword it"
-  cleared="$(tr '\n' ' ' <<<"$cleared")"; cleared="${cleared%% }"
+  cleared="$(printf '%s\n' "$cleared" ${ALARMS[@]+"${ALARMS[@]}"} | grep . | tr '\n' ' ')"; cleared="${cleared% }"
 
   c push -q --no-follow-tags --no-recurse-submodules up "$SHA:refs/heads/$DEF" || finish failed "push of $DEF failed"
   { g fetch -q origin 2>/dev/null && g remote set-head origin "$DEF" >/dev/null 2>&1; } || echo "warcamp: pushed, but could not fetch origin or set origin/HEAD" >&2
   PR="https://github.com/$slug"
-  [ -z "$cleared" ] || echo "cleared by .gitleaksignore: $cleared"
+  [ -z "$cleared" ] || echo "cleared as false alarm: $cleared"
   finish pushed "${cleared:+cleared: $cleared}"
 fi
 
