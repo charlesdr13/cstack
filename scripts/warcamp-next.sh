@@ -150,6 +150,17 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
     ' <<<"$prs" 2>/dev/null)" && [ -n "$pr" ] || say "cannot read GitHub: unreadable reply"
   eval "$pr"
 
+  # its commits may have gone in through another branch's pull request
+  if [ -z "$merged" ]; then
+    prs="$(cd "$W" && timeout -k 2 "$GH_TIMEOUT" gh pr list --search "$HEAD" --state merged --limit 10 \
+      --json number,state,headRefOid,commits 2>"$err")"; rc=$?
+    [ "$rc" -ne 124 ] || say "cannot read GitHub: timed out after ${GH_TIMEOUT}s"
+    [ "$rc" -eq 0 ] || say "cannot read GitHub: $(head -n 1 "$err")"
+    merged="$(jq -r --arg h "$HEAD" 'if type != "array" then error("not a list") else . end
+      | [.[] | select(.state == "MERGED" and (.headRefOid == $h or any(.commits[]?; .oid == $h)))] | first | .number // empty' \
+      <<<"$prs" 2>/dev/null)" || say "cannot read GitHub: unreadable reply"
+  fi
+
   if [ -n "$merged" ] && [ -z "$covers" ]; then
     [ -n "$RUN" ] && [ "$CLOSED" = 0 ] || exit 0
     merged_next "merged (#$merged)"

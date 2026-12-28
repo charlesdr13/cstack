@@ -8502,7 +8502,9 @@ rm "$wt_state/unlanded" 2>/dev/null; rm "$S.soldier/untracked.txt"; rm "$(wt_git
 : | wt_talk "$S"; [ -f "$wt_copy/untracked.txt" ]; wt_t "a half-built copy is made again" $?
 [ -z "$(wt_git -C "$WT_/proj" for-each-ref refs/warcamp/seat2)" ] && [ -n "$(wt_git -C "$WT_/proj" for-each-ref refs/warcamp/seat)" ]
 wt_t "the shared refs of a gone worktree are deleted, the others stay" $?
-rm -f "$wt_s3/unlanded"; : | wt_talk "$S"
+rm -f "$wt_s3/unlanded"; mkdir "$WT_/seat3.sweeping"; : > "$WT_/seat3.sweeping/.git"; : | wt_talk "$S"; [ -d "$WT_/seat3.soldier" ] && [ -d "$wt_s3" ]
+wt_t "a worktree that a sweep has set aside is not gone" $?
+rm -r "$WT_/seat3.sweeping"; : | wt_talk "$S"; [ ! -e "$WT_/seat3.soldier" ] && [ ! -e "$wt_s3" ]; wt_t "and is cleared once it is" $?
 wt_git -C "$WT_/proj" worktree add -q -b seat5 "$WT_/seat5"; wt_h5="$WT_/home/.claude/projects/$(sed 's/[^a-zA-Z0-9]/-/g' <<<"$WT_/seat5")"; mkdir -p "$wt_h5"; echo mine > "$wt_h5/keep"
 wt_bad=""; (S="$WT_/seat5"; wt_no history 'is a real folder' "${wt_args[@]}"; [ -z "$wt_bad" ]) || wt_bad=history
 [ -z "$wt_bad" ] && [ ! -L "$wt_h5" ] && [ "$(cat "$wt_h5/keep")" = mine ]; wt_t "a real history folder for the worktree is refused and left alone" $?
@@ -8804,6 +8806,7 @@ cat > "$WC/gh-next" <<'EOF2'
 st="$(dirname "$0")/.."; printf '%s\n' "$*" >> "$st/gh.log"
 [ ! -e "$st/gh-hang" ] || exec sleep 30
 [ ! -e "$st/gh-fail" ] || { echo "HTTP 502: bad gateway" >&2; exit 1; }
+[[ "$*" != *--search* ]] || { [ ! -e "$st/search-fail" ] || { printf 'HTTP 502: search down\n' >&2; exit 1; }; [ ! -e "$st/found" ] || exec cat "$st/found"; }
 cat "$st/prs" 2>/dev/null || echo '[]'
 EOF2
 wn_new() { # wn_new NAME: wc_new's repo, one commit, the plan bound in the run, a gh stub for `pr list`
@@ -8897,6 +8900,14 @@ wn_new merged; wn_pr MERGED "$(wc_head)"
 wn_has "merged with the run open: go live, then close" "merged (#7), run still open" "warcamp golive $W/proj --deploy" "CHARLES_RUN=r1 bash" "run-state.sh close $W/wt"
 printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; wn_next
 [ "$wc_rc" -eq 0 ] && [ "$wc_out" = "Rules $wn_ver $wn_sha"$'\n'"no open pieces" ]; wc_t "next: merged and closed is no piece" $?
+
+# R1: its commits went in through another branch's pull request
+wn_new otherpr; wn_pr MERGED "$(wc_head)"; mv "$W/prs" "$W/found"
+wn_has "merged through another branch's pull request is merged" "merged (#7), run still open"
+grep -q -- "--search $(wc_head) --state merged" "$W/gh.log"; wc_t "next: asked by HEAD" $?
+touch "$W/search-fail"; wn_has "a failed question by HEAD calls nothing merged" "cannot read GitHub: HTTP 502: search down"
+[[ "$wc_out" != *"merged (#"* ]]; wc_t "next: and says no merge" $?
+wn_new direct; wn_pr MERGED "$(wc_head)"; wn_next; ! grep -q -- --search "$W/gh.log"; wc_t "next: found by the branch, nothing more is asked" $?
 
 # the outcome `run-state.sh close` appends to the plan is not uncommitted work; any other edit is
 for wnc in "" "## Outcome"; do
@@ -10562,5 +10573,218 @@ va_out="$(cd "$VAR" && va_w rules vice)" && [ "$va_out" = "$(printf 'Rules %s %s
   && (cd "$VAR" && va_w rules) | grep -q 'Page of proj'; va_t "rules vice: the chat's rules, no project page" $?
 va_out="$(va_w rules nope 2>&1)"; [ $? -eq 2 ] && { va_out="$(va_w rules vice more 2>&1)"; [ $? -eq 2 ]; }; va_t "rules with another word is a usage error" $?
 [ "$(wc -w < "$va_root/rules/vice-chat.md")" -le 700 ]; va_t "the chat's rules are at most 700 words" $?
+# --- warcamp sweep (sw_, R2-R7): a temp HOME and WARCAMP_HOME, a fake gh, no network ---------------------
+SW="$BOX/sw_"; sw_wcs="$WCS"; sw_h="$SW/home"; sw_wh="$SW/wh"; sw_p="$SW/proj"; sw_w="$SW/trees/job"; sw_c="$sw_w.soldier"
+sw_g() { git -c user.name=t -c user.email=t@t -c init.defaultBranch=main "$@"; }
+sw_prs() { # sw_prs FILE HOURS-AGO
+  jq -nc --arg h "$(sw_g -C "$sw_w" rev-parse HEAD)" --arg at "$(date -u -d "$2 hours ago" +%Y-%m-%dT%H:%M:%SZ)" \
+    '[{number:7,state:"MERGED",headRefOid:$h,commits:[{oid:$h}],mergedAt:$at}]' > "$SW/$1"; }
+sw_new() {
+  rm -rf "$SW"; mkdir -p "$SW/bin" "$sw_h" "$sw_wh/proj" "$sw_wh/.threads/1" "$sw_p/src" "$sw_p/docs/specs"
+  cat > "$SW/bin/gh" <<'EOF2'
+#!/usr/bin/env bash
+st="$(dirname "$0")/.."; [ ! -e "$st/gh-fail" ] || { printf 'HTTP 502: bad gateway\n' >&2; exit 1; }
+if [[ "$*" == *--search* ]]; then f=found; else f=prs; fi; cat "$st/$f" 2>/dev/null || printf '[]\n'
+EOF2
+  chmod +x "$SW/bin/gh"
+  sw_g -C "$sw_p" init -q; printf 'one\n' > "$sw_p/src/a.txt"; printf '# plan\n' > "$sw_p/docs/specs/p.md"; sw_g -C "$sw_p" add -A; sw_g -C "$sw_p" commit -qm one
+  sw_g -C "$sw_p" worktree add -q -b s/rex-job "$sw_w"; printf 'two\n' > "$sw_w/src/a.txt"; sw_g -C "$sw_w" commit -qam two
+  cp -a "$sw_w" "$sw_c"
+  printf '%s\n' "$sw_p" > "$sw_wh/proj/path"; printf '%s\n' "$sw_w" > "$sw_wh/.threads/1/worktree"; : > "$sw_wh/.threads/1/lock"
+  printf '{"event":"start","id":"job","sailor":"rex","branch":"s/rex-job"}\n' > "$sw_wh/proj/queue.jsonl"
+  mkdir -p "$sw_p/.charles/runs/r1" "$sw_w/.charles"; printf 'note\n' > "$sw_w/.charles/note"; head -c 1100000 /dev/zero > "$sw_w/.charles/big.log"
+  printf -- '- spec: %s/docs/specs/p.md\n\n## Outcome\n\ndone\n' "$sw_w" > "$sw_p/.charles/runs/r1/RUN.md"
+  sw_prs prs 48
+}
+sw_run() { sw_out="$(env HOME="$sw_h" WARCAMP_HOME="$sw_wh" PATH="$SW/bin:$PATH" timeout 60 bash "$sw_wcs" sweep "$@" 2>&1)"; sw_rc=$?; }
+sw_t() { if [ "$2" -eq 0 ]; then printf '  PASS  sweep: %s\n' "$1"; pass=$((pass+1)); else printf '  FAIL  sweep: %s: rc=%s %s\n' "$1" "${sw_rc:-}" "${sw_out:-}"; fail=$((fail+1)); fi; }
+sw_kept() { # sw_kept LABEL REASON: the pair is still there and the line says why
+  sw_run; [ "$sw_rc" -eq 0 ] && [ -d "$sw_w/src" ] && [ -e "$sw_c" ] && [[ "$sw_out" == *"kept: $sw_w  "*"$2"* ]] && [ ! -e "$sw_wh/sweep.jsonl" ]; sw_t "$1" $?; }
+sw_gone() { sw_run; [ "$sw_rc" -eq 0 ] && [ ! -e "$sw_w" ] && [ ! -e "$sw_c" ] && [[ "$sw_out" == "removed: $sw_w and its copy (branch s/rex-job, #7)" ]]; sw_t "$1" $?; }
+sw_snap() { find "$SW" -printf '%p %y %s %T@\n' | sort; }
+
+sw_new; sw_before="$(sw_snap)"; sw_run --dry-run; sw_dry="$sw_out"
+[ "$sw_rc" -eq 0 ] && [ "$(sw_snap)" = "$sw_before" ] && [[ "$sw_dry" == "removed: $sw_w and its copy "*"dry run: nothing changed" ]]; sw_t "a dry run says the same and changes nothing" $?
+sw_gone "a merged, closed, idle, saved pair is removed"
+[ "${sw_dry%$'\n'*}" = "$sw_out" ] && sw_g -C "$sw_p" rev-parse -q --verify s/rex-job >/dev/null && [ "$(sw_g -C "$sw_p" worktree list | wc -l)" = 1 ]
+sw_t "the dry run's line was that one; the branch stays" $?
+[ "$(cat "$sw_wh/proj/kept/s-rex-job.charles/note")" = note ] && [ ! -e "$sw_wh/proj/kept/s-rex-job.charles/big.log" ] \
+  && jq -se 'length == 1 and .[0].branch == "s/rex-job" and (.[0].folders | length) == 2' "$sw_wh/sweep.jsonl" >/dev/null; sw_t "the run records are saved without big logs, the removal logged" $?
+sw_run; [ "$sw_rc" -eq 0 ] && [ -z "$sw_out" ] && [ "$(wc -l < "$sw_wh/sweep.jsonl")" = 1 ]; sw_t "a second run does nothing" $?
+
+sw_new; mv "$SW/prs" "$SW/found"; sw_gone "merged through another branch's pull request"
+sw_new; sw_prs prs 23; sw_kept "merged less than 24 hours ago" "less than 24 hours"
+sw_new; printf '[]\n' > "$SW/prs"; sw_kept "not merged" "no merged pull request"
+sw_new; touch "$SW/gh-fail"; sw_kept "GitHub cannot be read" "cannot read GitHub"
+sw_new; printf 'junk\n' > "$SW/prs"; sw_kept "GitHub answers junk" "unreadable reply"
+sw_new; sed -i '/^## Outcome/d' "$sw_p/.charles/runs/r1/RUN.md"; sw_kept "an open run" "not closed"
+sw_new; rm -r "$sw_p/.charles/runs"; sw_kept "no run" "no run found"
+sw_new; : > "$sw_wh/proj/queue.jsonl"; sw_kept "a branch no sailor's job started" "no sailor's job"
+for sw_d in "$sw_w" "$sw_c"; do
+  sw_new; (cd "$sw_d/src" && exec sleep 30) & sw_bg=$!; sleep 0.2; sw_kept "a live process in ${sw_d##*/}" "process $sw_bg is using it"; kill "$sw_bg"
+done
+sw_new; sleep 30 < "$sw_c/src/a.txt" & sw_bg=$!; sleep 0.2; sw_kept "an open file in the copy" "process $sw_bg is using it"; kill "$sw_bg"
+sw_new; flock -o "$sw_wh/.threads/1/lock" sleep 60 & sw_bg=$!; sleep 0.2; sw_run --dry-run; [[ "$sw_out" == *"kept: $sw_w  a live session"* ]]; sw_t "a dry run sees a live session" $?
+sw_kept "a live session's lock" "a live session"; kill "$sw_bg"
+sw_new; printf '{"branch":"s/rex-job"}\n' > "$sw_wh/.threads/1/turn"; sw_kept "a running turn" "a chat turn is running"
+sw_new; : > "$sw_wh/.threads/1/unlanded"; sw_kept "the unlanded mark" "never landed"
+sw_new; rm "$sw_wh/.threads/1/worktree"; sw_kept "a copy without state" "no state"
+sw_new; printf 'three\n' > "$sw_w/src/a.txt"; sw_kept "an unsaved code file" "unsaved: src/a.txt"
+sw_new; printf 'three\n' > "$sw_c/src/new.txt"; sw_kept "an unsaved file in the copy" "unsaved: src/new.txt"
+sw_new; sw_g -C "$sw_w" update-index --assume-unchanged src/a.txt; printf 'three\n' > "$sw_w/src/a.txt"; sw_kept "a change the index hides" "unsaved: src/a.txt"
+sw_new; printf 'three\n' > "$sw_w/src/a.txt"; sw_g -C "$sw_w" add src/a.txt; printf 'two\n' > "$sw_w/src/a.txt"; sw_kept "content only in the index" "(staged)"
+sw_new; printf 'other\n' > "$sw_w/docs/specs/q.md"; sw_kept "another plan file is not the job's plan" "unsaved: docs/specs/q.md"
+sw_new; printf 'one\n' > "$sw_w/src/old.txt"; printf 'one\n' > "$sw_c/src/a.txt"; sw_gone "content that a branch has is not unsaved"
+sw_new; printf 'outcome of the run\n' >> "$sw_w/docs/specs/p.md"; printf 'sailor note\n' >> "$sw_c/docs/specs/p.md"
+sw_before="$(sw_snap)"; sw_run --dry-run; [ "$(sw_snap)" = "$sw_before" ]; sw_t "a dry run saves no patch" $?
+mkdir -p "$sw_wh/proj/kept"; printf 'earlier\n' > "$sw_wh/proj/kept/s-rex-job.patch"
+sw_gone "an unsaved plan does not keep the pair"
+grep -qx '+outcome of the run' "$sw_wh/proj/kept/s-rex-job.2.patch" && grep -qx '+sailor note' "$sw_wh/proj/kept/s-rex-job.copy.patch" \
+  && [ "$(cat "$sw_wh/proj/kept/s-rex-job.patch")" = earlier ] && sw_g -C "$sw_p" apply --check "$sw_wh/proj/kept/s-rex-job.2.patch"; sw_t "and is saved as patches, an earlier one left alone" $?
+sw_new; printf 'x\n' >> "$sw_w/docs/specs/p.md"; : > "$sw_wh/proj/kept"; sw_kept "a patch that cannot be saved" "cannot tell"
+sw_new; mv "$sw_c" "$SW/elsewhere"; ln -s "$SW/elsewhere" "$sw_c"; sw_kept "a symlinked copy" "a link"
+[ -f "$SW/elsewhere/src/a.txt" ]; sw_t "and what it points at is untouched" $?
+sw_new; rm "$sw_c/.git"; sw_kept "a folder that is not the copy" "not this worktree's copy"
+sw_new; printf 'kept-out/\n' >> "$sw_p/.git/info/exclude"; sw_g -C "$sw_p" worktree add -q -b other "$sw_w/kept-out/in"; sw_kept "another worktree inside" "lies inside"
+sw_new; sw_g -C "$sw_p" worktree lock "$sw_w"; sw_kept "a locked worktree" "locked"
+
+# ignored files (R9)
+sw_ex() { printf '%s\n' "$@" >> "$sw_p/.git/info/exclude"; }
+for sw_d in "$sw_w" "$sw_c"; do
+  sw_new; sw_ex .env; printf 'S=1\n' > "$sw_d/.env"; sw_kept "an ignored file in ${sw_d##*/}" "unsaved: .env (ignored)"
+done
+sw_run --dry-run; [[ "$sw_out" == *"unsaved: .env (ignored)"* ]]; sw_t "a dry run says so too" $?
+sw_new; sw_ex cache/; mkdir -p "$sw_w/cache/node_modules/m"; printf 'x\n' > "$sw_w/cache/node_modules/m/i"; printf 'S=1\n' > "$sw_w/cache/.env"; sw_kept "an ignored file beside a rebuilt folder" "unsaved: cache/.env (ignored)"
+rm "$sw_w/cache/.env"; sw_gone "a rebuilt folder inside an ignored one is not kept for"
+sw_new; sw_ex data dist 'gen/' node_modules; mkdir -p "$sw_w/data" "$sw_p/data" "$sw_c/x/gen/schemas"
+printf 'two\n' > "$sw_w/data/in-a-branch"; printf 'mine\n' | tee "$sw_w/data/in-main" > "$sw_p/data/in-main"
+printf 's\n' > "$sw_c/x/gen/schemas/s"; ln -s "$SW" "$sw_w/node_modules"; sw_gone "ignored: in a branch, same in the main folder, rebuilt, or a link named so"
+[ -d "$SW/bin" ]; sw_t "and the link is not followed" $?
+sw_new; sw_ex dist; printf 'x\n' > "$sw_w/dist"; sw_kept "a file that only bears a rebuilt folder's name" "unsaved: dist (ignored)"
+sw_new; sw_ex data; mkdir "$sw_w/data"; printf 'mine\n' > "$sw_w/data/f"; ln -s "$sw_w/data" "$sw_p/data"; sw_run --dry-run; [[ "$sw_out" == *"unsaved: data/f (ignored)"* ]]; sw_t "a dry run sees through such a link" $?; sw_kept "the main folder only links back to it" "unsaved: data/f (ignored)"
+
+# submodule and index.lock (R12)
+sw_new; : > "$(sw_g -C "$sw_w" rev-parse --absolute-git-dir)/index.lock"; sw_kept "an index.lock" "index.lock"
+sw_new; sw_g -C "$sw_w" update-index --add --cacheinfo "160000,$(sw_g -C "$sw_w" rev-parse HEAD),sub"; sw_g -C "$sw_w" commit -qm sub; mkdir "$sw_w/sub" "$sw_c/sub"; sw_prs prs 48
+sw_run --dry-run; [[ "$sw_out" == *"kept: $sw_w  it has a submodule"* ]]; sw_t "a submodule, in a dry run" $?
+sw_kept "a submodule" "it has a submodule"; [ ! -e "$sw_wh/proj/kept" ]; sw_t "and nothing is saved first" $?
+
+# GitHub without the lock, then everything again under it (R10)
+sw_new; printf '#!/bin/bash\nflock -n %q true && touch %q\ncat %q\n' "$sw_wh/.handout.lock" "$SW/free" "$SW/prs" > "$SW/bin/gh"; sw_gone "a pair is removed after GitHub"; [ -e "$SW/free" ]; sw_t "GitHub is asked without the hand-out's lock" $?
+sw_new; printf '#!/bin/bash\n[ -e %q ] || { touch %q; cd %q; echo n > src/b; git add src; git -c user.name=t -c user.email=t@t commit -qm n; }\ncat %q\n' "$SW/once" "$SW/once" "$sw_w" "$SW/prs" > "$SW/bin/gh"; sw_kept "HEAD moved while GitHub was asked" "it changed while"
+sw_git() { printf '#!/bin/bash\ncase "$*" in *"%s"*) %s ;; esac\nexec %q "$@"\n' "$1" "$2" "$(command -v git)" > "$SW/bin/git"; chmod +x "$SW/bin/git"; }
+sw_back() { [ -f "$sw_w/src/a.txt" ] && [ -f "$sw_c/src/a.txt" ] && [ ! -e "$sw_w.sweeping" ] && [ ! -e "$sw_c.sweeping" ] && sw_g -C "$sw_w" status >/dev/null && [ "$(sw_g -C "$sw_p" worktree list | grep -c sweeping)" = 0 ]; }
+sw_new; sw_git 'worktree move' "echo late > $(printf %q "$sw_c")/src/late.txt"; sw_kept "a file written after the first look" "unsaved: src/late.txt"
+sw_back && [ "$(cat "$sw_c/src/late.txt")" = late ]; sw_t "both get their old names back, with the file" $?
+rm "$SW/bin/git" "$sw_c/src/late.txt"; sw_gone "the next run removes it"
+[ "$(ls -d "$sw_wh"/proj/kept/*.charles | wc -l)" = 1 ] && jq -se --arg f "$sw_w/.charles/big.log" '.[0].left_out == [$f]' "$sw_wh/sweep.jsonl" >/dev/null; sw_t "the earlier save of the records is used again, the big log is named (R13)" $?
+sw_new; sw_git 'worktree move' "echo more >> $(printf %q "$sw_w")/.charles/note"; sw_kept "a record written after its save" "changed during"
+sw_new; sw_git 'worktree move' "(cd $(printf %q "$sw_c") && exec sleep 5 >/dev/null 2>&1) & sleep 0.3"; sw_kept "a process that came after the first look" "is using it"; sw_back; sw_t "and the names are back" $?
+sw_new; flock "$sw_wh/.sweep.lock" sleep 3 & sw_bg=$!; sleep 0.2; sw_run; [ "$sw_out" = "another sweep is running" ] && [ -d "$sw_w" ]; sw_t "two sweeps never run at once" $?; wait "$sw_bg"
+
+# a sweep that stops half way (R11)
+sw_die() { sw_git "$1" "$2 kill -9 \$PPID; exit 1"; sw_run; rm "$SW/bin/git"; }
+sw_real="$(command -v git)"
+sw_new; sw_die 'worktree move' "$(printf '%q' "$sw_real") \"\$@\";"; [ -d "$sw_w.sweeping" ] && [ ! -e "$sw_w" ]; sw_t "killed after the rename" $?
+touch "$SW/gh-fail"; sw_kept "the next run puts it back" "put back"; sw_back; sw_t "as it was" $?
+sw_new; sw_die 'worktree remove' ""; [ ! -e "$sw_w.sweeping" ] && [ ! -e "$sw_c.sweeping" ] && [ ! -e "$sw_wh/sweep.jsonl" ]; sw_t "killed with git's entry left" $?
+sw_g -C "$sw_p" worktree add -q -b gone "$SW/trees/gone"; rm -rf "$SW/trees/gone"
+sw_run; [[ "$sw_out" == "removed: $sw_w (finished"* ]] && [ "$(wc -l < "$sw_wh/sweep.jsonl")" = 1 ] && [ "$(sw_g -C "$sw_p" worktree list | grep -c -e sweeping -e '\[gone\]')" = 1 ] && [ -z "$(ls "$sw_wh/.sweeping")" ]; sw_t "is finished, others' entries stay" $?
+sw_new; sw_die 'worktree move' "$(printf '%q' "$sw_real") \"\$@\";"
+sw_f="$(echo "$sw_wh"/.sweeping/*.json)"; jq -c '.stage = "checked"' "$sw_f" > "$SW/j" && cp "$SW/j" "$sw_f"; mv "$sw_c" "$sw_c.sweeping"; rm -r "$sw_w.sweeping/src"
+sw_run; [ ! -e "$sw_w.sweeping" ] && [ ! -e "$sw_c.sweeping" ] && [ "$(wc -l < "$sw_wh/sweep.jsonl")" = 1 ]; sw_t "a checked pair with half its files gone is deleted to the end" $?
+sw_new; sw_git 'worktree remove' "cp $(printf %q "$sw_wh")/.sweeping/*.json $(printf %q "$SW")/j; echo no >&2; exit 1"; sw_run; rm "$SW/bin/git"
+[[ "$sw_out" == "unfinished: $sw_w  "* ]] && [[ "$sw_out" != *kept:* ]]; sw_t "a removal that cannot finish never says kept" $?
+sw_run; cp "$SW/j" "$sw_wh/.sweeping/again.json"; sw_run; [ "$(wc -l < "$sw_wh/sweep.jsonl")" = 1 ] && [ -z "$(ls "$sw_wh/.sweeping")" ]; sw_t "and its log line is written once" $?
+sw_new; sw_ex node_modules; for sw_d in "$sw_w" "$sw_c"; do mkdir -p "$sw_d/node_modules/ro"; touch "$sw_d/node_modules/ro/f"; chmod 555 "$sw_d/node_modules/ro"; done; sw_gone "read-only folders in both"
+[ ! -e "$sw_w.sweeping" ] && [ ! -e "$sw_c.sweeping" ]; sw_t "leave nothing behind" $?
+
+# processes that cannot be looked into (R14)
+sw_new; python3 -c 'import ctypes,time; ctypes.CDLL(None).prctl(4,0); time.sleep(20)' "--dir=$sw_c" & sw_bg=$!; sleep 0.5; sw_kept "a closed process that names the copy" "process $sw_bg is using it"; kill "$sw_bg"
+sw_new; python3 -c 'import ctypes,os,time
+if os.fork() == 0: ctypes.CDLL(None).prctl(4,0); os._exit(0)
+time.sleep(60)' & sw_bg=$!; sleep 0.5; sw_gone "a closed zombie keeps nothing"; kill "$sw_bg"
+sw_out="$(python3 -I -B - "$(dirname "$WCS")/warcamp-sweep.py" 2>&1 <<'EOF2'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("s", sys.argv[1]); s = importlib.util.module_from_spec(spec); spec.loader.exec_module(s)
+ours = "1 0 259:7 / /data rw - ext4 d rw\n2 1 259:7 /wt /data/wt rw shared:1 - ext4 d rw\n3 0 0:22 / /proc rw - proc proc rw\n"
+def got(row): return s.bound(row + "\n", ours, ["/data/wt/job", "/data/wt/job.soldier"])
+assert got("9 8 259:7 /wt/job /app rw - ext4 d rw")
+assert got("9 8 259:7 /wt/job.soldier/src /s rw master:1 - ext4 d rw")
+assert not got("9 8 259:7 /wt/job2 /app rw - ext4 d rw")
+assert not got("9 8 259:7 /wt /app rw - ext4 d rw")
+assert not got("9 8 8:1 /wt/job /app rw - ext4 d rw")
+assert not got("9 8 0:99 / / rw - overlay overlay rw\n10 9 0:22 / /proc rw - proc proc rw")
+def held(row):
+    s.roster.read = lambda path: ours + row + "\n"
+    s.os.listdir = lambda path: []  # no process: only the mounts speak
+    try: s.in_use(["/data/wt/job", "/data/wt/job.soldier"])
+    except s.Keep as e: return str(e) == "something is mounted inside it"
+assert held("9 8 8:1 /mine /data/wt/job/data rw - ext4 e rw")
+assert held("9 8 8:1 / /data/wt/job.soldier/a\\040b rw - ext4 e rw")
+assert not held("9 8 8:1 /mine /data/wt/job2 rw - ext4 e rw")
+import io, os, tempfile
+plain = "1 0 259:4 / / rw - ext4 d rw\n"  # a disk mounted whole
+assert s.bound("9 8 259:4 /wt/job /mnt rw - ext4 d rw\n", plain, ["/wt/job"])
+assert not s.bound(plain, plain, ["/wt/job"])
+# a sandbox that can be looked into, but knows the copy as /mnt
+s.roster.read = lambda path: plain
+listdir, readlink, lstat = os.listdir, os.readlink, os.lstat
+s.os.listdir = lambda path: ["1"] if path == "/proc" else []
+s.os.readlink = lambda path: "/mnt"
+s.open = lambda path, mode: io.BytesIO(b"9 8 259:4 /wt/job.soldier /mnt rw - ext4 d rw\n")
+try: s.in_use(["/wt/job", "/wt/job.soldier"]); assert False
+except s.Keep as e: assert str(e) == "process 1 is using it"
+s.os.listdir, s.os.readlink = listdir, readlink
+# another user's folder, also in one that tools rebuild
+with tempfile.TemporaryDirectory() as d:
+    os.makedirs(d + "/node_modules/x"); s.walked(d)
+    s.os.lstat = lambda path: os.stat_result((*(st := lstat(path))[:4], st[4] + str(path).endswith("/x"), *st[5:]))
+    try: s.walked(d); assert False
+    except s.Keep as e: assert str(e) == "another user's folder inside it: node_modules/x"
+    finally: s.os.lstat = lstat
+print("ok")
+EOF2
+)"; [ "$sw_out" = ok ]; sw_t "a mount of either folder, or inside one, is told from others; so is another user's folder" $?
+
+# what the second review found (R17-R22)
+for sw_d in "$sw_w" "$sw_c"; do
+  sw_new; sw_g init -q "$sw_d/src"; printf 'only here\n' > "$sw_d/src/n"; sw_g -C "$sw_d/src" add n; sw_g -C "$sw_d/src" commit -qm x; rm "$sw_d/src/n"
+  sw_kept "a repository in a tracked folder of ${sw_d##*/}" "a repository inside it: src"
+done
+sw_new; sw_ex node_modules; mkdir -p "$sw_w/node_modules/m/.git"; sw_gone "a repository in a rebuilt folder keeps nothing"
+sw_new; sw_g -C "$sw_p" worktree add -q -b old "$SW/trees/shared"; rm -rf "$SW/trees/shared"; sw_g init -q "$SW/r2"; sw_g -C "$SW/r2" commit -q --allow-empty -m x; sw_g -C "$SW/r2" worktree add -q -b mine "$SW/trees/shared"
+cp "$SW/trees/shared/.git" "$SW/was"; sw_git 'worktree move' "touch $(printf %q "$sw_c")/src/late.txt"; sw_run; sw_back && [ -e "$sw_c/src/late.txt" ] && cmp -s "$SW/was" "$SW/trees/shared/.git"; sw_t "putting a pair back leaves another project's worktree alone" $?
+sw_new; sw_die 'worktree move' "mv $(printf '%q %q' "$sw_w" "$sw_w.sweeping");"; [ -d "$sw_w.sweeping" ] && touch "$SW/gh-fail" && sw_run && sw_back; sw_t "killed between the rename and git's note of it: put back" $?
+sw_new; sw_die 'worktree move' "$(printf '%q' "$sw_real") \"\$@\";"; mv "$sw_w.sweeping" "$sw_w" && touch "$SW/gh-fail" && sw_run && sw_back; sw_t "killed while putting back, before git's note of it: put back" $?
+printf '#!/bin/bash\ncd "$1"; g=(%q -c user.name=t -c user.email=t@t); "${g[@]}" checkout -q --detach; printf "n\\n" > src/a.txt; "${g[@]}" commit -qam n\n' "$sw_real" > "$BOX/sw-detach"
+sw_new; sw_git 'worktree move' "bash $(printf '%q %q' "$BOX/sw-detach" "$sw_w")"; sw_kept "a commit on no branch, made during the sweep" "sweep"; sw_back; sw_t "and the names are back" $?
+sw_new; sw_g -C "$sw_p" worktree move "$sw_w" "$sw_w.sweeping"; sw_run; [ -d "$sw_w.sweeping" ] && [[ "$sw_out" == "kept: $sw_w.sweeping  its name ends in .sweeping"* ]]; sw_t "a folder that only bears the name of one set aside is told" $?
+sw_new; sw_cond="$(sed -n '/w.sweeping" \]/s/ || continue$//p' "$(dirname "$WCS")/warcamp-claude.sh")"; mv "$sw_w" "$sw_w.sweeping"
+(w="$sw_w"; n=0; [() { n=$((n+1)); if builtin [ "$n" = 3 ]; then mv "$w.sweeping" "$w"; fi; builtin [ "$@"; }; if eval "$sw_cond"; then exit 1; else builtin [ "$n" = 4 ]; fi); sw_t "a worktree put back between two looks of the launcher is not called gone" $?
+sw_out="$(python3 -I - "$(dirname "$WCS")/warcamp-sweep.py" <<'EOF2'
+import re, sys
+print(*(w.strip('"(') for w in re.findall(r'os\.sync|"move"|"checked"\n|finish\(progress, job\)  #', open(sys.argv[1]).read())), sep="|")
+EOF2
+)"; [ "$(tr -d '\n"' <<<"$sw_out")" = 'os.sync|move|checked|os.sync|finish(progress, job)  #' ]; sw_t "saves reach the disk before the rename, the last check before the deletion" $?
+
+# the idle pass (R6)
+sw_idle() { sw_out="$(env HOME="$sw_h" WARCAMP_HOME="$sw_wh" PATH="$SW/bin:$PATH" WARCAMP_C13_DB="$SW/no-db" WARCAMP_C13_SETTINGS="$SW/no.json" WARCAMP_J5=/bin/false timeout 60 bash "$sw_wcs" idle pass 2>&1)"; sw_rc=$?; }
+sw_new; sw_idle; [ "$sw_rc" -eq 0 ] && [ ! -e "$sw_w" ] && [ ! -e "$sw_c" ] && [ -s "$sw_wh/sweep.jsonl" ]; sw_t "the idle pass removes and logs" $?
+sw_new; : > "$sw_wh/.sweep"; sw_idle; [ -d "$sw_w" ]; sw_t "the idle pass sweeps at most once an hour" $?
+touch -d '61 minutes ago' "$sw_wh/.sweep"; sw_idle; [ ! -e "$sw_w" ]; sw_t "and again after it" $?
+sw_new; flock "$sw_wh/.handout.lock" sleep 3 & sw_bg=$!; sleep 0.2; sw_t0=$SECONDS; sw_run; [ $((SECONDS - sw_t0)) -ge 2 ] && [ ! -e "$sw_w" ]; sw_t "a removal waits for the hand-out's lock" $?; wait "$sw_bg"
+sw_new; printf 'waiting: x  why\n' > "$sw_wh/proj/waiting"; : > "$sw_wh/proj/queue.jsonl"
+cp -r "$(dirname "$WCS")" "$SW/scripts"; printf 'raise SystemExit("boom")\n' > "$SW/scripts/warcamp-sweep.py"; sw_wcs="$SW/scripts/warcamp.sh"; sw_idle; sw_wcs="$WCS"
+[ "$sw_rc" -eq 0 ] && [[ "$sw_out" == *boom* ]] && [ ! -s "$sw_wh/proj/waiting" ]; sw_t "a failed sweep does not stop the hand-out" $?
+
+# the captain block (R7)
+cb_w block proj on >/dev/null
+for sw_cmd in 'warcamp sweep' 'bash ~/.local/bin/warcamp sweep' 'warcamp idle pass'; do cb_deny "refused: $sw_cmd" "$CB_PUSH" cap Bash "$(cb_cmd "$sw_cmd")"; done
+cb_deny "refused: the script run by itself" claude-checker cap Bash "$(cb_cmd "python3 $(dirname "$WCS")/warcamp-sweep.py")"
+cb_yes 'warcamp sweep --dry-run'
+cb_w block proj off >/dev/null; cb_silent "passes with the block off: warcamp sweep" cap Bash "$(cb_cmd 'warcamp sweep')"
+sw_out="$(bash "$WCS" help 2>&1)"; [[ "$sw_out" == *"sweep [--dry-run]"* ]] && grep -q 'warcamp sweep \[--dry-run\]' "$(dirname "$WCS")/../README.md"; sw_t "help and the README name it" $?
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
