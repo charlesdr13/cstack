@@ -8993,6 +8993,7 @@ cb_passes() { # LABEL, one command per line on stdin
       background:test("^(gh pr checks .*--watch|gh run watch|sleep$)")}' | python3 -I "$WN_ROOT/scripts/warcamp-block.py" --replay 2>&1)"; wc_rc=$?
   [ "$wc_rc" -eq 0 ] && [ -n "$wc_out" ] && ! grep -qv '^pass' <<<"$wc_out"; wc_t "$1" $?
 }
+[ "$(wc -w < "$WN_ROOT/rules/commander.md")" -le 1647 ]; wc_t "the commander rules are at most 1647 words" $?
 cb_passes "captain block passes every command in the commander rules" < <(grep -o '`[^`]*`' "$WN_ROOT/rules/commander.md" | tr -d '`')
 : > "$WC/next-lines"
 mkdir -p "$WC/golive"; cp "$WN_ROOT"/scripts/{warcamp.sh,run-common.sh} "$WC/golive/"
@@ -9005,15 +9006,29 @@ wn_new working; wn_start "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 wn_has "a soldier turn with no end is working" "Rules $wn_ver $wn_sha" "feat  rex  soldier working  (review rounds: 1)" "next: "
 [ "$(head -n 1 <<<"$wc_out")" = "Rules $wn_ver $wn_sha" ]; wc_t "next: the first line is the Rules line" $?
 wn_new stopped; wn_start 2026-01-01T00:09:00Z; wn_has "after 2 hours it stopped without a result" "soldier stopped without a result" "new worktree"
-wn_new dirty; echo x > "$W/wt/new.txt"; wn_has "uncommitted work" "uncommitted work" "git -C $W/wt status" "git -C $W/wt commit"
+wn_new dirty; echo x > "$W/wt/new.txt"; wn_has "uncommitted work" "uncommitted work" "git -C $W/wt status" "only files of the piece may have changed; then: git -C $W/wt add -A" "git -C $W/wt commit"
+[[ "$wc_out" != *claude-checker* ]]; wc_t "next: no helper reads the diff before the review" $?
 wn_new noreview; wn_drop '/"lane":"review"/d'
-wn_has "never reviewed: reviewer headers and the run" "never reviewed" "cstack:claude-reviewer" "charles-dir: $W/wt" "charles-plan: $W/wt/docs/specs/p.md" "charles-base: origin/main" "r1"
+wn_has "never reviewed: reviewer headers and the run" "never reviewed" "cstack:claude-reviewer" "in the same step have cstack:claude-checker (Agent tool) run the piece's proof commands, unless it is a small fix" "charles-dir: $W/wt" "charles-plan: $W/wt/docs/specs/p.md" "charles-base: origin/main" "r1"
 rm -r "$W/proj/.charles/runs/r1"; wn_has "with no run, init comes first" "never reviewed  (review rounds: 0)" "run-state.sh init $W/wt fast-flow"
 wn_new late; wn_seen; echo z > "$W/wt/late.txt"; sl_git -C "$W/wt" add late.txt; sl_git -C "$W/wt" commit -qm late; wn_has "a commit after the last review" "late.txt changed after the last review" "charles-dir: $W/wt"
 wn_new after; wc_add end implement im2 r1 '{soldier:"rex",rc:0}'; wn_has "soldier work after the last review" "soldier work after the last review" "charles-dir: $W/wt"
 wn_new running; wc_add start review rv2 r1 "{ts:\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"; wn_has "a review with no end is running" "review running"
-wn_new unrec; wc_add start review rv2 r1; wc_add end review rv2 r1 '{rc:0}'; wn_has "a finished review nobody recorded" "a finished review is not recorded" "CHARLES_RUN=r1 bash" "phase $W/wt review"
-wn_new open; sed -i 's/open: 0/open: 2/' "$W/proj/.charles/runs/r1/RUN.md"; wn_has "open findings go to the soldier" "findings open  (review rounds: 1)" "send every proven finding"
+wn_new unrec; wc_add start review rv2 r1; wc_add end review rv2 r1 '{rc:0}'
+wn_send='to rex at once, word for word (j5_send_message), with this instruction: run each Repro before touching the code; where it shows the fault, '
+wn_fix='write a test that fails, then fix it; where it does not, change nothing and send back the command and its output'
+wn_brake='do not patch: rebuild that part another way, or cut it; where it does not, change nothing'
+wn_has "a finished review nobody recorded" "a finished review is not recorded" \
+  'With nothing Critical or Required in it and no failed proof command, record: CHARLES_RUN=r1 bash ' 'phase '"$W"'/wt review "0 proven, 0 dropped; open: 0"; else send every Critical and Required finding and failed proof '"$wn_send$wn_fix"'; when it answers, have cstack:claude-checker'
+wn_has "then only the disputed and the dangerous Repros, then the record" 'run only the Repros rex calls wrong and every one on money, sign-in or data loss; k is the proven ones not fixed; then: CHARLES_RUN=r1 bash ' 'review "<n> proven, <m> dropped; open: <k>"'
+[[ "$wc_out" != *"send them again"* ]]; wc_t "next: before the sailor worked again, nothing about an answer" $?
+wc_add end implement im2 r1 '{soldier:"rex",rc:0}'; wn_has "a sailor's answer does not hide the missing record, and is not asked for twice" "a finished review is not recorded" "rex worked after it: if that was its answer to the findings, do not send them again"
+wc_add start review rv3 r1 "{ts:\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"; wn_has "a running review is told before an unrecorded one" "review running"
+wn_round() { wc_add start review "$1" r1; wc_add end review "$1" r1 '{rc:0}'; }
+wn_new brake; wn_round rv2; wn_round rv3; sed -i 's/^## Open items/- [00:30Z] review\n  ```\n  1 proven, 0 dropped; open: 1\n  ```\n\n&/' "$W/proj/.charles/runs/r1/RUN.md"
+wn_has "two rounds recorded and one not: rebuild or cut" "a finished review is not recorded  (review rounds: 2)" "$wn_send$wn_brake"
+[[ "$wc_out" != *"then fix it"* ]]; wc_t "next: and no patching" $?
+wn_new open; sed -i 's/open: 0/open: 2/' "$W/proj/.charles/runs/r1/RUN.md"; wn_has "open findings go to the soldier" "findings open  (review rounds: 1)" "send every proven finding $wn_send$wn_fix"
 
 # R10
 wn_third() { local i; for i in 2 3; do wc_add start review "rv$i" r1; wc_add end review "rv$i" r1 '{rc:0}'
@@ -9100,7 +9115,7 @@ wn_next "$W/proj"; [ "$wc_out" = "$wn_a" ] && [[ "$wc_out" != *idle* ]]; wc_t "n
 wc_out="$(cd "$W/wt/src" && env PATH="$W/bin:$PATH" bash "$WCS" next 2>&1)"; wc_rc=$?; [ "$wc_out" = "$wn_a" ]; wc_t "next: with no argument, the current folder" $?
 wn_next "$BOX/plain"; [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"not a git repository"* ]]; wc_t "next: outside a repo says so" $?
 # the prose in front of each command goes, so the command itself is judged
-cb_passes "captain block passes every command warcamp next printed" < <(sed 's/^next: //; s/.*own tests: //; s/\(check it\|then\): /; /g' "$WC/next-lines" | sort -u)
+cb_passes "captain block passes every command warcamp next printed" < <(sed 's/^next: //; s/.*own tests: //; s/\(check it\|record\|then\): /; /g' "$WC/next-lines" | sort -u)
 
 # --- hand-out triggers (ho_): a stub warcamp-handout.py that records how it was started -----------
 HO="$BOX/ho"; mkdir -p "$HO/repo"; cp -r "$WN_ROOT/scripts" "$HO/scripts"
@@ -9795,6 +9810,22 @@ HO_THREAD="" ho_add "$(ho_piece a app/a)"; [[ "$ho_out" == "REFUSED: T3CODE_THRE
 ho_out="$(echo nope | ho_w queue "$ho_p" --file -)"; [[ "$ho_out" == "REFUSED: "* ]] || ho_bad="$ho_bad json"
 ho_out="$(ho_w queue "$ho_p" --drop nope)"; [[ "$ho_out" == "REFUSED: "* ]] || ho_bad="$ho_bad drop"
 ho_out="$ho_bad"; [ -z "$ho_bad" ] && [ "$(ho_snap)" = "$ho_before" ]; ho_t "queue refuses each bad input and writes nothing" $?
+
+# past mistakes of the ship in the start message
+ho_rec() { jq -nc --arg r "$1" --arg at "2026-01-$2T00:00:00Z" --arg w "$3" '{run:$r,at:$at,state:"done",wrong:$w}'; }
+ho_msg() { ho_new; mkdir -p "$ho_wh/mate/bo"; echo fleet > "$ho_wh/proj/ship"; echo fleet > "$ho_wh/mate/ship"; printf 'Field: y\n' > "$ho_wh/mate/bo/agent.md"; "$@"; ho_add "$(ho_piece one app/one)"; }
+ho_plain="$(printf '%s\n' 'Goal: do one' '' 'Change only these files (a path ending in / is a folder); nothing else may change:' '- app/one' '' 'Prove it with:' true '' \
+  'Report to your captain, agent:j5:a2a:cap-1, with j5_send_message.' 'Read your lessons.md and check each line against your diff before you report.' 'Run only the tests for what you changed.')"
+ho_msg true; [ "$(cat "$HO/bin/msg")" = "$ho_plain" ]; ho_t "handout: no past mistake, the message as before" $?
+ho_recs() { { ho_rec a 01 'left the lamp on'; ho_rec b 03 'fed the cat twice'; } > "$ho_wh/proj/ann/reflections.jsonl"
+  { ho_rec c 02 'lost the map'; ho_rec d 04 'left the lamp on'; } > "$ho_wh/mate/bo/reflections.jsonl"; }
+ho_msg ho_recs
+ho_want="$(printf '%s\n' 'Mistakes this crew made before: avoid them while building, and check your diff against them before you report.' '- left the lamp on' '- fed the cat twice' '- lost the map')"
+[[ "$(cat "$HO/bin/msg")" == *$'true\n\n'"$ho_want"$'\n\nReport to your captain'* ]]; ho_t "handout: the ship's past mistakes, newest first, each once" $?
+ho_bad_rec() { mkdir "$ho_wh/proj/ann/reflections.jsonl"; }
+ho_msg ho_bad_rec; [ "$(cat "$HO/bin/msg")" = "$ho_plain" ] && [[ "$ho_out" == *"STARTED proj/one"* ]]; ho_t "handout: an unreadable record still starts the piece" $?
+ho_bad_json() { printf '{"run":\n\377\n[1]\n' > "$ho_wh/proj/ann/reflections.jsonl"; }
+ho_msg ho_bad_json; [ "$(cat "$HO/bin/msg")" = "$ho_plain" ] && [[ "$ho_out" == *"STARTED proj/one"* ]]; ho_t "handout: a broken record still starts the piece" $?
 
 # R5, R6: the first start, then a busy sailor gets a deckhand
 ho_new; ho_add "$(ho_piece one app/one '{"brief":"mind the gap"}')"
@@ -11065,7 +11096,7 @@ in_run "$in_app"; [ "$in_rc" -eq 0 ] && [ ! -e "$in_box/past.md" ]; in_t "broken
 grep -q 'past\.md' "$in_root/agents/claude-reviewer.md" && grep -qi 'every case' "$in_root/agents/claude-reviewer.md"; in_t "the reviewer is told about past.md" $?
 grep -q 'warcamp inspector <project>' "$in_root/README.md" && grep -q 'past\.md' "$in_root/README.md" && grep -q '^#   warcamp .*inspector' "$in_root/scripts/warcamp.sh" \
   && [[ "$(bash "$in_root/scripts/warcamp.sh" help 2>&1)" == *'inspector <project>'* ]]; in_t "the README, the header and the usage line name it" $?
-jq -e '.version == "3.24.1"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.24.1" and .plugins[0].version == "3.24.1"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.24.1" $?
+jq -e '.version == "3.25.0"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.25.0" and .plugins[0].version == "3.25.0"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.25.0" $?
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

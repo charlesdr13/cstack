@@ -704,6 +704,16 @@ def inspector(args):
     return 1
 
 
+def past_mistakes(project):
+    """The newest 12 different `wrong` lines from the reflections of all the sailors of the project's ship."""
+    records = []
+    for repo in [project] + [n for n, _ in mates(project)]:
+        for soldier in soldiers_of(repo):
+            records += reversed(list(journal(os.path.join(HOME, repo, soldier)).values()))
+    records.sort(key=lambda r: text(r, "at"), reverse=True)
+    return list(dict.fromkeys(w for w in (printable(r.get("wrong"), 90) for r in records) if w))[:12]
+
+
 def inspect(_args):
     """For codex-run.sh: the inspector of the current folder's ship, then the crews' newest past mistakes."""
     # by main checkout, not by where the folder lies: a linked worktree counts, a namesake repo does not
@@ -716,13 +726,7 @@ def inspect(_args):
     name = known and os.path.realpath(known) == os.path.realpath(main) and inspector_of(project)
     if not name:
         return 0
-    records = []
-    for repo in [project] + [n for n, _ in mates(project)]:
-        for soldier in soldiers_of(repo):
-            records += reversed(list(journal(os.path.join(HOME, repo, soldier)).values()))
-    records.sort(key=lambda r: text(r, "at"), reverse=True)
-    wrong = list(dict.fromkeys(w for w in (printable(r.get("wrong"), 90) for r in records) if w))[:12]
-    print("\n".join([name] + ["- " + w for w in wrong]))
+    print("\n".join([name] + ["- " + w for w in past_mistakes(project)]))
     return 0
 
 

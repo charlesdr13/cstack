@@ -70,6 +70,10 @@ close_cmd() { printf 'CHARLES_RUN=%s bash %q/run-state.sh close %q "<outcome>"' 
 merged_next() {
   say "$1, run still open" "if it needs a deploy by hand: warcamp golive $(printf %q "$ROOT") --deploy \"<cmd>\" --check \"<cmd>\" --undo \"<cmd>\" --undo-check \"<cmd>\" [--sql <file>]; then: $(close_cmd "$RUN")"
 }
+send_findings() { # send_findings WHICH WHAT-TO-DO-WITH-A-FAULT
+  printf 'send every %s to %s at once, word for word (j5_send_message), with this instruction: run each Repro before touching the code; where it shows the fault, %s; where it does not, change nothing and send back the command and its output' "$1" "$SOLD" "$2"
+}
+FIX="write a test that fails, then fix it"
 review_next() { # review_next STATE: the run first if there is none, then the reviewer
   local spec="" first=""
   [ -z "$RUN" ] || [ "$CLOSED" = 1 ] || spec="$(sed -n 's/^- spec: //p' "$ROOT/.charles/runs/$RUN/RUN.md" | head -n 1)"
@@ -78,7 +82,7 @@ review_next() { # review_next STATE: the run first if there is none, then the re
     first="bash $(printf %q "$SCRIPT_DIR")/run-state.sh init $(printf %q "$W") fast-flow \"<goal>\" --spec <plan>, commit everything, then "
   else first="for run $RUN, "
   fi
-  say "$1" "${first}Agent tool, subagent_type cstack:claude-reviewer, with a prompt that starts:
+  say "$1" "${first}Agent tool, subagent_type cstack:claude-reviewer, and in the same step have cstack:claude-checker (Agent tool) run the piece's proof commands, unless it is a small fix. The reviewer's prompt starts:
 charles-dir: $W
 charles-plan: ${spec:-<plan>}
 charles-base: $DEF"
@@ -125,7 +129,7 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
   [ -d "$W" ] && [ -x "$W" ] || say "cannot read the folder $W: it is gone or closed to you"
   status="$(g -C "$W" status --porcelain --untracked-files=all -- . ':(exclude).charles' 2>&1)" \
     || say "cannot read git status: $(head -n 1 <<<"${status:-timed out}")"
-  [ -z "$status" ] || outcome_only "$W" "$status" || { stopped; false; } || say "uncommitted work" "check it: git -C $q status; have cstack:claude-checker (Agent tool) read the diff; then: git -C $q add -A && git -C $q reset -q -- .charles && git -C $q commit -m \"$SOLD: $BRANCH\""
+  [ -z "$status" ] || outcome_only "$W" "$status" || { stopped; false; } || say "uncommitted work" "check it: git -C $q status; only files of the piece may have changed; then: git -C $q add -A && git -C $q reset -q -- .charles && git -C $q commit -m \"$SOLD: $BRANCH\""
 
   # ---- GitHub ----
   [ -n "$DEF" ] || say "cannot tell the default branch: no origin/HEAD, origin/main or origin/master here"
@@ -180,17 +184,23 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
     running) say "review running" "wait for the reviewer to finish" ;;
     failed|stopped) review_next "never reviewed (the last review $RSTATE)" ;;
   esac
+  local n why late plan record fix="$FIX" sent=""
+  # before the sailor's later work: its answer must not hide the missing record
+  n="$(jq -r --arg r "$RUN" 'select(.event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r) | .run' "$EV" | sort -u | wc -l)"
+  if [ "$n" -gt "$ROUNDS" ]; then
+    record="CHARLES_RUN=$RUN bash $(printf %q "$SCRIPT_DIR")/run-state.sh phase $q review"
+    [ "$ROUNDS" -lt 2 ] || fix="do not patch: rebuild that part another way, or cut it"
+    [ "$AFTER" = 0 ] || sent="$SOLD worked after it: if that was its answer to the findings, do not send them again, go on with the checker. "
+    say "a finished review is not recorded" "${sent}With nothing Critical or Required in it and no failed proof command, record: $record \"0 proven, 0 dropped; open: 0\"; else $(send_findings "Critical and Required finding and failed proof" "$fix"); when it answers, have cstack:claude-checker (Agent tool) run only the Repros $SOLD calls wrong and every one on money, sign-in or data loss; k is the proven ones not fixed; then: $record \"<n> proven, <m> dropped; open: <k>\""
+  fi
   [ "$AFTER" = 0 ] || review_next "soldier work after the last review"
-  local n why late plan
   plan="$(sed -n 's/^- spec: //p' "$runmd" | head -n 1)"; plan="${plan#"$W"/}"; plan="${plan#"$ROOT"/}"
   late="$(charles_unreviewed "$W" "$RHEAD" "$HEAD" "$DEF" "${plan#./}")" || review_next "cannot tell what the last review saw"
   [ -z "$late" ] || review_next "$(head -n 1 <<<"$late") changed after the last review"
-  n="$(jq -r --arg r "$RUN" 'select(.event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r) | .run' "$EV" | sort -u | wc -l)"
-  [ "$n" -le "$ROUNDS" ] || say "a finished review is not recorded" "have cstack:claude-checker (Agent tool) run the Repro of each Critical or Required finding, then: CHARLES_RUN=$RUN bash $(printf %q "$SCRIPT_DIR")/run-state.sh phase $q review \"<n> proven, <m> dropped; open: <k>\""
   if ! why="$(charles_review_passed "$runmd" "$TMP" "$RUN")"; then
     [ "$why" = "review has open findings" ] || review_next "$why"
     [ "$ROUNDS" -lt 3 ] || say "findings open" "stop patching and change the approach: $ROUNDS rounds have not closed it, so have $SOLD rebuild that part another way, or cut it"
-    say "findings open" "send every proven finding to $SOLD at once (j5_send_message) and ask for a test that fails without each fix"
+    say "findings open" "$(send_findings "proven finding" "$FIX")"
   fi
 
   # ---- push, checks, merge ----

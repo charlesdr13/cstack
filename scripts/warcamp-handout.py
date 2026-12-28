@@ -600,6 +600,16 @@ def make_sailor(repo, p, sailor):
     return made
 
 
+def mistakes(project):
+    """The message lines on the crew's past mistakes; none when there are none or they cannot be read."""
+    try:
+        wrong = roster.past_mistakes(project)
+    except Exception:  # a hint: no record may fail a start
+        return []
+    head = "Mistakes this crew made before: avoid them while building, and check your diff against them before you report."
+    return [head, *["- " + w for w in wrong], ""] if wrong else []
+
+
 def message(p):
     return "\n".join([
         "Goal: " + p["goal"], "",
@@ -607,6 +617,7 @@ def message(p):
         *["- " + f for f in p["files"]], "",
         *([p["brief"], ""] if p.get("brief") else []),
         "Prove it with:", *p["prove"], "",
+        *mistakes(p["project"]),
         "Report to your captain, %s, with j5_send_message." % p.get("captain"),
         "Read your lessons.md and check each line against your diff before you report.",
         "Run only the tests for what you changed.", ""])
