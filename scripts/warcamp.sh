@@ -2,6 +2,8 @@
 # warcamp.sh — push a soldier's work: check the review saw it, push, open the PR.
 #
 #   warcamp push <dir> --title T --body-file F
+#   warcamp push <dir> --first          (HEAD becomes the default branch of an empty, private GitHub repo;
+#                                        gitleaks must pass, no workflow files; no review, no PR)
 #   warcamp next [<dir>]                (warcamp-next.sh)
 #   warcamp rules [vice]                (rules/commander.md, then the page of this folder's project;
 #                                        vice: rules/vice-chat.md alone)
@@ -15,8 +17,8 @@
 #   warcamp idle [on|off|pass]          (warcamp-idle.py)
 #   warcamp sweep [--dry-run]           (warcamp-sweep.py)
 #
-# Prints `PUSHED <sha> <pr>` and exits 0, or `REFUSED: <reason>` / `FAILED: <step>` and exits 1.
-# Exit 2 is a usage error. Needs git, gh and jq. Every try, allowed or not, is logged to the
+# Prints `PUSHED <sha> <pr>` (--first: the repo url) and exits 0, or `REFUSED: <reason>` / `FAILED: <step>` and exits 1.
+# Exit 2 is a usage error. Needs git, gh and jq (--first: also gitleaks). Every try, allowed or not, is logged to the
 # dispatch log. Hooks are off for every git command: a soldier can edit hook files.
 # Ranks: ${WARCAMP_HOME:-~/.warcamp}/<project>/<soldier>/rank = rookie (default) | private | sergeant | lieutenant.
 # A rank is logged with the push; it stops nothing.
@@ -25,7 +27,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
 . "$SCRIPT_DIR/run-common.sh"
 
-usage() { echo "usage: warcamp push <dir> --title T --body-file F | next [<dir>] | rules [vice] | golive ... | show | rank | recruit | page <project> [--file F] | ship <name> <repo dir>... | inspector <project> [<name>|off] | reflect <project> [<run>] | reflect --undo <project>/<soldier> | queue <dir> --file F|--drop <id> | handout [--replay] | idle [on|off|pass] | sweep [--dry-run] | block <project> on|off | vice <project> [on|off|undo <id>|test] | vice --brainstorm [<dir>]" >&2; exit 2; }
+usage() { echo "usage: warcamp push <dir> --title T --body-file F|--first | next [<dir>] | rules [vice] | golive ... | show | rank | recruit | page <project> [--file F] | ship <name> <repo dir>... | inspector <project> [<name>|off] | reflect <project> [<run>] | reflect --undo <project>/<soldier> | queue <dir> --file F|--drop <id> | handout [--replay] | idle [on|off|pass] | sweep [--dry-run] | block <project> on|off | vice <project> [on|off|undo <id>|test] | vice --brainstorm [<dir>]" >&2; exit 2; }
 case "${1:-}" in
   show|rank|recruit|page|ship|inspector) exec python3 -I "$SCRIPT_DIR/warcamp-roster.py" "$@" ;;
   reflect) shift; exec python3 -I "$SCRIPT_DIR/warcamp-reflect.py" "$@" ;;
@@ -45,18 +47,20 @@ case "${1:-}" in
     [ $# -eq 2 ] || python3 -I "$SCRIPT_DIR/warcamp-roster.py" here 2>/dev/null; exit 0 ;;
 esac
 [ "${1:-}" = push ] || usage; shift
-DIR=""; TITLE=""; BODYF=""
+DIR=""; TITLE=""; BODYF=""; FIRST=""; PRTEXT=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --title) [ $# -ge 2 ] || usage; TITLE="$2"; shift 2 ;;
-    --body-file) [ $# -ge 2 ] || usage; BODYF="$2"; shift 2 ;;
+    --title) [ $# -ge 2 ] || usage; TITLE="$2"; PRTEXT=1; shift 2 ;;
+    --body-file) [ $# -ge 2 ] || usage; BODYF="$2"; PRTEXT=1; shift 2 ;;
+    --first) FIRST=1; shift ;;
     -*) usage ;;
     *) [ -z "$DIR" ] || usage; DIR="$1"; shift ;;
   esac
 done
-[ -d "$DIR" ] && [ -n "$TITLE" ] && [ -r "$BODYF" ] || usage
+[ -d "$DIR" ] || usage
+if [ -n "$FIRST" ]; then [ -z "$PRTEXT" ] || usage; else [ -n "$TITLE" ] && [ -r "$BODYF" ] || usage; fi
 for t in git gh jq; do command -v "$t" >/dev/null 2>&1 || { echo "warcamp: $t is required" >&2; exit 2; }; done
-DIR="$(cd "$DIR" && pwd -P)"; BODYF="$(realpath "$BODYF")"
+DIR="$(cd "$DIR" && pwd -P)"; [ -n "$FIRST" ] || BODYF="$(realpath "$BODYF")"
 ROOT="$(charles_run_root "$DIR")" || exit 2
 
 GITENV=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE GIT_TERMINAL_PROMPT=0)
@@ -75,6 +79,66 @@ finish() { # finish ACTION REASON: log the try, say it, exit
   exit "$rc"
 }
 refuse() { finish refused "$1"; }
+gh_() { (cd "$DIR" && "${GITENV[@]}" gh "$@"); }
+
+# ---- --first: the first upload to an empty private repo; there is nothing to review it against -------
+if [ -n "$FIRST" ]; then
+  GITENV=(env -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS "${GITENV[@]:1}" GIT_NO_REPLACE_OBJECTS=1)
+  [ -z "$(g status --porcelain --untracked-files=all -- . ':(exclude).charles')" ] || refuse "the tree is not clean: commit first"
+  SHA="$(g rev-parse --verify -q HEAD)" || refuse "no commit on HEAD"
+  mapfile -t urls < <(g config --get-all remote.origin.pushurl)
+  [ "${#urls[@]}" -gt 0 ] || mapfile -t urls < <(g config --get-all remote.origin.url)
+  [ "${#urls[@]}" -eq 1 ] && [[ "${urls[0]}" =~ ^(https://github\.com/|ssh://git@github\.com/|git@github\.com:)([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)$ ]] \
+    || refuse "origin's push address is not exactly one GitHub address"
+  URL="${urls[0]}"; slug="${BASH_REMATCH[2]}/${BASH_REMATCH[3]%.git}"
+  # Scan and push from an empty repo that only borrows the objects: no config, attribute, graft or ignore file
+  # of the real one can hide a file or redirect the push. A set pushurl also switches pushInsteadOf off.
+  C="$TMP/clean.git"; c() { "${GITENV[@]}" git -c core.hooksPath=/dev/null -C "$C" "$@"; }
+  { "${GITENV[@]}" git init -q --bare --template= "$C" && g rev-parse --path-format=absolute --git-path objects > "$C/objects/info/alternates" \
+    && c config remote.up.url "$URL" && c config remote.up.pushurl "$URL"; } || refuse "cannot make a clean repo to scan"
+  c rev-list --objects "$SHA" >/dev/null 2>&1 || refuse "the whole history is not here (a shallow or partial clone?)"
+  refs="$(c ls-remote up 2>/dev/null)" || refuse "cannot read origin"
+  [ -z "$refs" ] || refuse "origin is not empty: --first is only for a repo without any branch or tag"
+  info="$(gh_ api --hostname github.com "repos/$slug" 2>/dev/null)" || refuse "cannot ask GitHub about $slug"
+  [ "$(jq -r .visibility <<<"$info" 2>/dev/null)" = private ] || refuse "GitHub does not say $slug is private"
+  DEF="$(jq -r '.default_branch // empty' <<<"$info")"
+  { [ -n "$DEF" ] && g check-ref-format "refs/heads/$DEF"; } || refuse "GitHub reports no default branch for $slug"
+  BRANCH="$DEF"
+  wf="$(g ls-tree -r --full-tree --name-only "$SHA" -- .github/workflows)" || refuse "cannot list the files of HEAD"
+  [ -z "$wf" ] || refuse "HEAD holds .github/workflows, which would run unreviewed: add it in the next, reviewed push"
+
+  command -v gitleaks >/dev/null 2>&1 || refuse "gitleaks is not installed"
+  mkdir "$TMP/ign"; ign="$TMP/ign/.gitleaksignore"; : > "$ign"
+  [ -z "$(c ls-tree "$SHA" -- .gitleaksignore)" ] || c cat-file blob "$SHA:.gitleaksignore" > "$ign" || refuse "cannot read .gitleaksignore"
+  cleared="$(grep -avE '^[[:space:]]*(#|$)' "$ign")"
+  # without the commit, an entry clears that line in every commit
+  [ -z "$cleared" ] || ! grep -qavE '^[0-9a-f]{40}:.+:[^:]+:[0-9]+$' <<<"$cleared" || refuse ".gitleaksignore may hold only exact fingerprints: <commit>:<file>:<rule>:<line>"
+  printf '[extend]\nuseDefault = true\n' > "$TMP/rules.toml"
+  leaks() { # leaks SAID COMMAND ARG...: sets n; a scan that broke still says "no leaks found" and exits 0
+    local said="$1" cmd="$2" rc; shift 2
+    "${GITENV[@]}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null gitleaks "$cmd" "$@" -c "$TMP/rules.toml" -i "$TMP/ign" \
+      --ignore-gitleaks-allow --redact --no-banner --no-color -l info -f json -r "$TMP/leaks.json" > "$TMP/scan" 2>&1; rc=$?
+    n="$(jq 'if type == "array" then length else error("not a list") end' "$TMP/leaks.json" 2>/dev/null)" && [ -n "$n" ] \
+      && ! grep -qE '(^| )ERR ' "$TMP/scan" && grep -qE "(^| )$said" "$TMP/scan" && { [ "$rc" -eq 0 ] || [ "$n" -gt 0 ]; } \
+      || refuse "the gitleaks scan broke: nothing is proven"
+  }
+  # -m: merge commits; --text: the user's own attributes file cannot hide text either
+  leaks '[1-9][0-9]* commits scanned' git "$C" --log-opts="-m --root --text $SHA"
+  if [ "$n" -gt 0 ]; then
+    fps="$(jq -r '.[].Fingerprint' "$TMP/leaks.json" | sort -u | tr '\n' ' ')"
+    refuse "gitleaks found secrets: ${fps}(remove them from history; a proven false alarm: add its exact fingerprint to a committed .gitleaksignore)"
+  fi
+  c log --format=%B "$SHA" > "$TMP/messages" || refuse "cannot read the commit messages"
+  leaks 'scanned ~[1-9]' stdin < "$TMP/messages"
+  [ "$n" -eq 0 ] || refuse "gitleaks found a secret in a commit message: reword it"
+  cleared="$(tr '\n' ' ' <<<"$cleared")"; cleared="${cleared%% }"
+
+  c push -q --no-follow-tags --no-recurse-submodules up "$SHA:refs/heads/$DEF" || finish failed "push of $DEF failed"
+  { g fetch -q origin 2>/dev/null && g remote set-head origin "$DEF" >/dev/null 2>&1; } || echo "warcamp: pushed, but could not fetch origin or set origin/HEAD" >&2
+  PR="https://github.com/$slug"
+  [ -z "$cleared" ] || echo "cleared by .gitleaksignore: $cleared"
+  finish pushed "${cleared:+cleared: $cleared}"
+fi
 
 # ---- the run: the one whose review graded DIR last, so another tree's review can't cover this one ---
 LOG="$ROOT/.charles/dispatches.jsonl"
@@ -88,7 +152,10 @@ RUNMD="$ROOT/.charles/runs/$RUN/RUN.md"
 BRANCH="$(g symbolic-ref -q --short HEAD)" || refuse "HEAD is detached"
 SHA="$(g rev-parse --verify -q HEAD)" || refuse "no commit on HEAD"   # the one sha checked and pushed
 DEF="$(g ls-remote --symref origin HEAD 2>/dev/null | awk -F'\t' '$1 ~ /^ref: refs\/heads\// { sub(/^ref: refs\/heads\//, "", $1); print $1; exit }')"
-[ -n "$DEF" ] || refuse "cannot tell the default branch of origin"
+if [ -z "$DEF" ]; then
+  refs="$(g ls-remote origin 2>/dev/null)" && [ -z "$refs" ] && refuse "origin is empty: upload the first commit with warcamp push <dir> --first"
+  refuse "cannot tell the default branch of origin"
+fi
 g fetch -q origin "refs/heads/$DEF" 2>/dev/null || refuse "cannot fetch origin"
 BASE="$(g rev-parse --verify -q 'FETCH_HEAD^{commit}')" || refuse "cannot fetch origin"
 [ "$BRANCH" != "$DEF" ] || refuse "HEAD is on the default branch ($DEF)"
@@ -174,7 +241,6 @@ names=(rookie private sergeant lieutenant "first mate"); RANK="${names[$low]}"
 
 # ---- push exactly the checked sha, then the PR ------------------------------------------------------
 g push -q origin "$SHA:refs/heads/$BRANCH" || finish failed "push of $BRANCH failed"
-gh_() { (cd "$DIR" && "${GITENV[@]}" gh "$@"); }
 PR="$(gh_ pr list --head "$BRANCH" --state open --json url -q '.[0].url // empty')" || finish failed "pushed, but could not list pull requests"
 [ -n "$PR" ] || PR="$(gh_ pr create --head "$BRANCH" --base "$DEF" --title "$TITLE" --body-file "$BODYF" | tail -n 1)"
 [[ "$PR" == http* ]] || { PR=""; finish failed "pushed, but opening the pull request failed"; }
