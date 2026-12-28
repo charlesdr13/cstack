@@ -3467,7 +3467,11 @@ HOME="$CB/user2" cb_silent "Read of a handoff, ~/.claude being a repo" cap Read 
 cb_deny "NotebookEdit of code" "$CB_Q" cap NotebookEdit "$(cb_path notebook_path "$CBR/src/a.ipynb")"
 cb_deny "Agent that builds" "$CB_CHECK" cap Agent '{"subagent_type":"cstack:claude-implementer"}'
 cb_deny "Task with no type" "$CB_CHECK" cap Task '{}'
-for a in checker reviewer explorer; do cb_silent "Agent claude-$a" cap Agent "{\"subagent_type\":\"cstack:claude-$a\"}"; done
+cb_deny "Agent that builds: told to queue it" "$CB_Q" cap Agent '{"subagent_type":"general-purpose"}'
+for a in checker reviewer explorer; do
+  cb_silent "Agent claude-$a" cap Agent "{\"subagent_type\":\"cstack:claude-$a\"}"
+  cb_deny "Agent claude-$a on a model of the captain's choice" "$CB_Q" cap Agent "{\"subagent_type\":\"cstack:claude-$a\",\"model\":\"opus\"}"
+done
 
 jq -e '.hooks.PreToolUse | any(.matcher == "Bash|Monitor|Edit|Write|NotebookEdit|Read|Grep|Glob|Agent|Task"
   and (.hooks[0].command | endswith("/hooks/captain-block.sh")))' "$cb_root/hooks/hooks.json" >/dev/null; cb_t "hooks.json wires it" $?
