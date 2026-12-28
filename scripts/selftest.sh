@@ -8117,6 +8117,11 @@ if [ -n "$sl_n1" ] && [ -n "$sl_n2" ] && [ -n "$sl_n3" ] && [ "$sl_n1" -lt "$sl_
 else
   echo "  FAIL  system prompt order wrong ($sl_n1 $sl_n2 $sl_n3)"; fail=$((fail+1))
 fi
+if grep -qx '## Aim' "$SL/out/system.md" && grep -qF 'same files' "$SL/out/system.md"; then
+  echo "  PASS  the soldier lane's system prompt carries the Aim section"; pass=$((pass+1))
+else
+  echo "  FAIL  soldier lane system prompt lacks the Aim section"; fail=$((fail+1))
+fi
 # the run above had no ponytail installed: the implementer body goes in untouched
 sl_body="$(awk 'f >= 2 { print } /^---$/ { f++ }' "$REPO_ROOT/agents/claude-implementer.md")"
 if [ "$(head -n "$(wc -l <<<"$sl_body")" "$SL/out/system.md")" = "$sl_body" ] && grep -q 'If a skill named' "$SL/out/system.md"; then
@@ -8346,6 +8351,8 @@ jq -es --arg c "$wt_copy" --arg s "$S" '
   and ($r[5].subtype | endswith("reload_plugins") and . != "reload_plugins") and $r[6] == {subtype:"interrupt"}
   and (last.message.content[0].text | endswith("edit \($c)/a.txt in \($c). not \($s)2"))' "$WT_/out/stdin" >/dev/null && ! LC_ALL=C grep -q '[^ -~]' "$WT_/out/stdin"
 wt_t "stdin is an allow list, rewritten as ASCII, with the soldier's text and the copy's path" $? "$(cat "$WT_/out/stdin")"
+jq -es '.[0].request.appendSystemPrompt | contains("\n## Aim\n") and contains("same files")' "$WT_/out/stdin" >/dev/null
+wt_t "the soldier's text carries the Aim section" $?
 [ "$(cat "$WT_/out/pwd")" = "$wt_copy" ] && cmp -s "$S/.git" "$wt_copy/.git" && [ "$(cat "$wt_copy/untracked.txt")" = new ] && [ -L "$wt_copy/link" ] && [ ! -e "$wt_copy/x.log" ] && [ ! -e "$wt_copy/.charles" ] \
   && [ "$(readlink "$WT_/home/.claude/projects/${S//[^a-zA-Z0-9]/-}")" = "$WT_/home/.claude/projects/${wt_copy//[^a-zA-Z0-9]/-}" ] \
   && [ "$(cat "$WT_/ctl/sync.log")" = "$(printf '%s %s %s\n' recover "$S" "$wt_copy" in "$S" "$wt_copy" out "$S" "$wt_copy")" ]
@@ -10573,6 +10580,22 @@ va_out="$(cd "$VAR" && va_w rules vice)" && [ "$va_out" = "$(printf 'Rules %s %s
   && (cd "$VAR" && va_w rules) | grep -q 'Page of proj'; va_t "rules vice: the chat's rules, no project page" $?
 va_out="$(va_w rules nope 2>&1)"; [ $? -eq 2 ] && { va_out="$(va_w rules vice more 2>&1)"; [ $? -eq 2 ]; }; va_t "rules with another word is a usage error" $?
 [ "$(wc -w < "$va_root/rules/vice-chat.md")" -le 700 ]; va_t "the chat's rules are at most 700 words" $?
+
+# aim big: every role carries it, short, with its brake
+ab_part() { awk -v h="## $2" '$0 == h { f = 1; next } /^## / { f = 0 } f' "$va_root/$1" | tr -s '[:space:]' ' '; }
+ab_has() { # LABEL TEXT PHRASE...
+  local l="$1" t="$2" p ok=0; shift 2
+  [ "$(wc -w <<<"$t")" -le 160 ] || ok=1
+  for p in "$@"; do grep -qF -- "$p" <<<"$t" || ok=1; done; va_t "$l" "$ok"
+}
+ab_has "a captain aims ten times further, never wider, with a proof" "$(ab_part rules/commander.md 'Aim for the big version, and prove it')" \
+  'His ask is the floor' 'A small fix stays small' 'ten times past his ask' 'Never wider: nothing he did not ask for, no more spend, no rule on this page skipped' \
+  '`prove` checks his ask and what may not break' 'The aim goes in `goal` with its number; missing it never blocks a piece' 'is the first piece' 'why not today?' 'Keep waits set by him, this page or outsiders' 'Report how far past his ask' 'Never lower a check'
+ab_has "a sailor delivers full strength inside its files, honestly" "$(ab_part agents/claude-implementer.md Aim)" \
+  'full strength' 'same requirements, same files' 'name the check' 'a trivial change needs none' 'report the number you reached' 'a weakened check is not'
+ab_has "the vice admiral never makes the ask smaller" "$(grep -F 'Never make his ask smaller' "$va_root/rules/vice-chat.md")" \
+  'larger than a small fix' 'never wider; you add no scope' 'why not today?' 'keep the waits he set' 'send at once what waits for nobody'
+
 # --- warcamp sweep (sw_, R2-R7): a temp HOME and WARCAMP_HOME, a fake gh, no network ---------------------
 SW="$BOX/sw_"; sw_wcs="$WCS"; sw_h="$SW/home"; sw_wh="$SW/wh"; sw_p="$SW/proj"; sw_w="$SW/trees/job"; sw_c="$sw_w.soldier"
 sw_g() { git -c user.name=t -c user.email=t@t -c init.defaultBranch=main "$@"; }
