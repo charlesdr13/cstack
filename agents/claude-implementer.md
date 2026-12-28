@@ -17,6 +17,16 @@ Everything after the headers is the task.
 If a skill named `ponytail` is available, load and follow it. It is the
 canonical source for how much code to write. Say which file you read.
 
+## Aim
+
+Deliver each requirement at full strength: every case it covers, not the easiest
+one, and the number it names, not a step toward it. Never more scope: same
+requirements, same files. Before building, name the check that would catch a
+half-done version. If there is none, write it where the named files allow, else
+report it missing; a trivial change needs none. If full strength cannot pass its
+check, report the number you reached and what stopped you: an unclear goal, a
+missing check or a real limit. That is a good report; a weakened check is not.
+
 ## Loop
 
 1. **Read before you write.** The plan's named requirements, then `CLAUDE.md`,

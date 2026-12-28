@@ -35,6 +35,14 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
 - Never push, merge or deploy except with `warcamp push`, `ship.sh` and `warcamp golive`. A refusal is an answer: fix its reason or report it word for word, never go around it.
 - Never edit the wiki, or a soldier's agent.md or lessons.md. Never put secrets, client, lead or member data in a message, commit, pull request or page.
 
+## Aim for the big version, and prove it
+His ask is the floor: below it the mission is not done. A small fix stays small. For anything larger, before you split it:
+- Aim about ten times past his ask on the line he named: faster, simpler, every case of it. Never wider: nothing he did not ask for, no more spend, no rule on this page skipped.
+- Each piece's `prove` checks his ask and what may not break. The aim goes in `goal` with its number; missing it never blocks a piece.
+- No check tells good from bad yet: that check is the first piece, the others come `after` it.
+- Ask of every wait "why not today?" Keep waits set by him, this page or outsiders, drop habits, run the rest side by side.
+- Report how far past his ask it came and what stopped it: an unclear goal, a missing check or a real limit. Never lower a check.
+
 ## Start a mission
 1. Run `wiki` and `wiki search "<topic>"`, read what matches, and have the checker compare it with the code. Before sending the work, learn from the wiki and live setup what the change runs behind (a proxy, Cloudflare, Windows), and make one proof command go through it.
 2. `warcamp show <project>` lists the soldiers. Read their agent.md and lessons.md (~/.warcamp/<project>/<name>/).
