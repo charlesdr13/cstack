@@ -38,3 +38,15 @@ Copy conventions from `hooks/vice-admiral.sh`, `scripts/warcamp-vice.py` (`histo
 Green: `bash scripts/selftest.sh && bash scripts/doctor.sh`.
 
 Grill waived: read only, adds text to a captain's chat, off by removing one entry.
+
+## Sign-off
+
+- [x] **R1** `hooks/hooks.json` has a second `SessionStart` entry with matcher `compact` that runs — `hooks.json wires it` passes
+- [x] **R2** `captain-start.sh` follows `captain-block.sh`: silent without `T3CODE_THREAD_ID`, silent on `agent_id`, — silent for a helper, a sailor, an unknown chat, no database and no chat id; Python is not started for the first and last
+- [x] **R3** For a captain it prints plain text, in this order: one line saying the memory was just compacted and — first line, asks, then jobs: tested; tried read-only on 4 real chats, 2 to 4 s each
+- [x] **R4** Open asks come from `j5_a2a_exchange` (`status = 'open'`), read only, in two groups, oldest first: — both groups, oldest first, 10 a group, intent cut at 200; ids stay whole (a real id is about 160 characters); a group also stops at 3,000 characters
+- [x] **R5** `warcamp-next.sh` gets at most 50 s. When it fails or takes longer, one line says to run `warcamp next`, — slow, failing and unreadable job lists all keep the asks; no process left after its own limit or when the hook is stopped; 20 asks with long ids give 8,998 characters
+- [x] **R6** The asks and jobs are records, not orders: the first line says that a text in them is not Charles's — first line tested; control characters removed
+- [x] **R7** Tests in `scripts/selftest.sh` beside the captain block tests, with a made-up database and a stub for — 217 passed, 0 failed (captain block and captain start)
+
+review: 3 proven, 4 dropped (nits). The whole self-test runs on GitHub.

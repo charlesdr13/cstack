@@ -3502,7 +3502,7 @@ def make(name, records=True):
     db.execute("create table orchestration_v2_projection_threads (thread_id text, project_id text, payload_json text)")
     db.execute("create table projection_projects (project_id text, workspace_root text)")
     db.executemany("insert into projection_projects values (?, ?)", [("p", repo), ("o", box + "/plain")])
-    for thread, project, persona in (("cap", "p", "commander"), ("idle", "p", "commander"), ("sailor", "p", "soldier"),
+    for thread, project, persona in (("cap", "p", "commander"), ("idle", "p", "commander"), ("busy", "p", "commander"), ("sailor", "p", "soldier"),
                                      ("broken", "o", "commander")):
         db.execute("insert into orchestration_v2_projection_threads values (?, ?, ?)",
                    (thread, project, json.dumps({"agentPersonaAssignment": {"personaId": persona}})))
@@ -3512,7 +3512,7 @@ def make(name, records=True):
         db.execute("create table j5_a2a_membership (project_id, participant_id, participant_kind, thread_id, "
                    "joined_seq, updated_seq, payload, archived_at)")
         db.executemany("insert into j5_a2a_membership (project_id, participant_id, thread_id) values (?, ?, ?)",
-                       [("p", "agent:cap", "cap"), ("p", "agent:idle", "idle")])
+                       [("p", "agent:cap", "cap"), ("p", "agent:idle", "idle"), ("p", "agent:busy", "busy")])
         def ask(n, sender, receiver, intent, status="open", day=2, project="p"):
             db.execute("insert into j5_a2a_exchange (project_id, exchange_id, sender_id, receiver_id, status, intent, "
                        "opened_seq, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -3521,6 +3521,8 @@ def make(name, records=True):
             ask("sent-%02d" % i, "agent:cap", "agent:bo", "question %d" % i, day=i)
         ask("owed-1", "human:ann", "agent:cap", "a\x1b[31mb\nc\x07\x9bd" + "x" * 300)
         ask("owed-2-" + "y" * 200, "agent:bo", "agent:cap", "long id", day=3)
+        for i in range(20):
+            ask("busy-%02d-" % i + "y" * 250, *(("agent:busy", "agent:bo") if i % 2 else ("agent:bo", "agent:busy")), "x" * 200)
         ask("done-1", "agent:cap", "agent:bo", "closed one", status="answered")
         ask("else-1", "agent:bo", "agent:cy", "not mine")
         ask("else-2", "agent:cap", "agent:bo", "another project", project="q")
@@ -3558,11 +3560,22 @@ printf '#!/usr/bin/env bash\nexec sleep 31.4159\n' > "$CS/bin/gh"
 cs_t0=$SECONDS; cs_out="$(WARCAMP_NEXT_TIMEOUT=3 cs_hook cap)"
 cs_has 'run `warcamp next`' && cs_has owed-1 && [ $((SECONDS - cs_t0)) -le 10 ]; cs_t "a slow job list: said, and the asks are shown" $?
 sleep 0.5; ! pgrep -f '^sleep 31[.]4159' >/dev/null; cs_t "a slow job list leaves no process" $?
+printf '#!/usr/bin/env bash\nexec sleep 31.5926\n' > "$CS/bin/gh"
+T3CODE_THREAD_ID=cap WARCAMP_HOME="$CSH" WARCAMP_C13_DB="$CS/db" PATH="$CS/bin:$PATH" \
+  python3 -I "$cs_root/scripts/warcamp-start.py" <<<'{"source":"compact"}' >/dev/null 2>&1 & cs_pid=$!
+for i in $(seq 100); do pgrep -f '^sleep 31[.]5926' >/dev/null && break; sleep 0.1; done
+pgrep -f '^sleep 31[.]5926' >/dev/null; cs_started=$?
+kill "$cs_pid"; wait "$cs_pid" 2>/dev/null; sleep 0.5
+[ "$cs_started" -eq 0 ] && ! pgrep -f '^sleep 31[.]5926' >/dev/null; cs_t "a stopped hook leaves no process" $?
 printf '#!/usr/bin/env bash\necho "[]"\n' > "$CS/bin/gh"
+cs_out="$(WARCAMP_NEXT_TIMEOUT=soon cs_hook cap)"; cs_has 'run `warcamp next`' && cs_has owed-1; cs_t "an error in the job list: said, and the asks are shown" $?
 for i in $(seq 400); do echo "waiting: job number $i of a long list"; done > "$CSH/repo/waiting"
 cs_out="$(cs_hook cap; printf .)"; cs_out="${cs_out%.}"
 [ "${#cs_out}" -lt 9000 ] && [ "${#cs_out}" -gt 8900 ]; cs_t "the whole output stays under 9,000 characters" $?
 [[ "$cs_out" =~ "of a long list"$'\n'[^$'\n']*'run `warcamp next` for the rest'[^$'\n']*$'\n'$ ]]; cs_t "cut at a line end, then: run warcamp next" $?
+cs_out="$(cs_hook busy; printf .)"; cs_out="${cs_out%.}"
+[ "${#cs_out}" -lt 9000 ] && cs_has "do not ask again" && cs_has "you still owe" && cs_has "and 4 more" && cs_has "waiting: job number 1 "
+cs_t "20 asks with long ids: both groups and jobs, still under 9,000 characters" $?
 rm "$CSH/repo/waiting"
 cs_silent "a helper's call" cap "" agent-1
 cs_silent "a chat that is not a captain" sailor
