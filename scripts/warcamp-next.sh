@@ -134,7 +134,7 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
   # ---- GitHub ----
   [ -n "$DEF" ] || say "cannot tell the default branch: no origin/HEAD, origin/main or origin/master here"
   [ -n "$BRANCH" ] || say "HEAD is detached, so its pull request cannot be looked up" "git -C $q switch <branch>"
-  local reply rc pr merged="" open="" covers="" checks="" failed="" err="$TMP/gh.$BASHPID"
+  local reply rc pr merged="" open="" covers="" checks="" failed="" err="$TMP/gh.$BASHPID" enc
   ask() { # ask GH-ARGS...: sets reply and rc
     reply="$(cd "$W" && timeout -k 2 "$GH_TIMEOUT" gh "$@" 2>"$err")"; rc=$?
     [ "$rc" -ne 124 ] || say "cannot read GitHub: timed out after ${GH_TIMEOUT}s"
@@ -144,28 +144,37 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
     pr="$(jq -r "$@" <<<"$reply" 2>/dev/null)" && [ -n "$pr" ] || say "cannot read GitHub: unreadable reply"
     eval "$pr"
   }
-  ask pr list --head "$BRANCH" --state all --limit 10 --json number,state,headRefOid
-  [ "$rc" -eq 0 ] || gh_failed
-  # merged: a merged PR ends at HEAD; open: the open PR; covers: it ends at HEAD
-  parse --arg h "$HEAD" 'if type != "array" then error("not a list") else . end
-    | ([.[] | select(.state == "OPEN")] | first) as $o
-    | @sh "merged=\([.[] | select(.state == "MERGED" and .headRefOid == $h)] | first | .number // "") open=\($o.number // "") covers=\(if $o.headRefOid == $h then 1 else "" end)"'
+  get() { # get PATH [--cache 3m]: a kept reply that is no list is asked once more, a failed call is not
+    ask api "$@"
+    [ "$rc" -ne 0 ] || [ $# -eq 1 ] || [ "$(jq -r type <<<"$reply" 2>/dev/null)" = array ] || ask api "$1"
+  }
+  # %3A, not a colon: gh api reads :repo, :owner and :branch as placeholders, also at the start of a branch name
+  enc="$(jq -rn --arg b "$BRANCH" '$b | @uri')"
+  pulls() { # pulls [--cache 3m]: sets merged, open and covers; ends the piece when it is merged and not covered
+    get "repos/{owner}/{repo}/pulls?head={owner}%3A$enc&state=all&per_page=10" "$@"
+    [ "$rc" -eq 0 ] || gh_failed
+    # merged: a merged PR ends at HEAD; open: the open PR; covers: it ends at HEAD
+    parse --arg h "$HEAD" 'if type != "array" then error("not a list") else . end
+      | ([.[] | select(.state == "open")] | first) as $o
+      | @sh "merged=\([.[] | select(.merged_at != null and .head.sha == $h)] | first | .number // "") open=\($o.number // "") covers=\(if $o.head.sha == $h then 1 else "" end)"'
 
-  # else HEAD may be inside a pull request: another branch's, or a newer open one on this branch used again
-  if [ -z "$covers" ] && { [ -z "$merged" ] || [ -n "$open" ]; }; then
-    ask api "repos/{owner}/{repo}/commits/$HEAD/pulls"
-    if [ "$rc" -ne 0 ]; then
-      case "$(cat "$err")" in *"No commit found"*"(HTTP 422)"*|*"(HTTP 409)"*) reply='[]' ;; *) gh_failed ;; esac
+    # else HEAD may be inside a pull request: another branch's, or a newer open one on this branch used again
+    if [ -z "$covers" ] && { [ -z "$merged" ] || [ -n "$open" ]; }; then
+      get "repos/{owner}/{repo}/commits/$HEAD/pulls" "$@"
+      if [ "$rc" -ne 0 ]; then
+        case "$(cat "$err")" in *"No commit found"*"(HTTP 422)"*|*"(HTTP 409)"*) reply='[]' ;; *) gh_failed ;; esac
+      fi
+      # merge_commit_sha = HEAD is the default branch as that merge left it (a fresh worktree), not merged work
+      parse --arg h "$HEAD" --arg o "$open" --arg m "$merged" 'if type != "array" then error("not a list") else . end
+        | @sh "merged=\([.[] | select(.merged_at != null and .merge_commit_sha != $h)] | first | .number // $m) covers=\(if any(.[]; .state == "open" and (.number | tostring) == $o) then 1 else "" end)"'
     fi
-    # merge_commit_sha = HEAD is the default branch as that merge left it (a fresh worktree), not merged work
-    parse --arg h "$HEAD" --arg o "$open" --arg m "$merged" 'if type != "array" then error("not a list") else . end
-      | @sh "merged=\([.[] | select(.merged_at != null and .merge_commit_sha != $h)] | first | .number // $m) covers=\(if any(.[]; .state == "open" and (.number | tostring) == $o) then 1 else "" end)"'
-  fi
 
-  if [ -n "$merged" ] && [ -z "$covers" ]; then
-    [ -n "$RUN" ] && [ "$CLOSED" = 0 ] || exit 0
-    merged_next "merged (#$merged)"
-  fi
+    if [ -n "$merged" ] && [ -z "$covers" ]; then
+      [ -n "$RUN" ] && [ "$CLOSED" = 0 ] || exit 0
+      merged_next "merged (#$merged)"
+    fi
+  }
+  pulls --cache 3m
   if [ -z "$open" ] && g -C "$W" merge-base --is-ancestor "$HEAD" "$DEF"; then
     [ "$CLOSED" = 0 ] || exit 0
     stopped
@@ -201,6 +210,7 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
   fi
 
   # ---- push, checks, merge ----
+  pulls   # a kept answer never decides a step from here on
   if [ -z "$covers" ]; then
     [ "$CLOSED" = 0 ] || say "run closed, not merged" "bash $(printf %q "$SCRIPT_DIR")/run-state.sh reopen $(printf %q "$ROOT") --run $RUN, or remove the worktree if it is not wanted"
     [ "$DEAD" = 0 ] || say "reviewed and not pushed" "warcamp push refuses a folder with a lane that never ended: move the work to a new worktree and run"

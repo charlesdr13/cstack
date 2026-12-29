@@ -779,7 +779,7 @@ read pass, and helpers, soldiers and other chats are never touched. A commander 
 
 `next` reads only the disk and GitHub, so it is right after a commander's memory is gone. A piece is a
 worktree where a soldier lane ran and whose work is not both merged and closed. It says what it cannot read
-instead of guessing, writes nothing, does not fetch, and ends within 60 s. Uncommitted work is checked with
+instead of guessing, writes nothing in the project, does not fetch, and ends within 60 s. Uncommitted work is checked with
 `git status` and committed; no helper reads the diff before the review. A step that starts a review also has
 `cstack:claude-checker` run the piece's proof commands beside it, unless it is a small fix. A finished review
 nobody recorded is told before the soldier's later work: its Critical and Required findings go to the
