@@ -27,3 +27,15 @@ persona id `commander`, and any change to what a command does.
 Green: `bash scripts/selftest.sh && bash scripts/doctor.sh`.
 
 Grill waived: a second name for one script; the guard is R3 and tested under both names.
+
+## Sign-off
+
+- [x] **R1** Everything that links `warcamp` also links `shipyard` to `scripts/warcamp.sh`: `hooks/link-dispatcher.sh`, — session hook (also with a stale `shipyard` link and an older install), `release.sh` and `install-skills.sh` tested
+- [x] **R2** `scripts/doctor.sh` checks both names with the same three answers (missing, right version, wrong version). — missing, right and wrong version tested for each name
+- [x] **R3** The captain block and the vice admiral's hook treat `shipyard`, a path ending in `/shipyard`, and — every refusal and pass runs through the real hook under both names, also with the block off; on the old code `bash .../shipyard block proj off` got through
+- [x] **R4** Text a person or agent reads names `shipyard`: `rules/*.md`, `README.md`, `agents/*.md`, usage and help text, — no old command name left in scripts, hooks, rules, agents, commands or skills; `commander.md` 1647 words, `vice-chat.md` 689
+- [x] **R5** The tests prove R1 to R3 under both names: every test that a command is refused or passes by name in the — no test removed; two gaps found by the review are closed (`bash <path>/shipyard sweep`, and a check that passed on empty input)
+- [x] **R6** Version 3.28.0 in both plugin files. — `plugin.json` and both places in `marketplace.json`
+
+review: 2 proven, 1 dropped (nit: a session still on 3.27.0 can move `warcamp` back until the next 3.28.0 session starts).
+Also fixed: the two "leaves no process" checks of the captain start failed when two self-tests ran at once. The whole self-test runs on GitHub.

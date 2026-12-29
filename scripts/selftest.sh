@@ -3586,17 +3586,17 @@ cs_has "piece-one  ada" && cs_has "next: " && [[ "${cs_out%%piece-one*}" == *owe
 cs_out="$(cs_hook idle)"; cs_has "No open asks." && ! cs_has "do not ask again" && cs_has "piece-one"; cs_t "none open" $?
 cs_out="$(cs_hook cap "$CS/old-db")"; cs_has "open asks could not be read" && cs_has "piece-one"; cs_t "no table: said, and the jobs still come" $?
 cs_out="$(cs_hook broken)"; cs_has 'run `shipyard next`' && cs_has "No open asks." && ! cs_has "cannot list"; cs_t "a failing job list" $?
-printf '#!/usr/bin/env bash\nexec sleep 31.4159\n' > "$CS/bin/gh"
+printf '#!/usr/bin/env bash\nexec sleep 31.%s\n' "$$" > "$CS/bin/gh"  # own number: another self-test may run beside this one
 cs_t0=$SECONDS; cs_out="$(WARCAMP_NEXT_TIMEOUT=3 cs_hook cap)"
 cs_has 'run `shipyard next`' && cs_has owed-1 && [ $((SECONDS - cs_t0)) -le 10 ]; cs_t "a slow job list: said, and the asks are shown" $?
-sleep 0.5; ! pgrep -f '^sleep 31[.]4159' >/dev/null; cs_t "a slow job list leaves no process" $?
-printf '#!/usr/bin/env bash\nexec sleep 31.5926\n' > "$CS/bin/gh"
+sleep 0.5; ! pgrep -f "^sleep 31[.]$$\$" >/dev/null; cs_t "a slow job list leaves no process" $?
+printf '#!/usr/bin/env bash\nexec sleep 32.%s\n' "$$" > "$CS/bin/gh"
 T3CODE_THREAD_ID=cap WARCAMP_HOME="$CSH" WARCAMP_C13_DB="$CS/db" PATH="$CS/bin:$PATH" \
   python3 -I "$cs_root/scripts/warcamp-start.py" <<<'{"source":"compact"}' >/dev/null 2>&1 & cs_pid=$!
-for i in $(seq 100); do pgrep -f '^sleep 31[.]5926' >/dev/null && break; sleep 0.1; done
-pgrep -f '^sleep 31[.]5926' >/dev/null; cs_started=$?
+for i in $(seq 100); do pgrep -f "^sleep 32[.]$$\$" >/dev/null && break; sleep 0.1; done
+pgrep -f "^sleep 32[.]$$\$" >/dev/null; cs_started=$?
 kill "$cs_pid"; wait "$cs_pid" 2>/dev/null; sleep 0.5
-[ "$cs_started" -eq 0 ] && ! pgrep -f '^sleep 31[.]5926' >/dev/null; cs_t "a stopped hook leaves no process" $?
+[ "$cs_started" -eq 0 ] && ! pgrep -f "^sleep 32[.]$$\$" >/dev/null; cs_t "a stopped hook leaves no process" $?
 printf '#!/usr/bin/env bash\necho "[]"\n' > "$CS/bin/gh"
 cs_out="$(WARCAMP_NEXT_TIMEOUT=soon cs_hook cap)"; cs_has 'run `shipyard next`' && cs_has owed-1; cs_t "an error in the job list: said, and the asks are shown" $?
 for i in $(seq 400); do echo "waiting: job number $i of a long list"; done > "$CSH/repo/waiting"
@@ -9159,7 +9159,7 @@ cb_passes() { # LABEL, one command per line on stdin
   local cmds; cmds="$(cat)"
   wc_out="$(printf '%s\n' "$cmds" "$(cb_old "$cmds")" | sed 's/<[^<>]*>/word/g' | jq -Rc --arg d "$CBR" '{tool:"Bash",input:{command:.},cwd:$d,
       background:test("^(gh pr checks .*--watch|gh run watch|sleep$)")}' | python3 -I "$WN_ROOT/scripts/warcamp-block.py" --replay 2>&1)"; wc_rc=$?
-  [ "$wc_rc" -eq 0 ] && [ -n "$wc_out" ] && ! grep -qv '^pass' <<<"$wc_out"; wc_t "$1" $?
+  [ "$wc_rc" -eq 0 ] && [ -n "$cmds" ] && ! grep -qv '^pass' <<<"$wc_out"; wc_t "$1" $?
 }
 [ "$(wc -w < "$WN_ROOT/rules/commander.md")" -le 1647 ]; wc_t "the commander rules are at most 1647 words" $?
 wc_out="$(cat "$WN_ROOT/rules/commander.md" "$WN_ROOT/agents/claude-checker.md")" && ! grep -qi soldier <<<"$wc_out" && grep -qxF "Say captain and sailor; commands keep the old names." <<<"$wc_out"; wc_t "the captain's rules and the checker say sailor" $?
@@ -11319,7 +11319,7 @@ cp -r "$(dirname "$WCS")" "$SW/scripts"; printf 'raise SystemExit("boom")\n' > "
 
 # the captain block (R7)
 cb_w block proj on >/dev/null
-for sw_cmd in 'shipyard sweep' 'bash ~/.local/bin/warcamp sweep' 'shipyard idle pass'; do cb_deny "refused: $sw_cmd" "$CB_PUSH" cap Bash "$(cb_cmd "$sw_cmd")"; done
+for sw_cmd in 'shipyard sweep' 'bash ~/.local/bin/shipyard sweep' 'shipyard idle pass'; do cb_deny "refused: $sw_cmd" "$CB_PUSH" cap Bash "$(cb_cmd "$sw_cmd")"; done
 cb_deny "refused: the script run by itself" claude-checker cap Bash "$(cb_cmd "python3 $(dirname "$WCS")/warcamp-sweep.py")"
 cb_yes 'shipyard sweep --dry-run'
 cb_w block proj off >/dev/null; cb_silent "passes with the block off: shipyard sweep" cap Bash "$(cb_cmd 'shipyard sweep')"
