@@ -147,12 +147,12 @@ if [ "$MODE" = soldier ]; then
   folder="Your folder is $COPY, a copy of the worktree. What you change there reaches the worktree when your turn ends. It has no installed packages: install them here with the repo's own tool; ignored files are not copied back."
 else
   jq -n --argjson hooks "$hooks" '{hooks: $hooks}'
-  folder="You have no file tools here: this folder is not a soldier's worktree of $PROJECT. Tell your commander."
+  folder="You have no file tools here: this folder is not a sailor's worktree of $PROJECT. Tell your captain."
 fi > "$STATE/settings.$$" && mv -f "$STATE/settings.$$" "$STATE/settings.json" || die "cannot write the settings"
 
 { box_implementer "$SCRIPT_DIR"
   printf '\n%s\n' "$folder"
-  printf '%s\n' "Of the C13 tools your instructions name, you have only j5_send_message, and only to your commander. delegate_task, t3_thread_launch and the rest are refused."
+  printf '%s\n' "Of the C13 tools your instructions name, you have only j5_send_message, and only to your captain. delegate_task, t3_thread_launch and the rest are refused."
   printf '\n'; cat "$SOLDIER/agent.md"
   if [ -f "$SOLDIER/lessons.md" ]; then printf '\n'; cat "$SOLDIER/lessons.md"; fi
 } > "$STATE/system.$$" && mv -f "$STATE/system.$$" "$STATE/system.md" || die "cannot write the soldier's text"
