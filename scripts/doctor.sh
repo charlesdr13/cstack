@@ -144,14 +144,16 @@ else
   fi
 
   want="$CACHE/scripts/warcamp.sh"
-  have="$(command -v warcamp 2>/dev/null)"; [ -z "$have" ] || have="$(readlink -f "$have" 2>/dev/null)"
-  if [ -z "$have" ]; then
-    say WARN "warcamp not on PATH — starts working after one new session, or run hooks/link-dispatcher.sh"
-  elif [ "$have" = "$(readlink -f "$want")" ]; then
-    say OK "warcamp -> installed v$VER"
-  else
-    say FAIL "warcamp points at $have, not v$VER — restart the session or re-run hooks/link-dispatcher.sh"
-  fi
+  for name in shipyard warcamp; do
+    have="$(command -v "$name" 2>/dev/null)"; [ -z "$have" ] || have="$(readlink -f "$have" 2>/dev/null)"
+    if [ -z "$have" ]; then
+      say WARN "$name not on PATH — starts working after one new session, or run hooks/link-dispatcher.sh"
+    elif [ "$have" = "$(readlink -f "$want")" ]; then
+      say OK "$name -> installed v$VER"
+    else
+      say FAIL "$name points at $have, not v$VER — restart the session or re-run hooks/link-dispatcher.sh"
+    fi
+  done
 fi
 
 if [ -f "$PWD/.charles/dispatches.jsonl" ]; then

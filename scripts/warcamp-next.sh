@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # warcamp-next.sh — every open piece of a project and the next command for each, read from disk and GitHub.
 #
-#   warcamp next [<dir>]
+#   shipyard next [<dir>]
 #
 # A piece is a worktree where a soldier lane ran and whose work is not both merged and closed. It writes
 # nothing in the project and never fetches. What it cannot read is said, with the reason. Exit 1 when the
 # pieces cannot be listed at all. Needs git, gh, jq and timeout. Without <dir>, in a repo of a ship
-# (`warcamp ship`), the pieces of the ship's other repos follow, each under its heading.
+# (`shipyard ship`), the pieces of the ship's other repos follow, each under its heading.
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
 export GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0   # status must not rewrite the index
@@ -14,8 +14,8 @@ export GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0   # status must not rewrite th
 SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
 . "$SCRIPT_DIR/run-common.sh"
 
-[ $# -le 1 ] && [ -d "${1:-$PWD}" ] || { echo "usage: warcamp next [<dir>]" >&2; exit 2; }
-for t in git gh jq timeout; do command -v "$t" >/dev/null 2>&1 || { echo "warcamp: $t is required" >&2; exit 2; }; done
+[ $# -le 1 ] && [ -d "${1:-$PWD}" ] || { echo "usage: shipyard next [<dir>]" >&2; exit 2; }
+for t in git gh jq timeout; do command -v "$t" >/dev/null 2>&1 || { echo "shipyard: $t is required" >&2; exit 2; }; done
 DIR="$(cd "${1:-$PWD}" && pwd -P)"
 GH_TIMEOUT="${WARCAMP_GH_TIMEOUT:-20}"
 rules="$(bash "$SCRIPT_DIR/warcamp.sh" rules)"; echo "${rules%%$'\n'*}"
@@ -62,13 +62,13 @@ outcome_only() { # outcome_only WORKTREE STATUS
 # ---- one piece (runs in a subshell of its own) ------------------------------------------------------
 say() { # say STATE [NEXT]
   printf '%s  %s  %s  (review rounds: %s)\n' "${BRANCH:-(detached ${HEAD:0:12})}" "$SOLD" "$1" "$ROUNDS"
-  printf 'next: %s\n' "${2:-fix that, then run warcamp next again}"
+  printf 'next: %s\n' "${2:-fix that, then run shipyard next again}"
   exit 0
 }
 run_is_closed() { grep -q '^## Outcome' "$ROOT/.charles/runs/$1/RUN.md"; }
 close_cmd() { printf 'CHARLES_RUN=%s bash %q/run-state.sh close %q "<outcome>"' "$1" "$SCRIPT_DIR" "$W"; }
 merged_next() {
-  say "$1, run still open" "if it needs a deploy by hand: warcamp golive $(printf %q "$ROOT") --deploy \"<cmd>\" --check \"<cmd>\" --undo \"<cmd>\" --undo-check \"<cmd>\" [--sql <file>]; then: $(close_cmd "$RUN")"
+  say "$1, run still open" "if it needs a deploy by hand: shipyard golive $(printf %q "$ROOT") --deploy \"<cmd>\" --check \"<cmd>\" --undo \"<cmd>\" --undo-check \"<cmd>\" [--sql <file>]; then: $(close_cmd "$RUN")"
 }
 send_findings() { # send_findings WHICH WHAT-TO-DO-WITH-A-FAULT
   printf 'send every %s to %s at once, word for word (j5_send_message), with this instruction: run each Repro before touching the code; where it shows the fault, %s; where it does not, change nothing and send back the command and its output' "$1" "$SOLD" "$2"
@@ -124,7 +124,7 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
 
   # ---- the folder ----
   [ "$TURN" != working ] || say "soldier working" "wait for $SOLD: call t3_thread_wait on its thread"
-  stopped() { [ "$TURN" != stopped ] || say "soldier stopped without a result" "have cstack:claude-checker (Agent tool) read what it left in $(printf %q "$W"), then give the piece to a soldier in a new worktree: warcamp push refuses a folder with a lane that never ended"; }
+  stopped() { [ "$TURN" != stopped ] || say "soldier stopped without a result" "have cstack:claude-checker (Agent tool) read what it left in $(printf %q "$W"), then give the piece to a soldier in a new worktree: shipyard push refuses a folder with a lane that never ended"; }
   local q status; q="$(printf %q "$W")"
   [ -d "$W" ] && [ -x "$W" ] || say "cannot read the folder $W: it is gone or closed to you"
   status="$(g -C "$W" status --porcelain --untracked-files=all -- . ':(exclude).charles' 2>&1)" \
@@ -213,8 +213,8 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
   pulls   # a kept answer never decides a step from here on
   if [ -z "$covers" ]; then
     [ "$CLOSED" = 0 ] || say "run closed, not merged" "bash $(printf %q "$SCRIPT_DIR")/run-state.sh reopen $(printf %q "$ROOT") --run $RUN, or remove the worktree if it is not wanted"
-    [ "$DEAD" = 0 ] || say "reviewed and not pushed" "warcamp push refuses a folder with a lane that never ended: move the work to a new worktree and run"
-    say "reviewed and not pushed${open:+ (#$open lacks the last commit)}" "warcamp push $q --title \"<title>\" --body-file <file>"
+    [ "$DEAD" = 0 ] || say "reviewed and not pushed" "shipyard push refuses a folder with a lane that never ended: move the work to a new worktree and run"
+    say "reviewed and not pushed${open:+ (#$open lacks the last commit)}" "shipyard push $q --title \"<title>\" --body-file <file>"
   fi
   # checks, read as ship.sh reads them
   ask pr view "$open" --json statusCheckRollup
@@ -231,9 +231,9 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
   [ "$CLOSED" = 0 ] || ship="bash $(printf %q "$SCRIPT_DIR")/run-state.sh reopen $(printf %q "$ROOT") --run $RUN, then $ship"
   # ship.sh shows every hold before it waits for the tests, so it starts at once; its lock is a pid file, one per PR
   lock="$ROOT/.charles/ship-$open.lock"; { read -r lpid < "$lock"; } 2>/dev/null
-  [[ "$lpid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$lpid" 2>/dev/null && say "pull request #$open open, checks $checks" "ship.sh is already on it (pid $lpid in $lock) and merges when the tests pass: wait for it, then run warcamp next again"
+  [[ "$lpid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$lpid" 2>/dev/null && say "pull request #$open open, checks $checks" "ship.sh is already on it (pid $lpid in $lock) and merges when the tests pass: wait for it, then run shipyard next again"
   case "$checks" in
-    none) say "pull request #$open open, no checks yet" "wait a minute, then warcamp next again; if it stays, this repo runs no tests on GitHub and ship.sh will not merge it: tell Charles" ;;
+    none) say "pull request #$open open, no checks yet" "wait a minute, then shipyard next again; if it stays, this repo runs no tests on GitHub and ship.sh will not merge it: tell Charles" ;;
     running) say "pull request #$open open, checks running" "$ship --timeout 5400" ;;
     failed) say "pull request #$open open, checks failed ($failed)" "cd $q && gh pr checks $open, and send the failure to $SOLD; a red status that is not the repo's own tests: $ship --skip-check <name>" ;;
     passed) say "pull request #$open open, checks passed" "$ship" ;;
@@ -252,7 +252,7 @@ if [ $# -eq 0 ]; then
   done < <(python3 -I "$SCRIPT_DIR/warcamp-roster.py" mates 2>/dev/null)
 fi
 n=0; W=""; BRANCH=""; HEAD=""; pids=(); names=()
-# what `warcamp reflect` would take now, by its own rule; read beside the pieces
+# what `shipyard reflect` would take now, by its own rule; read beside the pieces
 timeout -k 1 10 python3 -I "$SCRIPT_DIR/warcamp-reflect.py" --pending "$ROOT" >"$TMP/reflect" 2>/dev/null &
 while IFS= read -r line; do
   case "$line" in
@@ -287,9 +287,9 @@ done
 [ "$open" = 1 ] || echo "no open pieces"
 # what the last hand-out pass left waiting, as it wrote it; next starts nothing
 f="${WARCAMP_HOME:-$HOME/.warcamp}/${ROOT##*/}/waiting"
-if [ -f "$f" ] && waiting="$(LC_ALL=C grep -a '^waiting: ' "$f" | clean)"; then printf '%s\nnext: warcamp handout\n' "$waiting"; fi
+if [ -f "$f" ] && waiting="$(LC_ALL=C grep -a '^waiting: ' "$f" | clean)"; then printf '%s\nnext: shipyard handout\n' "$waiting"; fi
 if read -r due < "$TMP/reflect" && [[ "$due" =~ ^[1-9][0-9]*$ ]]; then
-  printf 'reflect: %s shipped, not reflected on yet\nnext: warcamp reflect %q\n' "$due" "${ROOT##*/}" | clean
+  printf 'reflect: %s shipped, not reflected on yet\nnext: shipyard reflect %q\n' "$due" "${ROOT##*/}" | clean
 fi
 for ((i = 1; i <= m; i++)); do
   wait "${mpids[i]}"; rc=$?

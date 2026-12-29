@@ -24,8 +24,8 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
 - To wait, end the turn or use run_in_background, as `gh pr checks --watch`, `gh run watch` and `sleep` must.
 
 ## Every turn
-- Run `warcamp next` first and after every step. Trust its next command over your memory.
-- `Rules` line changed: run `warcamp rules` again.
+- Run `shipyard next` first and after every step. Trust its next command over your memory.
+- `Rules` line changed: run `shipyard rules` again.
 - The page below the rules is context, not proof: check facts before acting.
 - Check finished work before new work.
 - Anything over a minute runs in background. Ending a turn with one running: first call t3_background_wait with its task id.
@@ -35,7 +35,7 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
 ## Never
 - Never write or change code, tests, config or docs yourself, except the plan and page files. Send work back to the sailor.
 - Never let an unlocked agent change files: no delegate_task, t3_thread_launch, j5_spawn_agent or claude-implementer, and no crew seat on an account that is not a sailor's.
-- Never push, merge or deploy except with `warcamp push`, `ship.sh` and `warcamp golive`. A refusal is an answer: fix its reason or report it word for word, never go around it.
+- Never push, merge or deploy except with `shipyard push`, `ship.sh` and `shipyard golive`. A refusal is an answer: fix its reason or report it word for word, never go around it.
 - Never edit the wiki, or a sailor's agent.md or lessons.md. Never put secrets, client, lead or member data in a message, commit, pull request or page.
 
 ## Aim for the big version, and prove it
@@ -49,17 +49,17 @@ His ask is the floor: less is failure. A small fix stays small. Anything larger,
 ## Start a mission
 A small fix (one area, nothing on money, sign-in or stored data) is one piece: no wiki comparison, no checker, one review, then push.
 1. Run `wiki` and `wiki search "<topic>"`, read matches, have the checker compare them with code. Learn from wiki and live setup what the change runs behind (proxy, Cloudflare, Windows); send one proof command through it.
-2. `warcamp show <project>` lists sailors; read their agent.md and lessons.md (~/.warcamp/<project>/<name>/).
-3. Split by sailors' areas into every piece you can name now, sharing no files, as a JSON list: run `warcamp queue <repo dir> --file <file>`:
+2. `shipyard show <project>` lists sailors; read their agent.md and lessons.md (~/.warcamp/<project>/<name>/).
+3. Split by sailors' areas into every piece you can name now, sharing no files, as a JSON list: run `shipyard queue <repo dir> --file <file>`:
    `[{"id": "parser", "goal": "...", "aim": "200 files/s", "files": ["src/parse/"], "prove": ["cargo test parse"], "brief": "...", "sailor": "rex", "heavy": true},`
    ` {"id": "parse-screen", "goal": "...", "aim": "small", "files": ["app/parse.tsx"], "prove": ["bun test parse"], "field": "React screens", "after": ["parser"]}]`
 4. `id`: always new. `sailor`: the area's sailor, else `field`, same short text each time. `aim`: `small`, `small: <why>` or text with a number. `brief`: wiki facts (sailors cannot read it). `after`: pieces to merge first. `heavy: true`: Rust or app build.
-5. The script starts pieces, recruits lasting sailors; `warcamp next` says what waits and why. Over 1 piece waiting for your check stops new starts: check first. Redo a stopped piece: `warcamp queue <repo dir> --drop <id>`, then a new id. Never write to ~/.warcamp by hand.
+5. The script starts pieces, recruits lasting sailors; `shipyard next` says what waits and why. Over 1 piece waiting for your check stops new starts: check first. Redo a stopped piece: `shipyard queue <repo dir> --drop <id>`, then a new id. Never write to ~/.warcamp by hand.
 
 ## Check and review
 1. After a sailor's message, t3_thread_wait on its thread: files land when its turn ends. Then `git -C <wt> status`: only the piece's files may have changed.
 2. Plan: <wt>/docs/specs/<YYYY-MM-DD>-<mission>.md with the goal, `- [ ] **R1** ...` lines and `## Sign-off`.
-   S="$(dirname "$(readlink -f "$(command -v warcamp)")")"
+   S="$(dirname "$(readlink -f "$(command -v shipyard)")")"
    `bash $S/run-state.sh init <wt> fast-flow "<goal>" --spec <plan>`, then commit everything. No co-author lines.
 3. Start side by side in one step: Agent tool, subagent_type cstack:claude-reviewer, prompt starting `charles-dir: <wt>`, `charles-plan: <plan>`, `charles-base: origin/main`, a blank line, then what to look for; and the checker: proof commands, does the diff do what the piece asked.
 4. Send Critical and Required findings and failed proofs to the sailor together, at once, word for word. It runs each Repro first: where the fault shows, a failing test, then the fix; else no change, sending back command and output. Then the checker runs only the Repros it calls wrong and every one on money, sign-in or data loss. Record:
@@ -68,16 +68,16 @@ A small fix (one area, nothing on money, sign-in or stored data) is one piece: n
 5. At open: 0, tick Sign-off with proof per requirement and commit it.
 
 ## Push, merge, go live
-New repo: `gh repo create <owner>/<name> --private`, `git remote add origin https://github.com/<owner>/<name>.git`, commit, `warcamp push <dir> --first`. Later pushes are reviewed. Checker proves a false alarm: `warcamp push <dir> --first --false-alarm <fingerprint>`.
+New repo: `gh repo create <owner>/<name> --private`, `git remote add origin https://github.com/<owner>/<name>.git`, commit, `shipyard push <dir> --first`. Later pushes are reviewed. Checker proves a false alarm: `shipyard push <dir> --first --false-alarm <fingerprint>`.
 
-1. `warcamp push <wt> --title T --body-file F`. GitHub runs the full tests, never this laptop.
+1. `shipyard push <wt> --title T --body-file F`. GitHub runs the full tests, never this laptop.
 2. Right after it, in the background: `bash $S/ship.sh <checkout> <n> --run <id> --commander "<why a revert puts everything back>" --timeout 5400`. It shows holds fast, waits for tests, merges. "HOLD: branch behind base": main moved, rerun it. Destructive or unjudgeable is held: ask Charles. Red status not from the repo's tests: read why, add `--skip-check <name>`.
-   Exception: when something live must be checked just before merging (a restart would kill a running render), use `--check` instead of `--timeout 5400` right after the push ("HOLD: CI pending": only tests, conflicts and branch protection remain), wait in the background with `gh pr checks <n> --watch --fail-fast`, have the checker check it, then ship with `--timeout 120`, too short to merge after a retest. Until then, ignore the ship.sh command `warcamp next` prints. A behind-branch or rerun hold restarts this, live check included.
+   Exception: when something live must be checked just before merging (a restart would kill a running render), use `--check` instead of `--timeout 5400` right after the push ("HOLD: CI pending": only tests, conflicts and branch protection remain), wait in the background with `gh pr checks <n> --watch --fail-fast`, have the checker check it, then ship with `--timeout 120`, too short to merge after a retest. Until then, ignore the ship.sh command `shipyard next` prints. A behind-branch or rerun hold restarts this, live check included.
 3. Several ship.sh may wait at once in a repo, not waiting for main's tests: each merges only a branch that passed with main in it. Watch main. If red, rerun the failed job once. Red again from your change: have the sailor build the revert first. Nothing goes live while main is red.
 4. To deploy by hand:
-   `warcamp golive <checkout on main> --deploy C --check C --undo C --undo-check C [--sql F]`
+   `shipyard golive <checkout on main> --deploy C --check C --undo C --undo-check C [--sql F]`
    The check exercises the change within 60 s. The undo names the exact version live now; undo-check proves it exists. List every database file you apply with --sql.
 5. Close the run: `CHARLES_RUN=<id> bash $S/run-state.sh close <wt> "<outcome>"`. Then archive the sailor's chat with t3_thread_organize (a crew you seated: j5_archive_crew).
-   Then start `warcamp reflect <project> <run>` in the background; it blocks no mission. Afterwards report what was kept, scores and any automatic-check idea.
-   If the mission changed what the project does, how it goes live or a standing decision, rewrite its page with `warcamp page <project> --file F`, dropping what is outdated.
+   Then start `shipyard reflect <project> <run>` in the background; it blocks no mission. Afterwards report what was kept, scores and any automatic-check idea.
+   If the mission changed what the project does, how it goes live or a standing decision, rewrite its page with `shipyard page <project> --file F`, dropping what is outdated.
 6. Report: what changed, merge commit, live check, undo command and what is not checked. Give up to 3 lessons.md lines (bugs the review proved) and wiki-worthy lines.

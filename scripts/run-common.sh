@@ -90,7 +90,7 @@ charles_soldier_dir() { # charles_soldier_dir ROOT NAME
   printf '%s/%s/%s\n' "${WARCAMP_HOME:-$HOME/.warcamp}" "$(basename -- "$1")" "$2"
 }
 
-# One `warcamp handout` pass when any project has a list, detached and silent: the caller's output and exit code
+# One `shipyard handout` pass when any project has a list, detached and silent: the caller's output and exit code
 # stay its own. The child closes every inherited fd, so it keeps no caller's lock.
 charles_handout() {
   compgen -G "${WARCAMP_HOME:-$HOME/.warcamp}/*/queue.jsonl" >/dev/null || return 0

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""warcamp-idle.py [on|off|pass]                                   (run as `warcamp idle ...`)
+"""warcamp-idle.py [on|off|pass]                                   (run as `shipyard idle ...`)
 
 Every 5 minutes, when switched on: hand out pieces that wait, and while nothing works let one soldier
 reflect on a run it has not learned from yet. Work that starts stops the reflection.
@@ -299,10 +299,10 @@ def on():
         return '"%s"' % value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
 
     os.makedirs(folder, exist_ok=True)
-    roster.replace(service, ("[Unit]\nDescription=warcamp idle pass\n\n[Service]\nType=oneshot\nTimeoutStartSec=90min\nNice=10\n"
+    roster.replace(service, ("[Unit]\nDescription=shipyard idle pass\n\n[Service]\nType=oneshot\nTimeoutStartSec=90min\nNice=10\n"
                              "IOSchedulingClass=idle\nEnvironment=%s\nExecStart=%s idle pass\n"
                              % (quoted("PATH=" + os.environ.get("PATH", "")), quoted(link))).encode(), 0o644)
-    roster.replace(timer, b"[Unit]\nDescription=warcamp idle pass, every 5 minutes\n\n[Timer]\nOnActiveSec=5min\n"
+    roster.replace(timer, b"[Unit]\nDescription=shipyard idle pass, every 5 minutes\n\n[Timer]\nOnActiveSec=5min\n"
                           b"OnUnitActiveSec=5min\n\n[Install]\nWantedBy=timers.target\n", 0o644)
     systemctl("daemon-reload")
     systemctl("enable", "--now", "warcamp-idle.timer")
@@ -366,7 +366,7 @@ def main(argv):
     sys.stdout.reconfigure(errors="replace")
     command = {(): status, ("on",): on, ("off",): off, ("pass",): one_pass}.get(tuple(argv))
     if not command:
-        print("usage: warcamp idle [on|off|pass]", file=sys.stderr)
+        print("usage: shipyard idle [on|off|pass]", file=sys.stderr)
         return 2
     try:
         return command() or 0

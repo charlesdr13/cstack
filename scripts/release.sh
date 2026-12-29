@@ -90,8 +90,8 @@ if [ ! -d "$CACHE" ]; then
 fi
 
 # every command hooks/link-dispatcher.sh links
-for tool in codex-run warcamp warcamp-claude; do
-  TARGET="$CACHE/scripts/$tool.sh"
+for tool in codex-run warcamp shipyard warcamp-claude; do
+  TARGET="$CACHE/scripts/${tool/shipyard/warcamp}.sh"
   LINK="$HOME/.local/bin/$tool"
   if [ ! -f "$TARGET" ] \
     || ! mkdir -p "$(dirname "$LINK")" \

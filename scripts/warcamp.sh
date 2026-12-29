@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
 # warcamp.sh — push a soldier's work: check the review saw it, push, open the PR.
 #
-#   warcamp push <dir> --title T --body-file F
-#   warcamp push <dir> --first [--false-alarm <fingerprint>]...
+#   shipyard push <dir> --title T --body-file F
+#   shipyard push <dir> --first [--false-alarm <fingerprint>]...
 #                                       (HEAD becomes the default branch of an empty, private GitHub repo;
 #                                        gitleaks must pass, no workflow files; no review, no PR)
-#   warcamp next [<dir>]                (warcamp-next.sh)
-#   warcamp rules [vice]                (rules/commander.md, then the page of this folder's project;
+#   shipyard next [<dir>]                (warcamp-next.sh)
+#   shipyard rules [vice]                (rules/commander.md, then the page of this folder's project;
 #                                        vice: rules/vice-chat.md alone)
-#   warcamp golive ...                  (warcamp-golive.sh)
-#   warcamp show | rank | recruit | page | ship ... (warcamp-roster.py)
-#   warcamp inspector <project> [<name>|off]  (warcamp-roster.py)
-#   warcamp reflect ...                 (warcamp-reflect.py)
-#   warcamp block <project> on|off      (warcamp-block.py)
-#   warcamp vice <project> | --brainstorm ... (warcamp-vice.py)
-#   warcamp queue | handout ...         (warcamp-handout.py)
-#   warcamp idle [on|off|pass]          (warcamp-idle.py)
-#   warcamp sweep [--dry-run]           (warcamp-sweep.py)
+#   shipyard golive ...                  (warcamp-golive.sh)
+#   shipyard show | rank | recruit | page | ship ... (warcamp-roster.py)
+#   shipyard inspector <project> [<name>|off]  (warcamp-roster.py)
+#   shipyard reflect ...                 (warcamp-reflect.py)
+#   shipyard block <project> on|off      (warcamp-block.py)
+#   shipyard vice <project> | --brainstorm ... (warcamp-vice.py)
+#   shipyard queue | handout ...         (warcamp-handout.py)
+#   shipyard idle [on|off|pass]          (warcamp-idle.py)
+#   shipyard sweep [--dry-run]           (warcamp-sweep.py)
 #
 # Prints `PUSHED <sha> <pr>` (--first: the repo url) and exits 0, or `REFUSED: <reason>` / `FAILED: <step>` and exits 1.
 # Exit 2 is a usage error. Needs git, gh and jq (--first: also gitleaks). Every try, allowed or not, is logged to the
@@ -28,7 +28,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
 . "$SCRIPT_DIR/run-common.sh"
 
-usage() { echo "usage: warcamp push <dir> --title T --body-file F|--first [--false-alarm <fingerprint>]... | next [<dir>] | rules [vice] | golive ... | show | rank | recruit | page <project> [--file F] | ship <name> <repo dir>... | inspector <project> [<name>|off] | reflect <project> [<run>] | reflect --undo <project>/<soldier> | queue <dir> --file F|--drop <id> | handout [--replay] | idle [on|off|pass] | sweep [--dry-run] | block <project> on|off | vice <project> [on|off|undo <id>|test] | vice --brainstorm [<dir>]" >&2; exit 2; }
+usage() { echo "usage: shipyard push <dir> --title T --body-file F|--first [--false-alarm <fingerprint>]... | next [<dir>] | rules [vice] | golive ... | show | rank | recruit | page <project> [--file F] | ship <name> <repo dir>... | inspector <project> [<name>|off] | reflect <project> [<run>] | reflect --undo <project>/<soldier> | queue <dir> --file F|--drop <id> | handout [--replay] | idle [on|off|pass] | sweep [--dry-run] | block <project> on|off | vice <project> [on|off|undo <id>|test] | vice --brainstorm [<dir>]" >&2; exit 2; }
 case "${1:-}" in
   show|rank|recruit|page|ship|inspector) exec python3 -I "$SCRIPT_DIR/warcamp-roster.py" "$@" ;;
   reflect) shift; exec python3 -I "$SCRIPT_DIR/warcamp-reflect.py" "$@" ;;
@@ -62,7 +62,7 @@ done
 [ -d "$DIR" ] || usage
 [ -n "$FIRST" ] || [ "${#ALARMS[@]}" -eq 0 ] || usage
 if [ -n "$FIRST" ]; then [ -z "$PRTEXT" ] || usage; else [ -n "$TITLE" ] && [ -r "$BODYF" ] || usage; fi
-for t in git gh jq; do command -v "$t" >/dev/null 2>&1 || { echo "warcamp: $t is required" >&2; exit 2; }; done
+for t in git gh jq; do command -v "$t" >/dev/null 2>&1 || { echo "shipyard: $t is required" >&2; exit 2; }; done
 DIR="$(cd "$DIR" && pwd -P)"; [ -n "$FIRST" ] || BODYF="$(realpath "$BODYF")"
 ROOT="$(charles_run_root "$DIR")" || exit 2
 
@@ -139,7 +139,7 @@ if [ -n "$FIRST" ]; then
   cleared="$(printf '%s\n' "$cleared" ${ALARMS[@]+"${ALARMS[@]}"} | grep . | tr '\n' ' ')"; cleared="${cleared% }"
 
   c push -q --no-follow-tags --no-recurse-submodules up "$SHA:refs/heads/$DEF" || finish failed "push of $DEF failed"
-  { g fetch -q origin 2>/dev/null && g remote set-head origin "$DEF" >/dev/null 2>&1; } || echo "warcamp: pushed, but could not fetch origin or set origin/HEAD" >&2
+  { g fetch -q origin 2>/dev/null && g remote set-head origin "$DEF" >/dev/null 2>&1; } || echo "shipyard: pushed, but could not fetch origin or set origin/HEAD" >&2
   PR="https://github.com/$slug"
   [ -z "$cleared" ] || echo "cleared as false alarm: $cleared"
   finish pushed "${cleared:+cleared: $cleared}"
@@ -158,7 +158,7 @@ BRANCH="$(g symbolic-ref -q --short HEAD)" || refuse "HEAD is detached"
 SHA="$(g rev-parse --verify -q HEAD)" || refuse "no commit on HEAD"   # the one sha checked and pushed
 DEF="$(g ls-remote --symref origin HEAD 2>/dev/null | awk -F'\t' '$1 ~ /^ref: refs\/heads\// { sub(/^ref: refs\/heads\//, "", $1); print $1; exit }')"
 if [ -z "$DEF" ]; then
-  refs="$(g ls-remote origin 2>/dev/null)" && [ -z "$refs" ] && refuse "origin is empty: upload the first commit with warcamp push <dir> --first"
+  refs="$(g ls-remote origin 2>/dev/null)" && [ -z "$refs" ] && refuse "origin is empty: upload the first commit with shipyard push <dir> --first"
   refuse "cannot tell the default branch of origin"
 fi
 g fetch -q origin "refs/heads/$DEF" 2>/dev/null || refuse "cannot fetch origin"

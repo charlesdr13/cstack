@@ -2,7 +2,7 @@
 """warcamp-roster.py show [<project>] [--json] | rank <project>/<soldier> <rank> --reason T
    | recruit <repo dir> <name> --agent-file F [--rank R]
    | page <project> [--file F] | ship <name> <repo dir>...
-   | inspector <project> [<name>|off]     (run as `warcamp ...`)
+   | inspector <project> [<name>|off]     (run as `shipyard ...`)
 
 Points are worked out from each project's records on every `show` and never stored.
 """
@@ -445,10 +445,10 @@ def rank(args):
     folder = os.path.join(HOME, project, name)
     bad = any(not n or n.startswith(".") or "/" in n for n in (project, name))
     if bad or not os.path.isfile(os.path.join(folder, "agent.md")):
-        print("warcamp: unknown soldier %s" % args.soldier, file=sys.stderr)
+        print("shipyard: unknown soldier %s" % args.soldier, file=sys.stderr)
         return 2
     if not args.reason.strip():
-        print("warcamp: --reason is empty", file=sys.stderr)
+        print("shipyard: --reason is empty", file=sys.stderr)
         return 2
     old = set_rank(folder, args.rank, args.reason.strip())
     print("%s: %s -> %s" % (args.soldier, old, args.rank))
@@ -738,7 +738,7 @@ def page_text(project):
         with open(os.path.join(HOME, project, "page.md"), "rb") as f:
             body, written = f.read().decode(), os.fstat(f.fileno()).st_mtime
     except FileNotFoundError:
-        return "No page yet for %s: write one with warcamp page %s --file F" % (project, project)
+        return "No page yet for %s: write one with shipyard page %s --file F" % (project, project)
     return "Page of %s, written %s\n%s" % (project, time.strftime("%Y-%m-%d", time.gmtime(written)), body.rstrip("\n"))
 
 
@@ -779,7 +779,7 @@ def store(project, source):
 def page(args):
     name = args.project
     if not name or name.startswith(".") or "/" in name or not os.path.isdir(os.path.join(HOME, name)):
-        print("warcamp: unknown project %s" % name, file=sys.stderr)
+        print("shipyard: unknown project %s" % name, file=sys.stderr)
         return 2
     try:
         if args.file is None:
@@ -817,7 +817,7 @@ def current():
 
 
 def here(args):
-    """For `warcamp rules`: the current project's page and the other repos of its ship, or nothing."""
+    """For `shipyard rules`: the current project's page and the other repos of its ship, or nothing."""
     project = current()
     if not project:
         return 0
@@ -827,13 +827,13 @@ def here(args):
         print("\nShip %s, one captain. Also yours:" % ship_of(project))
     for name, path in others:
         folder, q = shlex.quote(path), shlex.quote(name)
-        print(printable("- %s: warcamp page %s, warcamp show %s, warcamp next %s, warcamp queue %s --file F"
+        print(printable("- %s: shipyard page %s, shipyard show %s, shipyard next %s, shipyard queue %s --file F"
                         % (path, q, q, folder, folder), 4000))
     return 0
 
 
 def mates_cmd(args):
-    """For `warcamp next`: `project<TAB>folder` of each other repo of the current project's ship."""
+    """For `shipyard next`: `project<TAB>folder` of each other repo of the current project's ship."""
     project = current()
     # another repo inside the project's folder is not of its ship
     if not project or os.path.realpath(maybe(os.path.join(HOME, project, "path")).strip()) not in worktrees(os.getcwd()):
@@ -845,7 +845,7 @@ def mates_cmd(args):
 
 def main():
     sys.stdout.reconfigure(errors="replace")
-    top = argparse.ArgumentParser(prog="warcamp")
+    top = argparse.ArgumentParser(prog="shipyard")
     sub = top.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("show")
     p.add_argument("project", nargs="?")

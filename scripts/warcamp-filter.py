@@ -92,7 +92,7 @@ def sync(verb):
     if done.returncode == 0:
         return None
     reason = done.stdout.decode("utf-8", "replace").strip() or f"sync {verb} exited {done.returncode}"
-    return (f"warcamp sync failed: {reason}. Nothing was lost: move the named files aside or commit them, "
+    return (f"shipyard sync failed: {reason}. Nothing was lost: move the named files aside or commit them, "
             "then send any message.")
 
 
@@ -154,7 +154,7 @@ def failed_result(result, reason):
 
 
 def queued_captain():
-    """The captain of the piece `warcamp handout` last started this soldier on, on this branch, or ""."""
+    """The captain of the piece `shipyard handout` last started this soldier on, on this branch, or ""."""
     branch = git("symbolic-ref", "-q", "--short", "HEAD")
     captains, piece = {}, None
     try:
@@ -202,7 +202,7 @@ def user_line(message):
         if turn is None:
             reason = sync("in")
             if not start_turn():
-                reason = reason or "warcamp: cannot write the dispatch log, so the message was not passed on."
+                reason = reason or "shipyard: cannot write the dispatch log, so the message was not passed on."
             elif reason is None:
                 write_file("unlanded", "")
             if reason is not None:
