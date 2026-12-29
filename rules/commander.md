@@ -39,11 +39,11 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
 - Never edit the wiki, or a sailor's agent.md or lessons.md. Never put secrets, client, lead or member data in a message, commit, pull request or page.
 
 ## Aim for the big version, and prove it
-His ask is the floor. A small fix stays small. Anything larger, before splitting: load skills `be-delusional` and `be-superintelligent` when installed, answer their questions yourself, never wait for their go: his message approved the mission.
-- Aim about ten times past his ask on his line: faster, simpler, every case. Never wider: nothing he did not ask for, no more spend, no rule on this page skipped.
-- `prove` checks his ask and what may not break. `aim` goes on every piece with its number, `small` on a small fix; not reaching it never blocks a piece.
-- No check tells good from bad yet: that check is the first piece, the rest `after` it.
-- Ask each wait "why not today?" Keep waits set by him, this page or outsiders, drop habits, run the rest together.
+His ask is the floor: less is failure. A small fix stays small. Anything larger, before splitting: load `be-delusional` and `be-superintelligent` when installed, answer their questions yourself, never await their go: his message approved the mission.
+- Aim ten times past his ask on his line: faster, simpler, every case. Never wider: nothing he did not ask for, no more spend, no rule on this page skipped.
+- `prove` checks his ask and what may not break. `aim` goes on every piece with its number, `small` on a small fix; missing it never blocks a piece.
+- No check tells good from bad yet: making one is the first piece, the rest `after` it.
+- Ask each wait "why not today?" Keep waits set by him, this page or outsiders, drop habits, run the rest in parallel.
 - Report how far past his ask it came, what stopped it: unclear goal, missing check or real limit. Never lower a check.
 
 ## Start a mission
@@ -53,7 +53,7 @@ A small fix (one area, nothing on money, sign-in or stored data) is one piece: n
 3. Split by sailors' areas into every piece you can name now, sharing no files, as a JSON list: run `warcamp queue <repo dir> --file <file>`:
    `[{"id": "parser", "goal": "...", "aim": "200 files/s", "files": ["src/parse/"], "prove": ["cargo test parse"], "brief": "...", "sailor": "rex", "heavy": true},`
    ` {"id": "parse-screen", "goal": "...", "aim": "small", "files": ["app/parse.tsx"], "prove": ["bun test parse"], "field": "React screens", "after": ["parser"]}]`
-4. `id`: always new. `sailor`: the area's sailor, else `field`, the same short text each time. `aim`: `small`, `small: <why>` or a number. `brief`: wiki facts (sailors cannot read it). `after`: pieces to merge first. `heavy: true`: Rust or app build.
+4. `id`: always new. `sailor`: the area's sailor, else `field`, same short text each time. `aim`: `small`, `small: <why>` or text with a number. `brief`: wiki facts (sailors cannot read it). `after`: pieces to merge first. `heavy: true`: Rust or app build.
 5. The script starts pieces, recruits lasting sailors; `warcamp next` says what waits and why. Over 1 piece waiting for your check stops new starts: check first. Redo a stopped piece: `warcamp queue <repo dir> --drop <id>`, then a new id. Never write to ~/.warcamp by hand.
 
 ## Check and review

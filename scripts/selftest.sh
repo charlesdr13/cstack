@@ -9905,7 +9905,7 @@ ho_has "queue takes small, small with why and a numbered aim" "QUEUED proj: one,
 ho_new; ho_add "$(ho_piece one app/one '{"aim":"200 files a second"}')"
 [[ "$(cat "$HO/bin/msg")" == $'Goal: do one\nAim: 200 files a second\nThe goal is what must be done; the aim is how far to push the same line, in the same files, no new scope. Report the number you reached and what stopped you: an unclear goal, a missing check or a real limit.\n\nChange only'* ]]
 ho_t "handout: a numbered aim is in the message, under the goal" $?
-ho_new; ho_add "$(ho_piece one app/one '{"aim":"small: 1 typo"}')"; [[ "$(cat "$HO/bin/msg")" == $'Goal: do one\n\nChange only'* ]]; ho_t "handout: a small piece shows no aim" $?
+ho_new; ho_add "$(ho_piece one app/one '{"aim":"Small : 1 typo"}')"; [[ "$(cat "$HO/bin/msg")" == $'Goal: do one\n\nChange only'* ]]; ho_t "handout: a small piece shows no aim" $?
 ho_new; echo "$ho_p" > "$ho_wh/proj/path"
 jq -nc '{event:"piece",at:"t",id:("one","two"),goal:"do it",files:["app/one"],prove:["true"],sailor:"ann",captain:"agent:j5:a2a:cap-1"}' > "$ho_q"
 ho_out="$(ho_w handout)"; ho_has "handout: an old piece without aim starts, the next one waits" "STARTED proj/one ann " "waiting: proj/two  shares app/one with one"
@@ -10944,8 +10944,8 @@ ab_has() { # LABEL TEXT PHRASE...
   for p in "$@"; do grep -qF -- "$p" <<<"$t" || ok=1; done; va_t "$l" "$ok"
 }
 ab_has "a captain aims ten times further, never wider, with a proof" "$(ab_part rules/commander.md 'Aim for the big version, and prove it')" \
-  'His ask is the floor' 'A small fix stays small' 'ten times past his ask' 'Never wider: nothing he did not ask for, no more spend, no rule on this page skipped' \
-  '`prove` checks his ask and what may not break' 'load skills `be-delusional` and `be-superintelligent` when installed' 'his message approved the mission' '`aim` goes on every piece with its number, `small` on a small fix; not reaching it never blocks a piece' 'is the first piece' 'why not today?' 'Keep waits set by him, this page or outsiders' 'Report how far past his ask' 'Never lower a check'
+  'His ask is the floor: less is failure' 'A small fix stays small' 'ten times past his ask' 'Never wider: nothing he did not ask for, no more spend, no rule on this page skipped' \
+  '`prove` checks his ask and what may not break' 'load `be-delusional` and `be-superintelligent` when installed' 'his message approved the mission' '`aim` goes on every piece with its number, `small` on a small fix; missing it never blocks a piece' 'is the first piece' 'why not today?' 'Keep waits set by him, this page or outsiders' 'Report how far past his ask' 'Never lower a check'
 ab_has "a sailor delivers full strength inside its files, honestly" "$(ab_part agents/claude-implementer.md Aim)" \
   'full strength' 'same requirements, same files' 'name the check' 'a trivial change needs none' 'report the number you reached' 'a weakened check is not'
 ab_has "the vice admiral never makes the ask smaller" "$(grep -F 'Never make his ask smaller' "$va_root/rules/vice-chat.md")" \

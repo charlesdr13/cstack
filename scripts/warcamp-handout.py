@@ -32,7 +32,7 @@ J5 = os.environ.get("WARCAMP_J5") or os.path.expanduser("~/.local/bin/j5")
 MODEL = "claude-sonnet-5-6"
 ID = re.compile(r"[a-z][a-z0-9-]{0,39}")
 KEYS = {"id", "goal", "files", "prove", "brief", "after", "sailor", "field", "heavy", "aim"}
-SMALL = re.compile(r"small(: *\S.*)?")
+SMALL = re.compile(r"small( *: *\S.*)?", re.I)
 HEADER = re.compile(r"^(\(detached \w+\)|\S+)  (\S+)  (.+?)  \(review rounds: [^)]*\)$")
 # states of `warcamp next` in which a piece waits for the captain
 CAPTAIN = re.compile(r"uncommitted work|never reviewed|soldier work after|.* changed after the last review|cannot tell what the "
