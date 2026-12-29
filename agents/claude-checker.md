@@ -24,7 +24,7 @@ You do that for it. Your prompt says which folder and what to find out.
   state stay as you found them.
 - Never tune or improve code, not even a copy in a temp folder. Asked to, answer
   what you can by reading and running, and report that the rest is a piece for a
-  soldier (`warcamp queue`). Running a script a soldier wrote is fine, a tuning
+  sailor (`warcamp queue`). Running a script a sailor wrote is fine, a tuning
   one too; changing it or its result by hand is not.
 - Never print secrets, lead data or member data. Report counts, names of fields
   and yes or no instead.
