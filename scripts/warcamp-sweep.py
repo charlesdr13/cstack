@@ -464,7 +464,7 @@ def resume(dry):
                 finish(progress, job)
                 said = "removed: %s (finished an earlier sweep)" % said
             else:
-                with handout.locked():
+                with handout.locked(".handout.lock"):
                     restore(progress, job)
                 said = "kept: %s  an earlier sweep stopped before its last check; put back" % said
         except Exception as e:
@@ -536,7 +536,7 @@ def sweep(project, repo, folder, branch, head, others, have, dry):
     if dry:
         return said
     progress = progress_of(folder)
-    with handout.locked():  # a start and a removal never overlap
+    with handout.locked(".handout.lock"):  # a start and a removal never overlap
         blocks = worktrees(repo)
         now = next((b for b in blocks if b.get("worktree") == folder), {})
         if now.get("branch") != "refs/heads/" + branch or now.get("HEAD") != head or "locked" in now:

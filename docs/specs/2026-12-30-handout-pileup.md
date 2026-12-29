@@ -23,6 +23,12 @@ Cause: one lock guards two things, the short write to a list and the long pass t
   an unconfirmed start is looked up before it is retried; no piece starts twice; `handout --replay` has 0 differences.
 - [ ] **R7** Version 3.25.4 in `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`.
 
+- [ ] **R8** (found while checking the build) `warcamp-sweep.py` uses the pass lock for its removals, so a start and a removal never
+  overlap; its test holds the lock until the kernel lists the sweep as waiting for it, because a slow machine passed the old one.
+
+After review 1: a third lock, `.handout.live`, is held by a live pass only and inherited by nobody. It tells a running pass (leave a mark, go)
+from a `j5` that outlived a killed one, or a removal (wait for it, then run). A crash is raised only after the last look at the mark.
+
 ## Tests
 
 In the hand-out part of `scripts/selftest.sh`, next to the existing `ho_` tests, with a fake `j5` that can be held at a point the
@@ -32,7 +38,7 @@ Existing tests that read the result right after `queue` wait for the pass throug
 
 ## Scope
 
-`scripts/warcamp-handout.py`, `scripts/selftest.sh`, the two version files, and wording in `rules/` or `README.md` only where it becomes
+`scripts/warcamp-handout.py`, `scripts/warcamp-sweep.py`, `scripts/selftest.sh`, the two version files, and wording in `rules/` or `README.md` only where it becomes
 untrue. Not in scope: making one pass itself faster, `warcamp-next.sh`, the decision in `decide()`.
 
 Must keep working: `bash scripts/selftest.sh && bash scripts/doctor.sh`.
