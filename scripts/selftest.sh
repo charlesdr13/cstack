@@ -9870,9 +9870,17 @@ ho_new() { # a fresh repo with origin, one sailor ann, no list
   echo '- a lesson' > "$ho_wh/proj/ann/lessons.md"
 }
 ho_piece() { jq -nc --arg i "$1" --arg f "$2" --argjson x "${3:-null}" '{id:$i,goal:("do "+$i),files:[$f],prove:["true"],sailor:"ann"} + ($x // {}) | with_entries(select(.value != null))'; }
-ho_add() { ho_out="$(jq -sc . <<<"$*" | ho_w queue "$ho_p" --file -)"; }
+ho_wait() { # until no pass is asked for and none runs; a new account alone takes a pass 30 seconds
+  local end=$((SECONDS+100)); while [ "$SECONDS" -lt "$end" ]; do [ ! -e "$ho_wh/.handout.again" ] && { [ ! -e "$ho_wh/.handout.live" ] || flock -n "$ho_wh/.handout.live" flock -n "$ho_wh/.handout.lock" true; } && return 0; sleep 0.05; done; return 1; }
+ho_queue() { # queue, wait for its detached pass, then print what that pass started and left waiting, in its words
+  local n rc; n="$(wc -l < "$ho_q" 2>/dev/null || echo 0)"; ho_w queue "$@"; rc=$?; ho_wait || echo "the pass did not end"
+  [ "$rc" -eq 0 ] || return "$rc"
+  jq -rs --argjson n "$n" '. as $a | range($n; length) as $i | $a[$i] | select(.event == "seated") | .id as $id
+    | ([$a[:$i][] | select(.event == "start" and .id == $id)] | last) as $s | "STARTED proj/\($id) \($s.sailor) \($s.branch)"' "$ho_q"
+  sed 's#^waiting: #waiting: proj/#' "$ho_wh/proj/waiting" 2>/dev/null; return 0; }
+ho_add() { ho_out="$(jq -sc . <<<"$*" | ho_queue "$ho_p" --file -)"; }
 ho_chats() { wc -l < "$HO/bin/chats" 2>/dev/null || echo 0; }
-ho_snap() { { find "$ho_wh" -type f ! -name .handout.lock -exec sha256sum {} + | sort; } 2>/dev/null; }
+ho_snap() { { find "$ho_wh" -type f ! -name .handout.lock ! -name .handout.live ! -name .list.lock -exec sha256sum {} + | sort; } 2>/dev/null; }
 ho_age() { sed -i -E '/"event": "(start|failed)"/s/"at": "20[0-9]{2}/"at": "2001/g' "$ho_q"; } # the year only: the order stays
 
 # R1
@@ -9927,7 +9935,7 @@ grep -qxF 'waiting: four  shares app/ with one' "$ho_wh/proj/waiting"; ho_t "han
 ho_out="$(ho_w handout --replay)"; [ $? -eq 0 ] && [ "$ho_out" = "3 decisions, 0 differences" ]; ho_t "handout --replay decides the same" $?
 sed -i '1s/"sailor": "ann"/"sailor": "zed"/2' "$ho_wh/handout.jsonl"; jq -c '.decision.starts = []' "$ho_wh/handout.jsonl" > "$HO/h" && cp "$HO/h" "$ho_wh/handout.jsonl"
 ho_out="$(ho_w handout --replay)"; [ $? -eq 1 ] && [ "$ho_out" = "3 decisions, 3 differences" ]; ho_t "handout --replay counts differences and exits 1" $?
-ho_out="$(ho_w queue "$ho_p" --drop one)"; ho_has "drop takes a piece off and hands out again" "DROPPED proj/one"
+ho_out="$(ho_queue "$ho_p" --drop one)"; ho_has "drop takes a piece off and hands out again" "DROPPED proj/one"
 
 # R3: merged, dropped by a removed worktree, by hand, cannot list, cannot fetch
 ho_new; ho_add "$(ho_piece one app/one)"; ho_add "$(ho_piece two app/two '{"after":["one"]}')"; ho_has "handout: after waits for the merge" "waiting: proj/two  after one, which is not merged"
@@ -9967,11 +9975,90 @@ ho_new; J5_MODE=fail ho_add "$(ho_piece one lib/one '{"sailor":null,"field":"f"}
 [[ "$ho_out" == *"STARTED proj/one ferdinand-magellan "* ]] && [ ! -e "$ho_wh/proj/james-cook" ]; ho_t "handout: a retry reuses the recruit the failed start made" $?
 ho_new; J5_MODE=kill-before ho_add "$(ho_piece one app/one)"; ho_age
 ( J5_SLOW=1 ho_w handout >/dev/null ) & ho_w handout >/dev/null; wait; [ "$(ho_chats)" -eq 1 ]; ho_t "handout: two passes at once give one chat" $?
-ho_new; J5_SLOW=1 ho_add "$(ho_piece one app/one)" >/dev/null & sleep 0.1; ho_w handout >/dev/null; wait; [ "$(ho_chats)" -eq 1 ]; ho_t "handout: a pass waits for a queue in flight" $?
 
 # one bad piece, project, chat or crash never stops the rest
 ho_wrap() { mv "$HO/bin/j5" "$HO/bin/j5.real"; printf '#!/usr/bin/env bash\n%s\nexec "${0%%/*}/j5.real" "$@"\n' "$1" > "$HO/bin/j5"; chmod +x "$HO/bin/j5"; }
-ho_unwrap() { mv "$HO/bin/j5.real" "$HO/bin/j5"; rm -f "$HO"/bin/{up,seen}; }
+ho_unwrap() { mv "$HO/bin/j5.real" "$HO/bin/j5"; rm -f "$HO"/bin/{up,seen,held,go,gaveup}; }
+
+# a pass held inside j5 until the test writes bin/go; bin/gaveup says something waited for it instead
+ho_hold() { rm -f "$HO"/bin/{held,go,gaveup}; ho_wrap '[ "$2" = list ] || { d="${0%/*}"; echo $PPID > "$d/held"
+  for i in $(seq 2400); do [ -e "$d/go" ] && break; sleep 0.05; done; [ -e "$d/go" ] || : > "$d/gaveup"; }'; }
+ho_held() { local i; for i in $(seq 2400); do [ -s "$HO/bin/held" ] && return 0; sleep 0.05; done; return 1; }
+ho_busy="a hand-out is running: it will do one more pass"
+ho_new; ho_hold; ho_bad=""
+ho_out="$(jq -sc . <<<"$(ho_piece one app/one)$(ho_piece two app/two)" | ho_w queue "$ho_p" --file -)"; ho_held || ho_bad="$ho_bad never-held"
+[ "$ho_out" = "QUEUED proj: one, two" ] || ho_bad="$ho_bad first:$ho_out"
+for ho_x in 1 2 3; do ho_out="$(ho_w handout)" && [ "$ho_out" = "$ho_busy" ] || ho_bad="$ho_bad busy:$ho_out"; done
+ho_out="$(jq -sc . <<<"$(ho_piece three app/three)" | ho_w queue "$ho_p" --file -)"; [ "$ho_out" = "QUEUED proj: three" ] || ho_bad="$ho_bad queue:$ho_out"
+ho_out="$(ho_w queue "$ho_p" --drop two)"; [ "$ho_out" = "DROPPED proj/two" ] || ho_bad="$ho_bad drop:$ho_out"
+[ ! -e "$HO/bin/gaveup" ] || ho_bad="$ho_bad something-waited"
+: > "$HO/bin/go"; ho_wait || ho_bad="$ho_bad no-end"
+ho_out="$ho_bad"; [ -z "$ho_bad" ]; ho_t "handout: nothing waits for a held pass, not handout, queue or drop" $?
+ho_out="$(cat "$ho_q")"; jq -se '[.[] | select(.event == "seated") | .id] == ["one","three"] and ([.[] | select(.id == "two") | .event] == ["piece","drop"])' "$ho_q" >/dev/null && [ "$(ho_chats)" -eq 2 ]
+ho_t "handout: a piece dropped during a pass is not started, one queued during it is" $?
+ho_unwrap
+
+# a killed pass whose j5 lives on keeps the lock; what was asked meanwhile runs once j5 ends, with no further call
+ho_new; ho_hold; ho_bad=""
+jq -sc . <<<"$(ho_piece one app/one)" | ho_w queue "$ho_p" --file - >/dev/null; ho_held || ho_bad="$ho_bad never-held"
+ho_x="$(cat "$HO/bin/held")"; kill -9 "$ho_x"; while kill -0 "$ho_x" 2>/dev/null; do sleep 0.05; done; ! flock -n "$ho_wh/.handout.lock" true || ho_bad="$ho_bad lock-free"
+ho_out="$(jq -sc . <<<"$(ho_piece two app/two)" | ho_w queue "$ho_p" --file -)"
+[ "$ho_out" = "QUEUED proj: two" ] && [ ! -e "$HO/bin/gaveup" ] && ! grep -q '"seated"' "$ho_q" || ho_bad="$ho_bad child:$ho_out"
+: > "$HO/bin/go"; ho_wait || ho_bad="$ho_bad stuck"
+jq -se 'any(.[]; .event == "seated" and .id == "two")' "$ho_q" >/dev/null || ho_bad="$ho_bad not-served"
+ho_age; ho_w handout >/dev/null; jq -se '[.[] | select(.event == "seated") | .id] | sort == ["one","two"]' "$ho_q" >/dev/null && [ "$(ho_chats)" -eq 2 ] || ho_bad="$ho_bad after:$(cat "$ho_q")"
+ho_out="$ho_bad"; [ -z "$ho_bad" ]; ho_t "handout: a killed pass blocks only while its j5 lives, nothing asked meanwhile is lost, one chat per piece" $?
+ho_unwrap
+
+# the marks and the list lock, with a pass that only counts
+ho_out="$(WARCAMP_HOME="$HO/marks" timeout 60 python3 -I -B - "$WN_ROOT/scripts/warcamp-handout.py" 2>&1 <<'EOF2'
+import contextlib, importlib.util, io, multiprocessing, sys
+spec = importlib.util.spec_from_file_location("h", sys.argv[1]); h = importlib.util.module_from_spec(spec); spec.loader.exec_module(h)
+locked, passes = h.locked, []
+def ask(n):
+    for _ in range(n):
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert h.handout() == 0
+def during(lock):
+    passes.append(1)
+    if len(passes) == 1:
+        ask(10)
+h.one_pass = during; h.handout(); print("ten", len(passes))
+# a request after the pass is done and before its lock is let go
+@contextlib.contextmanager
+def late(*a, **kw):
+    with locked(*a, **kw) as fd:
+        yield fd
+        if a[:1] == (".handout.live",) and fd is not None and len(passes) == 1:
+            ask(1)
+passes.clear(); h.one_pass, h.locked = lambda lock: passes.append(1), late; h.handout(); print("late", len(passes))
+def crash(lock):
+    passes.append(1)
+    if len(passes) == 1:
+        ask(1)
+        raise OSError("boom")
+passes.clear(); h.one_pass, h.locked = crash, locked
+with contextlib.redirect_stderr(io.StringIO()):
+    h.handout()
+print("crash", len(passes))
+def dies(lock):
+    passes.append(1)
+    if len(passes) == 1:
+        raise OSError("boom")
+passes.clear(); h.one_pass, h.locked = dies, late
+with contextlib.redirect_stderr(io.StringIO()):
+    h.handout()
+print("dies", len(passes))
+h.locked = locked
+def write(w):
+    for i in range(40):
+        h.add("p", {"event": "drop", "id": "w%d-%d" % (w, i)})
+h.os.makedirs(h.os.path.join(h.roster.HOME, "p"))
+ps = [multiprocessing.get_context("fork").Process(target=write, args=(w,)) for w in range(6)]
+[p.start() for p in ps]; [p.join() for p in ps]
+print("records", len(list(h.records(h.os.path.join(h.roster.HOME, "p", "queue.jsonl")))))
+EOF2
+)"; [ "$ho_out" = $'ten 2\nlate 2\ncrash 2\ndies 2\nrecords 240' ]; ho_t "handout: requests during a pass make one more, and writers lose no record" $?
 ho_new; mkdir -p "$ho_wh/old"; echo /gone/old > "$ho_wh/old/path"
 for ho_x in 1 2 3 4 5 6 7 8; do
   jq -nc --arg i "p$ho_x" '{event:"piece",at:"t",id:$i,files:["f"]}, {event:"start",at:"t",id:$i,sailor:"x",branch:("s/x-"+$i)}, {event:"seated",at:"t",id:$i}' >> "$ho_wh/old/queue.jsonl"
@@ -9988,7 +10075,7 @@ ho_new; ho_wrap '[ "$2" = list ] || { "${0%/*}/j5.real" "$@"; echo timeout >&2; 
 ho_new; J5_MODE=fail ho_add "$(ho_piece one app/one)"; ho_age; echo '{"threadId":"late","title":"ann: one"}' > "$HO/bin/chats"; ho_out="$(ho_w handout)"
 [ "$(ho_chats)" -eq 1 ] && jq -se '.[-1] | .event == "seated" and .thread == "late"' "$ho_q" >/dev/null; ho_t "handout: a chat that shows up after the failure is taken" $?
 ho_new; ho_wrap '[ "$2" = list ] || [ -e "${0%/*}/seen" ] || { : > "${0%/*}/seen"; kill -9 $PPID; sleep 0.3; }'
-jq -nc '[{id:"one",goal:"g",files:["app/one"],prove:["true"],sailor:"ann",brief:("x"*200000)}]' > "$HO/big"; ho_w queue "$ho_p" --file "$HO/big" >/dev/null; sleep 1; ho_unwrap
+jq -nc '[{id:"one",goal:"g",files:["app/one"],prove:["true"],sailor:"ann",brief:("x"*200000)}]' > "$HO/big"; ho_queue "$ho_p" --file "$HO/big" >/dev/null; ho_unwrap
 grep -q j5_send_message "$HO/bin/msg"; ho_t "handout: a kill does not cut the message short" $?
 ho_new; ho_wrap 'case "$*" in *": one "*) echo bad >&2; exit 1;; *": two "*) [ -e "${0%/*}/up" ] || { echo down >&2; exit 1; };; esac'
 ho_add "$(ho_piece one app/one)" "$(ho_piece two app/two)"; ho_age; ho_w handout >/dev/null; : > "$HO/bin/up"; ho_age; ho_w handout >/dev/null; ho_age; ho_w handout >/dev/null; ho_unwrap
@@ -9996,7 +10083,7 @@ ho_add "$(ho_piece one app/one)" "$(ho_piece two app/two)"; ho_age; ho_w handout
 ho_new; J5_MODE=kill-before ho_add "$(ho_piece one app/one)"; ho_age; ho_out="$(J5_MODE=fail ho_w handout)"; ho_has "handout: an unfinished start that fails says why" "waiting: proj/one  start failed: no such account"
 # a deckhand Charles took the account from is left alone; a half-made one keeps its rank, and its lessons when the repair fails
 ho_noacc() { jq --arg n "soldier-$1" 'del(.providerInstances[$n])' "$HO/settings.json" > "$HO/s" && cp "$HO/s" "$HO/settings.json"; }
-ho_new; ho_add "$(ho_piece one app/one)" "$(ho_piece two app/two)"; ho_w queue "$ho_p" --drop two >/dev/null; ho_noacc ann-2; ho_add "$(ho_piece three app/three)"
+ho_new; ho_add "$(ho_piece one app/one)" "$(ho_piece two app/two)"; ho_queue "$ho_p" --drop two >/dev/null; ho_noacc ann-2; ho_add "$(ho_piece three app/three)"
 ho_has "handout: a deckhand without an account gets no piece" "STARTED proj/three ann-3 "
 ho_new; J5_MODE=kill-before ho_add "$(ho_piece one lib/one '{"sailor":null,"field":"f"}')"; ho_age; ho_noacc ferdinand-magellan; ho_x="$ho_wh/proj/ferdinand-magellan"
 echo '- hard won' > "$ho_x/lessons.md"; rm "$ho_x/rank"; mkdir "$ho_x/rank"; ho_out="$(ho_w handout)"
@@ -11049,7 +11136,12 @@ sw_idle() { sw_out="$(env HOME="$sw_h" WARCAMP_HOME="$sw_wh" PATH="$SW/bin:$PATH
 sw_new; sw_idle; [ "$sw_rc" -eq 0 ] && [ ! -e "$sw_w" ] && [ ! -e "$sw_c" ] && [ -s "$sw_wh/sweep.jsonl" ]; sw_t "the idle pass removes and logs" $?
 sw_new; : > "$sw_wh/.sweep"; sw_idle; [ -d "$sw_w" ]; sw_t "the idle pass sweeps at most once an hour" $?
 touch -d '61 minutes ago' "$sw_wh/.sweep"; sw_idle; [ ! -e "$sw_w" ]; sw_t "and again after it" $?
-sw_new; flock "$sw_wh/.handout.lock" sleep 3 & sw_bg=$!; sleep 0.2; sw_t0=$SECONDS; sw_run; [ $((SECONDS - sw_t0)) -ge 2 ] && [ ! -e "$sw_w" ]; sw_t "a removal waits for the hand-out's lock" $?; wait "$sw_bg"
+# held until the kernel lists the sweep as waiting for this very lock: slowness alone cannot pass it
+sw_new; exec 8> "$sw_wh/.handout.lock"; flock 8; sw_ino="$(stat -c %i "$sw_wh/.handout.lock")"
+sw_run 8>&- & sw_bg=$!; sw_waits=1
+while kill -0 "$sw_bg" 2>/dev/null; do grep -q -- "-> .*:$sw_ino " /proc/locks && { sw_waits=0; break; }; sleep 0.05; done
+[ "$sw_waits" -eq 0 ] && [ -e "$sw_w" ]; sw_ok=$?; exec 8>&-; wait "$sw_bg"
+[ "$sw_ok" -eq 0 ] && [ ! -e "$sw_w" ]; sw_t "a removal waits for the hand-out's lock" $?
 sw_new; printf 'waiting: x  why\n' > "$sw_wh/proj/waiting"; : > "$sw_wh/proj/queue.jsonl"
 cp -r "$(dirname "$WCS")" "$SW/scripts"; printf 'raise SystemExit("boom")\n' > "$SW/scripts/warcamp-sweep.py"; sw_wcs="$SW/scripts/warcamp.sh"; sw_idle; sw_wcs="$WCS"
 [ "$sw_rc" -eq 0 ] && [[ "$sw_out" == *boom* ]] && [ ! -s "$sw_wh/proj/waiting" ]; sw_t "a failed sweep does not stop the hand-out" $?
@@ -11175,7 +11267,7 @@ in_run "$in_app"; [ "$in_rc" -eq 0 ] && [ ! -e "$in_box/past.md" ]; in_t "broken
 grep -q 'past\.md' "$in_root/agents/claude-reviewer.md" && grep -qi 'every case' "$in_root/agents/claude-reviewer.md"; in_t "the reviewer is told about past.md" $?
 grep -q 'warcamp inspector <project>' "$in_root/README.md" && grep -q 'past\.md' "$in_root/README.md" && grep -q '^#   warcamp .*inspector' "$in_root/scripts/warcamp.sh" \
   && [[ "$(bash "$in_root/scripts/warcamp.sh" help 2>&1)" == *'inspector <project>'* ]]; in_t "the README, the header and the usage line name it" $?
-jq -e '.version == "3.25.3"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.25.3" and .plugins[0].version == "3.25.3"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.25.3" $?
+jq -e '.version == "3.25.4"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.25.4" and .plugins[0].version == "3.25.4"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.25.4" $?
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 sys.dont_write_bytecode = True
 _here = os.path.dirname(os.path.realpath(__file__))
@@ -45,13 +46,19 @@ def now():
 # ---- the list --------------------------------------------------------------------------------------
 
 @contextlib.contextmanager
-def locked():
-    """One lock for all projects; a second writer waits. Yields the fd so a j5 child can keep holding it."""
+def locked(name=".list.lock", how=fcntl.LOCK_EX):
+    """One lock for all projects: `.list.lock` only while a list is written, `.handout.lock` for a whole pass
+    or a removal by the sweep, `.handout.live` while a process is there to look at the mark.
+    Yields the fd so a j5 child can keep holding it, or None when `how` does not wait and it is taken."""
     os.makedirs(roster.HOME, exist_ok=True)
-    fd = os.open(os.path.join(roster.HOME, ".handout.lock"), os.O_RDWR | os.O_CREAT, 0o644)
+    fd = os.open(os.path.join(roster.HOME, name), os.O_RDWR | os.O_CREAT, 0o644)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield fd
+        try:
+            fcntl.flock(fd, how)
+        except BlockingIOError:
+            yield None
+        else:
+            yield fd
     finally:
         os.close(fd)
 
@@ -67,7 +74,12 @@ def records(path):
 
 
 def add(project, *new):
-    """Rewritten whole, so a kill leaves all of it or none."""
+    with locked():
+        append(project, *new)
+
+
+def append(project, *new):
+    """Under `locked()`. Rewritten whole, so a kill leaves all of it or none."""
     path = os.path.join(roster.HOME, project, "queue.jsonl")
     old = maybe(path)
     lines = "".join(json.dumps(dict(r, at=now())) + "\n" for r in new)
@@ -94,6 +106,18 @@ def pieces(project):
             elif event == "failed":
                 p.update(start=None, last=p["start"], failed=str(r.get("at")))
     return found
+
+
+def begin(project, start):
+    """Writes a `start`, unless the piece was dropped since the pass read the list."""
+    with locked():
+        if pieces(project)[start["id"]]["dropped"]:
+            return False
+        append(project, start)
+    return True
+
+
+AGAIN = os.path.join(roster.HOME, ".handout.again")  # a request no pass has begun to serve
 
 
 def since(record):
@@ -192,16 +216,17 @@ def queue(args):
         if new is None:
             if args.drop not in known:
                 raise Refused("%s is not on the list of %s" % (clean(args.drop, 50), project))
-            add(project, {"event": "drop", "id": args.drop})
+            append(project, {"event": "drop", "id": args.drop})
             print("DROPPED %s/%s" % (project, args.drop))
         else:
             check(new, known, roster.soldiers_of(project) if os.path.isdir(base) else [])
             os.makedirs(base, exist_ok=True)
             roster.replace(os.path.join(base, "path"), (main + "\n").encode(), 0o644)
-            add(project, *[dict(p, event="piece", captain="agent:j5:a2a:" + thread) for p in new])
+            append(project, *[dict(p, event="piece", captain="agent:j5:a2a:" + thread) for p in new])
             print("QUEUED %s: %s" % (project, ", ".join(p["id"] for p in new)))
-    sys.stdout.flush()
-    handout()
+    open(AGAIN, "a").close()  # before returning, so the request stands even if the process below dies early
+    subprocess.Popen([sys.executable, "-I", os.path.realpath(__file__), "handout"], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return 0
 
 
@@ -694,7 +719,9 @@ def attempt(p, lock, start=None):
                     add(p["project"], earlier)
                 return seated(p, earlier, thread)
         start = p["start"] if resumed else start
-        add(p["project"], start)  # again for a resumed one: a second stop is looked up 30 s after this
+        # again for a resumed one: a second stop is looked up 30 s after this
+        if not begin(p["project"], start):
+            return None
         seat(repo, p, start, lock, resumed)
     except Unsure as e:
         return "start not confirmed: %s" % e
@@ -705,46 +732,70 @@ def attempt(p, lock, start=None):
     return None
 
 
-def handout():
-    with locked() as lock:
-        def listed():
-            return {n: pieces(n) for n in roster.folders(roster.HOME)
-                    if os.path.isfile(os.path.join(roster.HOME, n, "queue.jsonl"))}
+def one_pass(lock):
+    def listed():
+        return {n: pieces(n) for n in roster.folders(roster.HOME)
+                if os.path.isfile(os.path.join(roster.HOME, n, "queue.jsonl"))}
 
-        lists, why, ended = listed(), {}, False
-        for p in [p for found in lists.values() for p in found.values()]:
-            if p["start"] and not p["seated"] and not p["dropped"]:
-                problem = "a start failed in this pass" if ended else attempt(p, lock)
-                if problem:
-                    # only a failed start ends the pass: a chat that cannot be looked up must not stop every project
-                    why[p["project"], p["id"]], ended = problem, ended or problem.startswith("start failed")
-        lists = listed()
-        state = snapshot(lists)
-        decision = decide(state)
-        why = {**{(w["project"], w["id"]): w["why"] for w in decision["waiting"]}, **why}
-        if decision["starts"] and not ended:
-            with open(os.path.join(roster.HOME, "handout.jsonl"), "a", encoding="utf-8") as f:
-                f.write(json.dumps({"at": now(), "snapshot": state, "decision": decision}) + "\n")
-        # one that failed goes last, the latest failure at the very end, so it cannot end every pass ahead of the others
-        coming = [s["sailor"] for s in decision["starts"] if s["new"]]
-        for s in sorted(decision["starts"], key=lambda s: lists[s["project"]][s["id"]]["failed"]):
-            p, key = dict(lists[s["project"]][s["id"]], coming=coming), (s["project"], s["id"])
-            if ended:
-                why.setdefault(key, "a start failed in this pass")
-                continue
-            start = {"event": "start", "id": p["id"], "sailor": s["sailor"], "at": now(),
-                     "branch": "s/%s-%s" % (s["sailor"], p["id"]), "title": "%s: %s" % (s["sailor"], p["id"])}
-            problem = attempt(p, lock, start)
+    lists, why, ended = listed(), {}, False
+    for p in [p for found in lists.values() for p in found.values()]:
+        if p["start"] and not p["seated"] and not p["dropped"]:
+            problem = "a start failed in this pass" if ended else attempt(p, lock)
             if problem:
-                why[key], ended = problem, problem.startswith("start failed")
-        for project, found in lists.items():
-            mine = [(key, clean(why[project, key], 300)) for key in found if (project, key) in why]
-            roster.replace(os.path.join(roster.HOME, project, "waiting"),
-                           "".join("waiting: %s  %s\n" % w for w in mine).encode("utf-8", "replace"), 0o644)
-            for w in mine:
-                print("waiting: %s/%s  %s" % ((project,) + w))
-        roster.promote()
-    return 0
+                # only a failed start ends the pass: a chat that cannot be looked up must not stop every project
+                why[p["project"], p["id"]], ended = problem, ended or problem.startswith("start failed")
+    lists = listed()
+    state = snapshot(lists)
+    decision = decide(state)
+    why = {**{(w["project"], w["id"]): w["why"] for w in decision["waiting"]}, **why}
+    if decision["starts"] and not ended:
+        with open(os.path.join(roster.HOME, "handout.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"at": now(), "snapshot": state, "decision": decision}) + "\n")
+    # one that failed goes last, the latest failure at the very end, so it cannot end every pass ahead of the others
+    coming = [s["sailor"] for s in decision["starts"] if s["new"]]
+    for s in sorted(decision["starts"], key=lambda s: lists[s["project"]][s["id"]]["failed"]):
+        p, key = dict(lists[s["project"]][s["id"]], coming=coming), (s["project"], s["id"])
+        if ended:
+            why.setdefault(key, "a start failed in this pass")
+            continue
+        start = {"event": "start", "id": p["id"], "sailor": s["sailor"], "at": now(),
+                 "branch": "s/%s-%s" % (s["sailor"], p["id"]), "title": "%s: %s" % (s["sailor"], p["id"])}
+        problem = attempt(p, lock, start)
+        if problem:
+            why[key], ended = problem, problem.startswith("start failed")
+    for project, found in lists.items():
+        mine = [(key, clean(why[project, key], 300)) for key in found if (project, key) in why]
+        roster.replace(os.path.join(roster.HOME, project, "waiting"),
+                       "".join("waiting: %s  %s\n" % w for w in mine).encode("utf-8", "replace"), 0o644)
+        for w in mine:
+            print("waiting: %s/%s  %s" % ((project,) + w))
+    roster.promote()
+
+
+def handout():
+    """Runs a pass, or leaves a mark for the one running and returns at once."""
+    os.makedirs(roster.HOME, exist_ok=True)
+    open(AGAIN, "a").close()
+    while True:
+        crash = None
+        with locked(".handout.live", fcntl.LOCK_EX | fcntl.LOCK_NB) as alone:  # no child inherits it: taken means alive
+            if alone is None:
+                print("a hand-out is running: it will do one more pass")
+                return 0
+            with locked(".handout.lock") as lock:  # waits for a j5 that outlived its pass, or for a sweep's removal
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(AGAIN)
+                try:
+                    one_pass(lock)
+                except Exception as e:
+                    crash = e
+        # looked at after the release, so a mark left at any earlier moment is seen
+        if not os.path.exists(AGAIN):
+            if crash:
+                raise crash
+            return 0
+        if crash:
+            traceback.print_exception(crash)
 
 
 def replay():
