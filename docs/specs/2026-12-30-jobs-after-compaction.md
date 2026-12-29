@@ -30,7 +30,7 @@ text (`warcamp rules`), a change to what `warcamp next` prints, writing anything
   word. Intents come from other agents.
 - **R7** Tests in `scripts/selftest.sh` beside the captain block tests, with a made-up database and a stub for
   `gh`: each silent case, both groups, none open, missing table, slow and failing job list, the cut, control
-  characters, and the wiring in `hooks.json`. README's hook list has one entry. Version 3.28.0 in both plugin
+  characters, and the wiring in `hooks.json`. README's hook list has one entry. Version 3.27.0 in both plugin
   files.
 
 Copy conventions from `hooks/vice-admiral.sh`, `scripts/warcamp-vice.py` (`history`) and the `cb_` tests.

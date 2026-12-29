@@ -11391,7 +11391,7 @@ in_run "$in_app"; [ "$in_rc" -eq 0 ] && [ ! -e "$in_box/past.md" ]; in_t "broken
 grep -q 'past\.md' "$in_root/agents/claude-reviewer.md" && grep -qi 'every case' "$in_root/agents/claude-reviewer.md"; in_t "the reviewer is told about past.md" $?
 grep -q 'warcamp inspector <project>' "$in_root/README.md" && grep -q 'past\.md' "$in_root/README.md" && grep -q '^#   warcamp .*inspector' "$in_root/scripts/warcamp.sh" \
   && [[ "$(bash "$in_root/scripts/warcamp.sh" help 2>&1)" == *'inspector <project>'* ]]; in_t "the README, the header and the usage line name it" $?
-jq -e '.version == "3.28.0"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.28.0" and .plugins[0].version == "3.28.0"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.28.0" $?
+jq -e '.version == "3.27.0"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.27.0" and .plugins[0].version == "3.27.0"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.27.0" $?
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
