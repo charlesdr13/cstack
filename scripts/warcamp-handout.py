@@ -31,7 +31,8 @@ clean, maybe, Refused = roster.printable, roster.maybe, roster.Refused
 J5 = os.environ.get("WARCAMP_J5") or os.path.expanduser("~/.local/bin/j5")
 MODEL = "claude-sonnet-5-6"
 ID = re.compile(r"[a-z][a-z0-9-]{0,39}")
-KEYS = {"id", "goal", "files", "prove", "brief", "after", "sailor", "field", "heavy"}
+KEYS = {"id", "goal", "files", "prove", "brief", "after", "sailor", "field", "heavy", "aim"}
+SMALL = re.compile(r"small(: *\S.*)?")
 HEADER = re.compile(r"^(\(detached \w+\)|\S+)  (\S+)  (.+?)  \(review rounds: [^)]*\)$")
 # states of `warcamp next` in which a piece waits for the captain
 CAPTAIN = re.compile(r"uncommitted work|never reviewed|soldier work after|.* changed after the last review|cannot tell what the "
@@ -166,6 +167,9 @@ def check(new, known, sailors):
 
         need(not set(p) - KEYS, "unknown key %s" % clean(", ".join(sorted(set(p) - KEYS)), 100))
         need(one_line(p.get("goal")), "goal must be one line")
+        aim = p.get("aim")
+        need(one_line(aim) and (SMALL.fullmatch(aim.strip()) or re.search(r"\d", aim)),
+             'aim must be "small" or one line with a number')
         need(isinstance(p.get("files"), list) and p["files"] and all(map(literal, p["files"])),
              "files must list literal repo paths, or folders ending in /")
         need(isinstance(p.get("prove"), list) and p["prove"]
@@ -636,8 +640,12 @@ def mistakes(project):
 
 
 def message(p):
+    aim = p.get("aim", "").strip()  # pieces queued before aim have none
     return "\n".join([
-        "Goal: " + p["goal"], "",
+        "Goal: " + p["goal"],
+        *(["Aim: " + aim, "The goal is what must be done; the aim is how far to push the same line, in the same files, "
+           "no new scope. Report the number you reached and what stopped you: an unclear goal, a missing check or a "
+           "real limit."] if aim and not SMALL.fullmatch(aim) else []), "",
         "Change only these files (a path ending in / is a folder); nothing else may change:",
         *["- " + f for f in p["files"]], "",
         *([p["brief"], ""] if p.get("brief") else []),

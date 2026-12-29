@@ -9869,7 +9869,7 @@ ho_new() { # a fresh repo with origin, one sailor ann, no list
   printf '# ann\n\nName: Alan Turing (only a label)\n\nField: the app.\n\n## Yours\n- `app/**`\n' > "$HO/ann.md"; ho_w recruit "$ho_p" ann --agent-file "$HO/ann.md" >/dev/null
   echo '- a lesson' > "$ho_wh/proj/ann/lessons.md"
 }
-ho_piece() { jq -nc --arg i "$1" --arg f "$2" --argjson x "${3:-null}" '{id:$i,goal:("do "+$i),files:[$f],prove:["true"],sailor:"ann"} + ($x // {}) | with_entries(select(.value != null))'; }
+ho_piece() { jq -nc --arg i "$1" --arg f "$2" --argjson x "${3:-null}" '{id:$i,goal:("do "+$i),files:[$f],prove:["true"],sailor:"ann",aim:"small"} + ($x // {}) | with_entries(select(.value != null))'; }
 ho_wait() { # until no pass is asked for and none runs; a new account alone takes a pass 30 seconds
   local end=$((SECONDS+100)); while [ "$SECONDS" -lt "$end" ]; do [ ! -e "$ho_wh/.handout.again" ] && { [ ! -e "$ho_wh/.handout.live" ] || flock -n "$ho_wh/.handout.live" flock -n "$ho_wh/.handout.lock" true; } && return 0; sleep 0.05; done; return 1; }
 ho_queue() { # queue, wait for its detached pass, then print what that pass started and left waiting, in its words
@@ -9886,7 +9886,8 @@ ho_age() { sed -i -E '/"event": "(start|failed)"/s/"at": "20[0-9]{2}/"at": "2001
 # R1
 ho_new; ho_before="$(ho_snap)"; ho_bad=""
 for ho_x in '{"id":"A"}' '{"goal":""}' '{"goal":"a\nb"}' '{"files":[]}' '{"files":["/etc/x"]}' '{"files":["a/../b"]}' '{"files":[".git/c"]}' '{"files":["a/*.py"]}' '{"files":["a\\b"]}' \
-  '{"prove":[]}' '{"sailor":"nobody"}' '{"sailor":null}' '{"after":["gone"]}' '{"after":["one"]}' '{"brief":5}' '{"heavy":"yes"}' '{"extra":1}' '{"captain":"x"}'; do
+  '{"prove":[]}' '{"sailor":"nobody"}' '{"sailor":null}' '{"after":["gone"]}' '{"after":["one"]}' '{"brief":5}' '{"heavy":"yes"}' '{"extra":1}' '{"captain":"x"}' \
+  '{"aim":null}' '{"aim":""}' '{"aim":"faster"}' '{"aim":"small:"}' '{"aim":"10x\nmore"}' '{"aim":10}'; do
   ho_out="$(jq -nc --argjson a "$(ho_piece ok app/z)" --argjson b "$(ho_piece one app/a)" --argjson x "$ho_x" '[$a, $b + $x | with_entries(select(.value != null))]' | ho_w queue "$ho_p" --file -)"
   [ $? -eq 1 ] && [[ "$ho_out" == "REFUSED: "* ]] || ho_bad="$ho_bad $ho_x=$ho_out"
 done
@@ -9896,6 +9897,20 @@ HO_THREAD="" ho_add "$(ho_piece a app/a)"; [[ "$ho_out" == "REFUSED: T3CODE_THRE
 ho_out="$(echo nope | ho_w queue "$ho_p" --file -)"; [[ "$ho_out" == "REFUSED: "* ]] || ho_bad="$ho_bad json"
 ho_out="$(ho_w queue "$ho_p" --drop nope)"; [[ "$ho_out" == "REFUSED: "* ]] || ho_bad="$ho_bad drop"
 ho_out="$ho_bad"; [ -z "$ho_bad" ] && [ "$(ho_snap)" = "$ho_before" ]; ho_t "queue refuses each bad input and writes nothing" $?
+
+# the aim on every piece
+ho_new; ho_add "$(ho_piece one app/one '{"aim":null}')"; [ "$ho_out" = 'REFUSED: one: aim must be "small" or one line with a number' ]; ho_t "queue says what an aim must be" $?
+ho_add "$(ho_piece one app/one)" "$(ho_piece two app/two '{"aim":"small: a typo"}')" "$(ho_piece three docs/x '{"aim":"200 files a second"}')"
+ho_has "queue takes small, small with why and a numbered aim" "QUEUED proj: one, two, three"
+ho_new; ho_add "$(ho_piece one app/one '{"aim":"200 files a second"}')"
+[[ "$(cat "$HO/bin/msg")" == $'Goal: do one\nAim: 200 files a second\nThe goal is what must be done; the aim is how far to push the same line, in the same files, no new scope. Report the number you reached and what stopped you: an unclear goal, a missing check or a real limit.\n\nChange only'* ]]
+ho_t "handout: a numbered aim is in the message, under the goal" $?
+ho_new; ho_add "$(ho_piece one app/one '{"aim":"small: 1 typo"}')"; [[ "$(cat "$HO/bin/msg")" == $'Goal: do one\n\nChange only'* ]]; ho_t "handout: a small piece shows no aim" $?
+ho_new; echo "$ho_p" > "$ho_wh/proj/path"
+jq -nc '{event:"piece",at:"t",id:("one","two"),goal:"do it",files:["app/one"],prove:["true"],sailor:"ann",captain:"agent:j5:a2a:cap-1"}' > "$ho_q"
+ho_out="$(ho_w handout)"; ho_has "handout: an old piece without aim starts, the next one waits" "STARTED proj/one ann " "waiting: proj/two  shares app/one with one"
+! grep -q '^Aim:' "$HO/bin/msg"; ho_t "handout: and its message has no aim" $?
+ho_out="$(ho_queue "$ho_p" --drop one)"; ho_has "handout: an old piece drops, and the one after it starts" "DROPPED proj/one" "STARTED proj/two "
 
 # past mistakes of the ship in the start message
 ho_rec() { jq -nc --arg r "$1" --arg at "2026-01-$2T00:00:00Z" --arg w "$3" '{run:$r,at:$at,state:"done",wrong:$w}'; }
@@ -10068,14 +10083,14 @@ ho_add "$(ho_piece one app/one)"; ho_has "handout: a removed project and turns a
 ho_new; for ho_x in 1 2 3 4 5 6 7 8; do mkdir -p "$ho_wh/.threads/$ho_x"; echo "$ho_p" > "$ho_wh/.threads/$ho_x/worktree"; echo '{"soldier":"x","branch":"b"}' > "$ho_wh/.threads/$ho_x/turn"; done
 ho_add "$(ho_piece one app/one)"; ho_has "handout: eight live turns are" "waiting: proj/one  8 sailors are at work"
 touch -d '3 hours ago' "$ho_wh"/.threads/*/turn; ho_out="$(ho_w handout)"; ho_has "handout: a turn older than two hours is not" "STARTED proj/one ann "
-ho_new; ho_out="$(printf '[{"id":"bad","goal":"g","files":["app/x"],"prove":["true"],"field":"docs \\ud83d"}]' | ho_w queue "$ho_p" --file -)"; ho_x="$ho_out"
+ho_new; ho_out="$(printf '[{"id":"bad","goal":"g","files":["app/x"],"prove":["true"],"aim":"small","field":"docs \\ud83d"}]' | ho_w queue "$ho_p" --file -)"; ho_x="$ho_out"
 ho_add "$(ho_piece two app/two)"; [[ "$ho_x" == "REFUSED: the text holds half a character"* && "$ho_out" == *"STARTED proj/two "* ]]; ho_t "queue refuses half a character" $?
 ho_new; ho_wrap '[ "$2" = list ] || { "${0%/*}/j5.real" "$@"; echo timeout >&2; exit 1; }'; ho_add "$(ho_piece one app/one)"; ho_unwrap
 [[ "$ho_out" == *"STARTED proj/one ann "* ]] && ho_w handout >/dev/null && [ "$(ho_chats)" -eq 1 ]; ho_t "handout: j5 fails after it made the chat, and the chat is taken" $?
 ho_new; J5_MODE=fail ho_add "$(ho_piece one app/one)"; ho_age; echo '{"threadId":"late","title":"ann: one"}' > "$HO/bin/chats"; ho_out="$(ho_w handout)"
 [ "$(ho_chats)" -eq 1 ] && jq -se '.[-1] | .event == "seated" and .thread == "late"' "$ho_q" >/dev/null; ho_t "handout: a chat that shows up after the failure is taken" $?
 ho_new; ho_wrap '[ "$2" = list ] || [ -e "${0%/*}/seen" ] || { : > "${0%/*}/seen"; kill -9 $PPID; sleep 0.3; }'
-jq -nc '[{id:"one",goal:"g",files:["app/one"],prove:["true"],sailor:"ann",brief:("x"*200000)}]' > "$HO/big"; ho_queue "$ho_p" --file "$HO/big" >/dev/null; ho_unwrap
+jq -nc '[{id:"one",goal:"g",files:["app/one"],prove:["true"],aim:"small",sailor:"ann",brief:("x"*200000)}]' > "$HO/big"; ho_queue "$ho_p" --file "$HO/big" >/dev/null; ho_unwrap
 grep -q j5_send_message "$HO/bin/msg"; ho_t "handout: a kill does not cut the message short" $?
 ho_new; ho_wrap 'case "$*" in *": one "*) echo bad >&2; exit 1;; *": two "*) [ -e "${0%/*}/up" ] || { echo down >&2; exit 1; };; esac'
 ho_add "$(ho_piece one app/one)" "$(ho_piece two app/two)"; ho_age; ho_w handout >/dev/null; : > "$HO/bin/up"; ho_age; ho_w handout >/dev/null; ho_age; ho_w handout >/dev/null; ho_unwrap
@@ -10930,11 +10945,11 @@ ab_has() { # LABEL TEXT PHRASE...
 }
 ab_has "a captain aims ten times further, never wider, with a proof" "$(ab_part rules/commander.md 'Aim for the big version, and prove it')" \
   'His ask is the floor' 'A small fix stays small' 'ten times past his ask' 'Never wider: nothing he did not ask for, no more spend, no rule on this page skipped' \
-  '`prove` checks his ask and what may not break' 'The aim goes in `goal` with its number; missing it never blocks a piece' 'is the first piece' 'why not today?' 'Keep waits set by him, this page or outsiders' 'Report how far past his ask' 'Never lower a check'
+  '`prove` checks his ask and what may not break' 'load skills `be-delusional` and `be-superintelligent` when installed' 'his message approved the mission' '`aim` goes on every piece with its number, `small` on a small fix; not reaching it never blocks a piece' 'is the first piece' 'why not today?' 'Keep waits set by him, this page or outsiders' 'Report how far past his ask' 'Never lower a check'
 ab_has "a sailor delivers full strength inside its files, honestly" "$(ab_part agents/claude-implementer.md Aim)" \
   'full strength' 'same requirements, same files' 'name the check' 'a trivial change needs none' 'report the number you reached' 'a weakened check is not'
 ab_has "the vice admiral never makes the ask smaller" "$(grep -F 'Never make his ask smaller' "$va_root/rules/vice-chat.md")" \
-  'larger than a small fix' 'never wider; you add no scope' 'why not today?' 'keep the waits he set' 'send at once what waits for nobody'
+  'larger than a small fix' '`be-delusional` and `be-superintelligent`, when installed' 'aim with a number' 'never wider; you add no scope' 'why not today?' 'keep the waits he set' 'send at once what waits for nobody'
 
 # --- warcamp sweep (sw_, R2-R7): a temp HOME and WARCAMP_HOME, a fake gh, no network ---------------------
 SW="$BOX/sw_"; sw_wcs="$WCS"; sw_h="$SW/home"; sw_wh="$SW/wh"; sw_p="$SW/proj"; sw_w="$SW/trees/job"; sw_c="$sw_w.soldier"
@@ -11267,7 +11282,7 @@ in_run "$in_app"; [ "$in_rc" -eq 0 ] && [ ! -e "$in_box/past.md" ]; in_t "broken
 grep -q 'past\.md' "$in_root/agents/claude-reviewer.md" && grep -qi 'every case' "$in_root/agents/claude-reviewer.md"; in_t "the reviewer is told about past.md" $?
 grep -q 'warcamp inspector <project>' "$in_root/README.md" && grep -q 'past\.md' "$in_root/README.md" && grep -q '^#   warcamp .*inspector' "$in_root/scripts/warcamp.sh" \
   && [[ "$(bash "$in_root/scripts/warcamp.sh" help 2>&1)" == *'inspector <project>'* ]]; in_t "the README, the header and the usage line name it" $?
-jq -e '.version == "3.25.4"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.25.4" and .plugins[0].version == "3.25.4"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.25.4" $?
+jq -e '.version == "3.26.0"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.26.0" and .plugins[0].version == "3.26.0"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.26.0" $?
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
