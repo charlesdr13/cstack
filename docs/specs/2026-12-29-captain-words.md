@@ -17,7 +17,7 @@ Grill waived: wording only, no behaviour changes.
 
 - [ ] **R1** `rules/commander.md` and `agents/claude-checker.md` say sailor wherever they said soldier, and the rules' heading is "Captain rules". Quotes of Charles and commands are unchanged.
 - [ ] **R2** `rules/commander.md` and `rules/vice-chat.md` each tell the reader to say captain and sailor.
-- [ ] **R3** `rules/vice-chat.md` names a new captain after a famous person of the project's field, no longer alive, whom no other captain is named after. No rule asks for a naval or army leader.
+- [ ] **R3** `rules/vice-chat.md` names a new captain after a famous person of the project's field, no longer alive, whom nobody else (captain or sailor) is named after. No rule asks for a naval or army leader.
 - [ ] **R4** What `scripts/warcamp-claude.sh` tells a sailor about itself says sailor and captain.
 - [ ] **R5** `rules/commander.md` stays at or under 1647 words and `rules/vice-chat.md` at or under 700, with no rule dropped.
 - [ ] **R6** `scripts/selftest.sh` fails if the word soldier returns to the captain's rules or the checker outside the R2 line, or if the naming rule of R3 is gone.

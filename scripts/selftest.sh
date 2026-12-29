@@ -9007,6 +9007,7 @@ cb_passes() { # LABEL, one command per line on stdin
   [ "$wc_rc" -eq 0 ] && [ -n "$wc_out" ] && ! grep -qv '^pass' <<<"$wc_out"; wc_t "$1" $?
 }
 [ "$(wc -w < "$WN_ROOT/rules/commander.md")" -le 1647 ]; wc_t "the commander rules are at most 1647 words" $?
+! cat "$WN_ROOT/rules/commander.md" "$WN_ROOT/agents/claude-checker.md" | grep -vxF 'Say captain and sailor: "commander" and "soldier" are only old names in commands.' | grep -qi soldier; wc_t "the captain's rules and the checker say sailor" $?
 cb_passes "captain block passes every command in the commander rules" < <(grep -o '`[^`]*`' "$WN_ROOT/rules/commander.md" | tr -d '`')
 : > "$WC/next-lines"; : > "$WC/gh-all"
 mkdir -p "$WC/golive"; cp "$WN_ROOT"/scripts/{warcamp.sh,run-common.sh} "$WC/golive/"
@@ -10831,6 +10832,7 @@ va_out="$(cd "$VAR" && va_w rules vice)" && [ "$va_out" = "$(printf 'Rules %s %s
   && (cd "$VAR" && va_w rules) | grep -q 'Page of proj'; va_t "rules vice: the chat's rules, no project page" $?
 va_out="$(va_w rules nope 2>&1)"; [ $? -eq 2 ] && { va_out="$(va_w rules vice more 2>&1)"; [ $? -eq 2 ]; }; va_t "rules with another word is a usage error" $?
 [ "$(wc -w < "$va_root/rules/vice-chat.md")" -le 700 ]; va_t "the chat's rules are at most 700 words" $?
+grep -qF "Name it after a famous person of the project's field, no longer alive, that nobody else has" "$va_root/rules/vice-chat.md"; va_t "a new captain is named after a famous person of the project's field" $?
 
 # aim big: every role carries it, short, with its brake
 ab_part() { awk -v h="## $2" '$0 == h { f = 1; next } /^## / { f = 0 } f' "$va_root/$1" | tr -s '[:space:]' ' '; }
@@ -11173,7 +11175,7 @@ in_run "$in_app"; [ "$in_rc" -eq 0 ] && [ ! -e "$in_box/past.md" ]; in_t "broken
 grep -q 'past\.md' "$in_root/agents/claude-reviewer.md" && grep -qi 'every case' "$in_root/agents/claude-reviewer.md"; in_t "the reviewer is told about past.md" $?
 grep -q 'warcamp inspector <project>' "$in_root/README.md" && grep -q 'past\.md' "$in_root/README.md" && grep -q '^#   warcamp .*inspector' "$in_root/scripts/warcamp.sh" \
   && [[ "$(bash "$in_root/scripts/warcamp.sh" help 2>&1)" == *'inspector <project>'* ]]; in_t "the README, the header and the usage line name it" $?
-jq -e '.version == "3.25.2"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.25.2" and .plugins[0].version == "3.25.2"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.25.2" $?
+jq -e '.version == "3.25.3"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.25.3" and .plugins[0].version == "3.25.3"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.25.3" $?
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
