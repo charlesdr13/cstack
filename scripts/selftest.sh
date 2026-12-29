@@ -9871,7 +9871,7 @@ ho_new() { # a fresh repo with origin, one sailor ann, no list
 }
 ho_piece() { jq -nc --arg i "$1" --arg f "$2" --argjson x "${3:-null}" '{id:$i,goal:("do "+$i),files:[$f],prove:["true"],sailor:"ann"} + ($x // {}) | with_entries(select(.value != null))'; }
 ho_wait() { # until no pass is asked for and none runs
-  local i; for i in $(seq 600); do [ ! -e "$ho_wh/.handout.again" ] && { [ ! -e "$ho_wh/.handout.lock" ] || flock -n "$ho_wh/.handout.lock" true; } && return 0; sleep 0.05; done; return 1; }
+  local i; for i in $(seq 600); do [ ! -e "$ho_wh/.handout.again" ] && { [ ! -e "$ho_wh/.handout.live" ] || flock -n "$ho_wh/.handout.live" flock -n "$ho_wh/.handout.lock" true; } && return 0; sleep 0.05; done; return 1; }
 ho_queue() { # queue, wait for its detached pass, then print what that pass started and left waiting, in its words
   local n rc; n="$(wc -l < "$ho_q" 2>/dev/null || echo 0)"; ho_w queue "$@"; rc=$?; ho_wait || echo "the pass did not end"
   [ "$rc" -eq 0 ] || return "$rc"
@@ -10001,7 +10001,8 @@ ho_unwrap
 # a killed pass whose j5 lives on keeps the lock; what was asked meanwhile runs once j5 ends, with no further call
 ho_new; ho_hold; ho_bad=""
 jq -sc . <<<"$(ho_piece one app/one)" | ho_w queue "$ho_p" --file - >/dev/null; ho_held || ho_bad="$ho_bad never-held"
-kill -9 "$(cat "$HO/bin/held")"; ho_out="$(jq -sc . <<<"$(ho_piece two app/two)" | ho_w queue "$ho_p" --file -)"
+ho_x="$(cat "$HO/bin/held")"; kill -9 "$ho_x"; while kill -0 "$ho_x" 2>/dev/null; do sleep 0.05; done; ! flock -n "$ho_wh/.handout.lock" true || ho_bad="$ho_bad lock-free"
+ho_out="$(jq -sc . <<<"$(ho_piece two app/two)" | ho_w queue "$ho_p" --file -)"
 [ "$ho_out" = "QUEUED proj: two" ] && [ ! -e "$HO/bin/gaveup" ] && ! grep -q '"seated"' "$ho_q" || ho_bad="$ho_bad child:$ho_out"
 : > "$HO/bin/go"; ho_wait || ho_bad="$ho_bad stuck"
 jq -se 'any(.[]; .event == "seated" and .id == "two")' "$ho_q" >/dev/null || ho_bad="$ho_bad not-served"
