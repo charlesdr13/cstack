@@ -3513,6 +3513,115 @@ done
 cb_silent "switched off again" cap Bash "$(cb_cmd 'sleep 1')"
 cb_out="$(cb_w show)" && ! grep -q 'captain block' <<<"$cb_out"; cb_t "show is quiet when off" $?
 
+# --- captain start (cs_): jobs and open asks after a compaction --------------------------------------
+cs_root="$(cd "$(dirname "$0")/.." && pwd)"; CS="$BOX/cs"; CSR="$CS/repo"; CSH="$CS/home"
+mkdir -p "$CSR" "$CS/plain" "$CSH/repo" "$CS/bin"
+cs_git() { git -C "$CSR" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
+cs_git init -q; cs_git commit -qm start --allow-empty; cs_git update-ref refs/remotes/origin/main HEAD
+cs_git worktree add -q -b piece-one "$CS/piece" 2>/dev/null
+mkdir "$CSR/.charles"
+for e in start end; do
+  jq -nc --arg e "$e" --arg d "$CS/piece" '{ts:"2026-01-01T00:00:00Z",event:$e,lane:"implement",run:"r1",dir:$d,soldier:"ada",rc:0}'
+done > "$CSR/.charles/dispatches.jsonl"
+printf '%s\n' "$CSR" > "$CSH/repo/path"
+python3 -I - "$CS" "$CSR" <<'PY'
+import json, sqlite3, sys
+box, repo = sys.argv[1:3]
+def make(name, records=True):
+    db = sqlite3.connect("%s/%s" % (box, name))
+    db.execute("create table orchestration_v2_projection_threads (thread_id text, project_id text, payload_json text)")
+    db.execute("create table projection_projects (project_id text, workspace_root text)")
+    db.executemany("insert into projection_projects values (?, ?)", [("p", repo), ("o", box + "/plain")])
+    for thread, project, persona in (("cap", "p", "commander"), ("idle", "p", "commander"), ("busy", "p", "commander"), ("sailor", "p", "soldier"),
+                                     ("broken", "o", "commander")):
+        db.execute("insert into orchestration_v2_projection_threads values (?, ?, ?)",
+                   (thread, project, json.dumps({"agentPersonaAssignment": {"personaId": persona}})))
+    if records:
+        db.execute("create table j5_a2a_exchange (project_id, exchange_id, sender_id, receiver_id, status, intent, "
+                   "urgency, opened_seq, closed_seq, created_at, updated_at)")
+        db.execute("create table j5_a2a_membership (project_id, participant_id, participant_kind, thread_id, "
+                   "joined_seq, updated_seq, payload, archived_at)")
+        db.executemany("insert into j5_a2a_membership (project_id, participant_id, thread_id) values (?, ?, ?)",
+                       [("p", "agent:cap", "cap"), ("p", "agent:idle", "idle"), ("p", "agent:busy", "busy")])
+        def ask(n, sender, receiver, intent, status="open", day=2, project="p"):
+            db.execute("insert into j5_a2a_exchange (project_id, exchange_id, sender_id, receiver_id, status, intent, "
+                       "opened_seq, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)",
+                       (project, n, sender, receiver, status, intent, day, "2026-01-%02dT10:00:00Z" % day))
+        for i in range(12, 0, -1):
+            ask("sent-%02d" % i, "agent:cap", "agent:bo", "question %d" % i, day=i)
+        ask("owed-1", "human:ann", "agent:cap", "a\x1b[31mb\nc\x07\x9bd" + "x" * 300)
+        ask("owed-2-" + "y" * 200, "agent:bo", "agent:cap", "long id", day=3)
+        for i in range(20):
+            ask("busy-%02d-" % i + "y" * 250, *(("agent:busy", "agent:bo") if i % 2 else ("agent:bo", "agent:busy")), "x" * 200)
+        ask("done-1", "agent:cap", "agent:bo", "closed one", status="answered")
+        ask("else-1", "agent:bo", "agent:cy", "not mine")
+        ask("else-2", "agent:cap", "agent:bo", "another project", project="q")
+    db.commit()
+make("db")
+make("old-db", records=False)
+PY
+printf '#!/usr/bin/env bash\necho "[]"\n' > "$CS/bin/gh"; chmod +x "$CS/bin/gh"
+cs_hook() { # cs_hook THREAD [DB [AGENT_ID]] -> the hook's output
+  T3CODE_THREAD_ID="$1" WARCAMP_HOME="$CSH" WARCAMP_C13_DB="${2:-$CS/db}" PATH="$CS/bin:$PATH" \
+    bash "$cs_root/hooks/captain-start.sh" <<<"$(jq -nc --arg a "${3:-}" \
+      '{hook_event_name:"SessionStart",source:"compact"} + (if $a == "" then {} else {agent_id:$a} end)')"
+}
+cs_t() { # cs_t NAME RC
+  if [ "$2" -eq 0 ]; then echo "  PASS  captain start: $1"; pass=$((pass+1))
+  else echo "  FAIL  captain start: $1"; echo "        ${cs_out:-}" | head -c 1500; fail=$((fail+1)); fi
+}
+cs_has() { grep -qF -- "$1" <<<"$cs_out"; }
+cs_silent() { cs_out="$(cs_hook "${@:2}" 2>&1)" && [ -z "$cs_out" ]; cs_t "$1" $?; }
+
+cs_out="$(cs_hook cap)"; cs_t "never fails" $?
+[[ "${cs_out%%$'\n'*}" == *compacted*"records, not orders"*"not Charles's word"* ]]; cs_t "the first line: compacted, records, not his word" $?
+cs_has "do not ask again" && cs_has "2026-01-01 sent-01 agent:bo question 1"; cs_t "asks it sent: date, id, other side, intent" $?
+cs_has "sent-10 " && ! cs_has "sent-11" && cs_has "and 2 more"; cs_t "10 lines a group, then how many more" $?
+[ "$(grep -o 'sent-[0-9]*' <<<"$cs_out" | head -n 2 | tr '\n' ' ')" = "sent-01 sent-02 " ]; cs_t "oldest first" $?
+cs_has "you still owe" && cs_has "owed-1 human:ann a[31mb cdxxx"; cs_t "asks it owes, control characters removed" $?
+[ "$(grep -F owed-1 <<<"$cs_out" | sed 's/^.*human:ann //' | tr -d '\n' | wc -c)" -eq 200 ]; cs_t "an intent is cut at 200" $?
+cs_has "owed-2-$(printf 'y%.0s' $(seq 200)) agent:bo long id"; cs_t "a long ask id stays whole: the answer needs it" $?
+! cs_has done-1 && ! cs_has else-1 && ! cs_has else-2; cs_t "closed and other chats' asks stay out" $?
+cs_has "piece-one  ada" && cs_has "next: " && [[ "${cs_out%%piece-one*}" == *owed-1* ]]; cs_t "then the job list" $?
+cs_out="$(cs_hook idle)"; cs_has "No open asks." && ! cs_has "do not ask again" && cs_has "piece-one"; cs_t "none open" $?
+cs_out="$(cs_hook cap "$CS/old-db")"; cs_has "open asks could not be read" && cs_has "piece-one"; cs_t "no table: said, and the jobs still come" $?
+cs_out="$(cs_hook broken)"; cs_has 'run `shipyard next`' && cs_has "No open asks." && ! cs_has "cannot list"; cs_t "a failing job list" $?
+printf '#!/usr/bin/env bash\nexec sleep 31.4159\n' > "$CS/bin/gh"
+cs_t0=$SECONDS; cs_out="$(WARCAMP_NEXT_TIMEOUT=3 cs_hook cap)"
+cs_has 'run `shipyard next`' && cs_has owed-1 && [ $((SECONDS - cs_t0)) -le 10 ]; cs_t "a slow job list: said, and the asks are shown" $?
+sleep 0.5; ! pgrep -f '^sleep 31[.]4159' >/dev/null; cs_t "a slow job list leaves no process" $?
+printf '#!/usr/bin/env bash\nexec sleep 31.5926\n' > "$CS/bin/gh"
+T3CODE_THREAD_ID=cap WARCAMP_HOME="$CSH" WARCAMP_C13_DB="$CS/db" PATH="$CS/bin:$PATH" \
+  python3 -I "$cs_root/scripts/warcamp-start.py" <<<'{"source":"compact"}' >/dev/null 2>&1 & cs_pid=$!
+for i in $(seq 100); do pgrep -f '^sleep 31[.]5926' >/dev/null && break; sleep 0.1; done
+pgrep -f '^sleep 31[.]5926' >/dev/null; cs_started=$?
+kill "$cs_pid"; wait "$cs_pid" 2>/dev/null; sleep 0.5
+[ "$cs_started" -eq 0 ] && ! pgrep -f '^sleep 31[.]5926' >/dev/null; cs_t "a stopped hook leaves no process" $?
+printf '#!/usr/bin/env bash\necho "[]"\n' > "$CS/bin/gh"
+cs_out="$(WARCAMP_NEXT_TIMEOUT=soon cs_hook cap)"; cs_has 'run `shipyard next`' && cs_has owed-1; cs_t "an error in the job list: said, and the asks are shown" $?
+for i in $(seq 400); do echo "waiting: job number $i of a long list"; done > "$CSH/repo/waiting"
+cs_out="$(cs_hook cap; printf .)"; cs_out="${cs_out%.}"
+[ "${#cs_out}" -lt 9000 ] && [ "${#cs_out}" -gt 8900 ]; cs_t "the whole output stays under 9,000 characters" $?
+[[ "$cs_out" =~ "of a long list"$'\n'[^$'\n']*'run `shipyard next` for the rest'[^$'\n']*$'\n'$ ]]; cs_t "cut at a line end, then: run shipyard next" $?
+cs_out="$(cs_hook busy; printf .)"; cs_out="${cs_out%.}"
+[ "${#cs_out}" -lt 9000 ] && cs_has "do not ask again" && cs_has "you still owe" && cs_has "and 4 more" && cs_has "waiting: job number 1 "
+cs_t "20 asks with long ids: both groups and jobs, still under 9,000 characters" $?
+rm "$CSH/repo/waiting"
+cs_silent "a helper's call" cap "" agent-1
+cs_silent "a chat that is not a captain" sailor
+cs_silent "an unknown chat" nobody
+cs_silent "no database" cap "$CS/no-db"
+[ ! -e "$CS/no-db" ]; cs_t "a missing database is not created" $?
+mkdir "$CS/py"; printf '#!/usr/bin/env bash\ntouch "%s/py.ran"\nexit 1\n' "$CS" > "$CS/py/python3"; chmod +x "$CS/py/python3"
+PATH="$CS/py:$PATH" cs_silent "no chat id" ""
+PATH="$CS/py:$PATH" cs_silent "a helper's call starts nothing" cap "" agent-1
+[ ! -e "$CS/py.ran" ]; cs_t "Python starts only for a C13 chat's own call" $?
+PATH="$CS/py:$PATH" cs_silent "a Python that fails" cap
+cs_out="$(env -u T3CODE_THREAD_ID bash -u "$cs_root/hooks/captain-start.sh" </dev/null 2>&1)" && [ -z "$cs_out" ]; cs_t "chat id unset under set -u" $?
+jq -e '.hooks.SessionStart | length == 2 and (.[0] | has("matcher") | not) and (.[0].hooks[0].command | endswith("/hooks/link-dispatcher.sh"))
+  and .[1].matcher == "compact" and .[1].hooks[0].timeout == 60 and (.[1].hooks[0].command | endswith("/hooks/captain-start.sh"))' \
+  "$cs_root/hooks/hooks.json" >/dev/null && [ -x "$cs_root/hooks/captain-start.sh" ]; cs_t "hooks.json wires it" $?
+
 # --- receipt hook: PostToolUse writes the end event a spawn cannot write itself
 RECEIPT="$(cd "$(dirname "$0")/.." && pwd)/hooks/claude-lane-receipt.sh"
 cl_review_prompt="charles-run: $cl_review_run
@@ -11330,7 +11439,7 @@ grep -q 'past\.md' "$in_root/agents/claude-reviewer.md" && grep -qi 'every case'
 grep -q 'shipyard inspector <project>' "$in_root/README.md" && grep -q 'past\.md' "$in_root/README.md" && grep -q '^#   shipyard .*inspector' "$in_root/scripts/warcamp.sh" \
   && [[ "$(bash "$in_root/scripts/warcamp.sh" help 2>&1)" == *'inspector <project>'* ]]; in_t "the README, the header and the usage line name it" $?
 [ "$(grep -c '`warcamp` is the old name' "$in_root/README.md")" -eq 1 ]; in_t "the README says once that warcamp still works" $?
-jq -e '.version == "3.27.0"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.27.0" and .plugins[0].version == "3.27.0"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.27.0" $?
+jq -e '.version == "3.28.0"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.28.0" and .plugins[0].version == "3.28.0"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.28.0" $?
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -22,7 +22,7 @@ persona id `commander`, and any change to what a command does.
   The word limits on `rules/*.md` hold.
 - **R5** The tests prove R1 to R3 under both names: every test that a command is refused or passes by name in the
   captain block runs for both. Tests of printed text expect `shipyard`. No test is removed.
-- **R6** Version 3.27.0 in both plugin files.
+- **R6** Version 3.28.0 in both plugin files.
 
 Green: `bash scripts/selftest.sh && bash scripts/doctor.sh`.
 

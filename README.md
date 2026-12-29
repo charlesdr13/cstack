@@ -570,6 +570,8 @@ needing an eye becomes a `BLOCKED-HUMAN` item rather than a guess.
 
 - **`SessionStart` `link-dispatcher.sh`** links `codex-run` onto PATH and
   auto-abandons runs idle for `CHARLES_STALE_DAYS` (default 7).
+- **`SessionStart` (`compact`) `captain-start.sh`** shows a Code13 commander's chat its open asks and the
+  `shipyard next` job list again after its memory was compacted. Reads only.
 - **`Stop` `warn-open-runs.sh`** warns about `FAILED` items in a run touched in
   the last 24 hours. Only `FAILED`: the others already resurface via `tasks-axi`.
 - **engine=claude lane hooks** (`claude-lane-dispatch.sh`, `claude-review-box.sh`,
