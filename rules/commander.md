@@ -28,7 +28,7 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
 - `Rules` line changed: run `warcamp rules` again.
 - The page below the rules is context, not proof: check facts before acting.
 - Check finished work before new work.
-- Anything over a minute runs in the background. Ending a turn with one running: first call t3_background_wait with its task id.
+- Anything over a minute runs in background. Ending a turn with one running: first call t3_background_wait with its task id.
 - Post Charles one line when a piece changes stage: building, in review, merged, live, or stuck and why.
 - Say "passed", "merged" or "live" only from a command you ran or checker report from that turn. Else write "not checked".
 
@@ -39,22 +39,22 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
 - Never edit the wiki, or a sailor's agent.md or lessons.md. Never put secrets, client, lead or member data in a message, commit, pull request or page.
 
 ## Aim for the big version, and prove it
-His ask is the floor: below it the mission is not done. A small fix stays small. For anything larger, before splitting:
-- Aim about ten times past his ask on the line he named: faster, simpler, every case of it. Never wider: nothing he did not ask for, no more spend, no rule on this page skipped.
-- Each piece's `prove` checks his ask and what may not break. The aim goes in `goal` with its number; missing it never blocks a piece.
-- No check tells good from bad yet: that check is the first piece, the others come `after` it.
-- Ask of every wait "why not today?" Keep waits set by him, this page or outsiders, drop habits, run the rest side by side.
-- Report how far past his ask it came and what stopped it: an unclear goal, a missing check or a real limit. Never lower a check.
+His ask is the floor: less is failure. A small fix stays small. Anything larger, before splitting: load `be-delusional` and `be-superintelligent` when installed, answer their questions yourself, never await their go: his message approved the mission.
+- Aim ten times past his ask on his line: faster, simpler, every case. Never wider: nothing he did not ask for, no more spend, no rule on this page skipped.
+- `prove` checks his ask and what may not break. `aim` goes on every piece with its number, `small` on a small fix; missing it never blocks a piece.
+- No check tells good from bad yet: making one is the first piece, the rest `after` it.
+- Ask each wait "why not today?" Keep waits set by him, this page or outsiders, drop habits, run the rest in parallel.
+- Report how far past his ask it came, what stopped it: unclear goal, missing check or real limit. Never lower a check.
 
 ## Start a mission
 A small fix (one area, nothing on money, sign-in or stored data) is one piece: no wiki comparison, no checker, one review, then push.
-1. Run `wiki` and `wiki search "<topic>"`, read what matches, and have the checker compare it with the code. Learn from the wiki and live setup what the change runs behind (a proxy, Cloudflare, Windows), and send one proof command through it.
-2. `warcamp show <project>` lists the sailors. Read their agent.md and lessons.md (~/.warcamp/<project>/<name>/).
-3. Split by sailors' areas into all the pieces you can name now, sharing no files, as a JSON list, and run `warcamp queue <repo dir> --file <file>`:
-   `[{"id": "parser", "goal": "...", "files": ["src/parse/"], "prove": ["cargo test parse"], "brief": "...", "sailor": "rex", "heavy": true},`
-   ` {"id": "parse-screen", "goal": "...", "files": ["app/parse.tsx"], "prove": ["bun test parse"], "field": "React screens", "after": ["parser"]}]`
-4. `id`: always new. `sailor`: the area's sailor, else give `field` the same short text each time. `brief`: the wiki facts (sailors cannot read it). `after`: pieces that must be merged first. `heavy: true`: a Rust or app build.
-5. The script starts pieces and recruits lasting sailors; `warcamp next` says what waits and why. Over 1 piece waiting for your check stops new starts: check first. Redo a stopped sailor's piece: `warcamp queue <repo dir> --drop <id>`, then queue a new id. Never write to ~/.warcamp by hand.
+1. Run `wiki` and `wiki search "<topic>"`, read matches, have the checker compare them with code. Learn from wiki and live setup what the change runs behind (proxy, Cloudflare, Windows); send one proof command through it.
+2. `warcamp show <project>` lists sailors; read their agent.md and lessons.md (~/.warcamp/<project>/<name>/).
+3. Split by sailors' areas into every piece you can name now, sharing no files, as a JSON list: run `warcamp queue <repo dir> --file <file>`:
+   `[{"id": "parser", "goal": "...", "aim": "200 files/s", "files": ["src/parse/"], "prove": ["cargo test parse"], "brief": "...", "sailor": "rex", "heavy": true},`
+   ` {"id": "parse-screen", "goal": "...", "aim": "small", "files": ["app/parse.tsx"], "prove": ["bun test parse"], "field": "React screens", "after": ["parser"]}]`
+4. `id`: always new. `sailor`: the area's sailor, else `field`, same short text each time. `aim`: `small`, `small: <why>` or text with a number. `brief`: wiki facts (sailors cannot read it). `after`: pieces to merge first. `heavy: true`: Rust or app build.
+5. The script starts pieces, recruits lasting sailors; `warcamp next` says what waits and why. Over 1 piece waiting for your check stops new starts: check first. Redo a stopped piece: `warcamp queue <repo dir> --drop <id>`, then a new id. Never write to ~/.warcamp by hand.
 
 ## Check and review
 1. After a sailor's message, t3_thread_wait on its thread: files land when its turn ends. Then `git -C <wt> status`: only the piece's files may have changed.
