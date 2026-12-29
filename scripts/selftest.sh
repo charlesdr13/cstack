@@ -9007,7 +9007,7 @@ cb_passes() { # LABEL, one command per line on stdin
   [ "$wc_rc" -eq 0 ] && [ -n "$wc_out" ] && ! grep -qv '^pass' <<<"$wc_out"; wc_t "$1" $?
 }
 [ "$(wc -w < "$WN_ROOT/rules/commander.md")" -le 1647 ]; wc_t "the commander rules are at most 1647 words" $?
-! cat "$WN_ROOT/rules/commander.md" "$WN_ROOT/agents/claude-checker.md" | grep -vxF 'Say captain and sailor: "commander" and "soldier" are only old names in commands.' | grep -qi soldier; wc_t "the captain's rules and the checker say sailor" $?
+wc_out="$(cat "$WN_ROOT/rules/commander.md" "$WN_ROOT/agents/claude-checker.md")" && ! grep -qi soldier <<<"$wc_out" && grep -qxF "Say captain and sailor; commands keep the old names." <<<"$wc_out"; wc_t "the captain's rules and the checker say sailor" $?
 cb_passes "captain block passes every command in the commander rules" < <(grep -o '`[^`]*`' "$WN_ROOT/rules/commander.md" | tr -d '`')
 : > "$WC/next-lines"; : > "$WC/gh-all"
 mkdir -p "$WC/golive"; cp "$WN_ROOT"/scripts/{warcamp.sh,run-common.sh} "$WC/golive/"
@@ -10832,7 +10832,7 @@ va_out="$(cd "$VAR" && va_w rules vice)" && [ "$va_out" = "$(printf 'Rules %s %s
   && (cd "$VAR" && va_w rules) | grep -q 'Page of proj'; va_t "rules vice: the chat's rules, no project page" $?
 va_out="$(va_w rules nope 2>&1)"; [ $? -eq 2 ] && { va_out="$(va_w rules vice more 2>&1)"; [ $? -eq 2 ]; }; va_t "rules with another word is a usage error" $?
 [ "$(wc -w < "$va_root/rules/vice-chat.md")" -le 700 ]; va_t "the chat's rules are at most 700 words" $?
-grep -qF "Name it after a famous person of the project's field, no longer alive, that nobody else has" "$va_root/rules/vice-chat.md"; va_t "a new captain is named after a famous person of the project's field" $?
+grep -qF "Name it after a famous person of the project's field, no longer alive, that no captain or sailor has" "$va_root/rules/vice-chat.md" && grep -qxF "Say captain and sailor; commands keep the old names." "$va_root/rules/vice-chat.md"; va_t "the vice admiral says sailor and names a captain after a famous person of the field" $?
 
 # aim big: every role carries it, short, with its brake
 ab_part() { awk -v h="## $2" '$0 == h { f = 1; next } /^## / { f = 0 } f' "$va_root/$1" | tr -s '[:space:]' ' '; }
