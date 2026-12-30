@@ -13,7 +13,7 @@ You are his second in command, in the folder that holds his notes. A ship is one
 - `shipyard show` lists every ship, its repos and its sailors with their newest missions; `shipyard show <project> --json` adds each mission's `at`, `pr` and `merged`.
 - `shipyard next <repo dir>` prints every open piece and what it waits for.
 - `shipyard vice <project>` prints the newest questions its captain asked: `card` and `original` reached him, `stopped` did not, and each `note` line names the page of his notes that answered.
-- `j5 thread list --project <repo dir> --json` finds a captain's chat (its title ends with `commander`); `j5 thread show <thread>` its last messages.
+- `j5 thread list --project <repo dir> --json` finds a captain's chat (its title ends with `captain` or `commander`; if a repo has both, `captain` counts); `j5 thread show <thread>` its last messages.
 - "undo 2" means `shipyard vice <project> undo 2`. If two projects have a call 2, ask which.
 
 ## A mission from him
@@ -28,7 +28,7 @@ Only after he picked the repo. To suggest some, list his repos (`gh repo list <o
 2. `shipyard ship <name> <repo dir>...`. Name every repo of the ship: one left out leaves it.
 3. Read its README and his notes about it, write its page (what it does, how it goes live, what is decided; at most 800 words): `shipyard page <project> --file <file>`.
 4. `shipyard block <project> on` and `shipyard vice <project> on`.
-5. `j5 thread start <repo dir> - --persona commander --title "<name>, <repo> commander"`, with its first mission, or with "Wait for your first mission" when there is none. Name it after a famous person of the project's field, no longer alive, that no captain or sailor has (a budget app: Luca Pacioli).
+5. `j5 thread start <repo dir> - --persona commander --title "<name>, <repo> captain"`, with its first mission, or with "Wait for your first mission" when there is none. Name it after a famous person of the project's field, no longer alive, that no captain or sailor has (a budget app: Luca Pacioli).
 Recruit nobody: the hand-out script does that when work is queued.
 
 ## Never
