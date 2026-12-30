@@ -890,6 +890,10 @@ and C13 shows the copy's paths in tool calls. In your own checkout it has no fil
 only its commander (for a piece `handout` started, the captain who queued it), and it cannot read attachments. If a turn ends with a sync error, move the named
 files aside or commit them, then send any message.
 
+The soldier's chat starts small: C13's tool descriptions load only when `ToolSearch` asks for them, and C13's
+own instruction text is left out. Loading a tool does not allow it. Set `WARCAMP_LEAN=off` where C13 runs (or in
+the account's environment) for the old start.
+
 ## Recovery after a lost completion signal
 
 Normally the harness callback tells the re-invoked orchestrator that a background

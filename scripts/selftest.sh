@@ -9,6 +9,7 @@ export CHARLES_ORCHESTRATOR=claude
 unset CHARLES_FAST_MODE CHARLES_UNATTENDED FM_TASK_ID GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 # set in a C13 chat, and passed on by warcamp-claude.sh
 unset CLAUDE_CODE_ENTRYPOINT CLAUDE_AGENT_SDK_VERSION MCP_CONNECTION_NONBLOCKING CLAUDE_CODE_RESUME_INTERRUPTED_TURN CLAUDE_CODE_RESUME_REASON
+unset WARCAMP_LEAN ENABLE_TOOL_SEARCH
 
 BOX="$(mktemp -d)"; trap 'rm -rf "$BOX"' EXIT
 # no test reaches the real ~/.warcamp, also not through the hand-out pass other commands start
@@ -8486,18 +8487,19 @@ wt_args=(--output-format stream-json --verbose --input-format=stream-json --mode
 } | wt_talk "$S"; wt_rc=$?
 mapfile -d '' -t wt_argv < "$WT_/out/argv"; wt_argl="$(printf '%s|' "${wt_argv[@]}")"
 wt_state="$(dirname "$(grep -lxF "$S" "$wt_wh"/.threads/*/worktree)")"
-[ "$wt_rc" -eq 0 ] && [[ "$wt_argl" == "--output-format=stream-json|--verbose|--input-format=stream-json|--model=opus|--effort=high|--resume=r-1|--fork-session|--setting-sources||--strict-mcp-config|--permission-mode|dontAsk|--tools|Bash,Read,Edit,Write,Grep,Glob|--settings|$wt_state/settings.json|" ]]
+[ "$wt_rc" -eq 0 ] && [[ "$wt_argl" == "--output-format=stream-json|--verbose|--input-format=stream-json|--model=opus|--effort=high|--resume=r-1|--fork-session|--setting-sources||--strict-mcp-config|--permission-mode|dontAsk|--tools|Bash,Read,Edit,Write,Grep,Glob,ToolSearch|--settings|$wt_state/settings.json|" ]]
 wt_t "arguments are an allow list, then ours" $? "$wt_argl"
 wt_names="$(sed 's/=.*//' "$WT_/out/env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | LC_ALL=C sort | tr '\n' ' ')"
 wt_tmp="$(sed -n 's/^TMPDIR=//p' "$WT_/out/env")"
-[ "$wt_names" = "BUN_CAPPED BUN_INSTALL_CACHE_DIR BUN_RUNTIME_TRANSPILER_CACHE_PATH CARGO_HOME CLAUDE_CODE_DISABLE_ATTACHMENTS CLAUDE_CODE_DISABLE_AUTO_MEMORY CLAUDE_CODE_DISABLE_BACKGROUND_TASKS CLAUDE_CODE_ENTRYPOINT HOME LANG PATH TERM TMPDIR USER UV_CACHE_DIR npm_config_cache " ] \
+[ "$wt_names" = "BUN_CAPPED BUN_INSTALL_CACHE_DIR BUN_RUNTIME_TRANSPILER_CACHE_PATH CARGO_HOME CLAUDE_CODE_DISABLE_ATTACHMENTS CLAUDE_CODE_DISABLE_AUTO_MEMORY CLAUDE_CODE_DISABLE_BACKGROUND_TASKS CLAUDE_CODE_ENTRYPOINT ENABLE_TOOL_SEARCH HOME LANG PATH TERM TMPDIR USER UV_CACHE_DIR npm_config_cache " ] \
+  && grep -qx 'ENABLE_TOOL_SEARCH=true' "$WT_/out/env" \
   && [ "$(grep -cxE 'CLAUDE_CODE_DISABLE_(ATTACHMENTS|AUTO_MEMORY|BACKGROUND_TASKS)=1' "$WT_/out/env")" -eq 3 ] && [[ "$wt_tmp" == "$WT_/home/.cache/wt."* ]] && [ ! -e "$wt_tmp" ]
 wt_t "claude gets an empty env, the switches, the named variables and a temp folder that goes" $? "$wt_names"
 jq -es --arg c "$wt_copy" --arg s "$S" '
   (map(select(.type == "control_request") | .request) ) as $r
   | map(.type) == ["control_request","control_request","control_request","control_request","control_request","control_request","control_request","keep_alive","user"]
   and ($r[0] | (keys == ["appendSystemPrompt","hooks","promptSuggestions","subtype","title"]) and (.hooks | keys == ["Stop","SubagentStart"])
-    and (.appendSystemPrompt | startswith("C13-TEXT") and contains("You are a write lane") and contains("WT-AGENT") and contains("WT-LESSON") and contains($c) and contains("j5_send_message") and contains("delegate_task")))
+    and (.appendSystemPrompt | (contains("C13-TEXT") | not) and contains("Load it with ToolSearch before you call it, query \"select:mcp__t3-code__j5_send_message\"") and contains("You are a write lane") and contains("WT-AGENT") and contains("WT-LESSON") and contains($c) and contains("j5_send_message") and contains("delegate_task")))
   and $r[1] == {subtype:"set_permission_mode",mode:"dontAsk"} and $r[2] == {subtype:"apply_flag_settings",settings:{effortLevel:"low"}}
   and $r[3].servers == {"t3-code":{type:"http",url:"http://127.0.0.1:9/mcp",headers:{a:"b"},timeout:5}} and $r[4].servers == {}
   and ($r[5].subtype | endswith("reload_plugins") and . != "reload_plugins") and $r[6] == {subtype:"interrupt"}
@@ -8523,6 +8525,26 @@ wt_hook="$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$WT_/out/settings.json
 wt_ask() { jq -nc --arg to "$1" --arg t "${2:-mcp__t3-code__j5_send_message}" '{tool_name:$t,tool_input:{to:$to}}' | bash -c "$wt_hook" | jq -r '.hookSpecificOutput.permissionDecision' 2>/dev/null; }
 [ "$(wt_ask cap-1)" = allow ] && [ -z "$(wt_ask other)" ] && [ -z "$(wt_ask cap-1 mcp__t3-code__delegate_task)" ] && [ -z "$(echo 'not json' | bash -c "$wt_hook")" ]
 wt_t "the hook allows the message to the commander and nothing else" $?
+# finding a tool with ToolSearch does not allow it: nothing of C13 is in the allow list, and dontAsk refuses the rest
+jq -e '[.permissions.allow[] | select(startswith("mcp__") or . == "ToolSearch" or . == "*")] == [] and (.hooks.PreToolUse | length == 1)' "$WT_/out/settings.json" >/dev/null \
+  && [[ "$wt_argl" == *"|--permission-mode|dontAsk|"* ]] && [ -z "$(wt_ask cap-1 ToolSearch)" ] && [ -z "$(wt_ask cap-1 mcp__t3-code__t3_thread_launch)" ] \
+  && [ -z "$(wt_ask agent:j5:a2a:other)" ] && [ -z "$(wt_ask cap-1x)" ]
+wt_t "lean: a tool found with ToolSearch is not allowed, and no other receiver" $?
+# WARCAMP_LEAN=off brings back the old start; any other value stays lean
+wt_init='{"type":"control_request","request_id":"1","request":{"subtype":"initialize","appendSystemPrompt":"C13-TEXT"}}'
+wt_start() { # wt_start VALUE DIR: one start with WARCAMP_LEAN=VALUE; -> wt_argl, wt_text
+  { echo "$wt_init"; wt_user hi; echo @result; } | WARCAMP_LEAN="$1" wt_talk "$2"
+  mapfile -d '' -t wt_argv < "$WT_/out/argv"; wt_argl="$(printf '%s|' "${wt_argv[@]}")"
+  wt_text="$(jq -rs '.[0].request.appendSystemPrompt' "$WT_/out/stdin")"
+}
+wt_old="Of the C13 tools your instructions name, you have only j5_send_message, and only to your captain. delegate_task, t3_thread_launch and the rest are refused."
+wt_start off "$S"
+[[ "$wt_argl" == *"|--tools|Bash,Read,Edit,Write,Grep,Glob|--settings|"* ]] && ! grep -q '^ENABLE_TOOL_SEARCH=' "$WT_/out/env" \
+  && [[ "$wt_text" == C13-TEXT$'\n\n'* ]] && grep -qxF "$wt_old" <<<"$wt_text" && ! grep -q ToolSearch <<<"$wt_text"
+wt_t "WARCAMP_LEAN=off: the old tools, env and text" $? "$wt_argl"
+wt_start on "$S"
+[[ "$wt_argl" == *",Glob,ToolSearch|--settings|"* ]] && grep -qx 'ENABLE_TOOL_SEARCH=true' "$WT_/out/env" && [[ "$wt_text" != *C13-TEXT* ]]
+wt_t "WARCAMP_LEAN set to anything else is lean" $? "$wt_argl"
 wt_args=(--output-format stream-json --input-format stream-json)
 { wt_user "$(wt_spawn other)"; echo @result; } | wt_talk "$S"
 wt_ok=1; [ "$(wt_ask cap-1)" = allow ] && [ -z "$(wt_ask other)" ] && wt_ok=0
@@ -8628,6 +8650,10 @@ mapfile -d '' -t wt_argv < "$WT_/out/argv"; wt_argl="$(printf '%s|' "${wt_argv[@
 [[ "$wt_argl" == *"|--tools||--settings|"* ]] && [ ! -s "$WT_/ctl/sync.log" ] && [ "$(cat "$WT_/out/pwd")" = "$WT_/proj" ] && grep -q dontAsk "$WT_/out/stdin" \
   && jq -e '.hooks.PreToolUse and (has("permissions") | not)' "$WT_/out/settings.json" >/dev/null && [ ! -e "$WT_/proj.soldier" ]
 wt_t "the captain's checkout gets no tools and no copy, only the message rule" $? "$wt_argl"
+wt_start '' "$WT_/proj"
+[[ "$wt_argl" == *"|--tools||--settings|"* ]] && ! grep -q '^ENABLE_TOOL_SEARCH=' "$WT_/out/env" \
+  && [[ "$wt_text" == C13-TEXT$'\n\n'* ]] && grep -qxF "$wt_old" <<<"$wt_text" && ! grep -q ToolSearch <<<"$wt_text"
+wt_t "idle mode is as before: C13's text, no ToolSearch" $? "$wt_argl"
 wt_git -C "$WT_/proj" worktree add -q -b seat4 "$WT_/seat4"; : > "$WT_/seat4/.gitmodules"
 : | wt_talk "$WT_/seat4"; mapfile -d '' -t wt_argv < "$WT_/out/argv"; wt_argl="$(printf '%s|' "${wt_argv[@]}")"
 : | wt_talk "$wt_copy"; mapfile -d '' -t wt_argv < "$WT_/out/argv"; wt_argl="$wt_argl$(printf '%s|' "${wt_argv[@]}")"
@@ -11370,7 +11396,7 @@ in_run() { # in_run DIR -> in_out, in_rc, in_box, in_id
 in_start() { jq -cR --arg r "$in_id" 'fromjson? | select(.run == $r and .event == "start")' "$1/.charles/dispatches.jsonl"; }
 in_heads() { sed -n 's/^\(charles-[a-z]*\):.*/\1/p' <<<"$in_out" | tr '\n' ' '; }
 in_plain() { # the review as it was before there were inspectors
-  [ "$in_rc" -eq 0 ] && [ "$(ls -A "$in_box" | tr '\n' ' ')" = ".charles-review-box changes.diff plan.md " ] \
+  [ "$in_rc" -eq 0 ] && [ "$(LC_ALL=C ls -A "$in_box" | tr '\n' ' ')" = ".charles-review-box changes.diff plan.md " ] \
     && [ "$(in_heads)" = "charles-run charles-dir charles-box " ] && in_start "$in_app" | jq -se 'length == 1 and (.[0] | has("inspector") | not)' >/dev/null
 }
 mkdir -p "$in_wh/app/ada" "$in_wh/api/bo"; printf 'Field: x\n' > "$in_wh/app/ada/agent.md"; printf 'Field: y\n' > "$in_wh/api/bo/agent.md"
