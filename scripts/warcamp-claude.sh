@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # warcamp-claude — the program path of a soldier's account in C13 Code. It locks claude in the lane's box and
 # stays between C13 and claude (warcamp-filter.py). Called through a link: ~/.warcamp/<project>/<name>/claude.
-# Started at the top of a linked worktree of <project>, claude works in a copy, <worktree>.soldier, that
-# soldier-sync.sh keeps in step. Anywhere else it has no tools and can only message its commander.
+# Started at the top of a linked worktree of <project>, or in a folder without .git that holds it as <project>,
+# claude works in a copy, <worktree>.soldier, that soldier-sync.sh keeps in step. Anywhere else it has no tools
+# and can only message its commander.
 set -uo pipefail
 
 [ "$#" -ne 1 ] || [ "$1" != --version ] || exec claude --version
@@ -36,19 +37,52 @@ for t in socat bwrap python3; do command -v "$t" >/dev/null 2>&1 || die "$t is n
 HOSTS="$(box_hosts "$WH")"; box_check_hosts "$WH" "$HOSTS"
 CLAUDE="$(command -v claude)" || die "claude is not on PATH"
 
-CWD="$(pwd -P)"
-# soldier mode: the top of a linked worktree of PROJECT, without submodules
-MODE=idle; GITDIR=""; COMMON=""
+CWD="$(pwd -P)"; START="$CWD"
+# an app project over several repos starts the chat in a folder without .git that holds one worktree per repo
+[ -e "$CWD/.git" ] || [ -L "$CWD/.git" ] || [ ! -f "$CWD/$PROJECT/.git" ] || CWD="$CWD/$PROJECT"
+# the start folder has one history link: it stays with a sailor whose worktree is still there
+history_owner() { # history_owner -> the other worktree under START that the link belongs to
+  local l="$HOME/.claude/projects/${START//[^a-zA-Z0-9]/-}" t d w
+  [ -L "$l" ] || return 1; t="$(readlink "$l")"; t="${t##*/}"
+  for d in "$START"/*/; do
+    d="${d%/}"; w="${d%.sweeping}"
+    [ "$w" != "$CWD" ] && [ -e "$d/.git" ] && [ "${w//[^a-zA-Z0-9]/-}-soldier" = "$t" ] && { printf %s "$w"; return 0; }
+  done
+  return 1
+}
+# C13 looks a thread's history up by the folder it started the chat in; claude files it under the copy's
+# shortcut: claude shortens folder names past 200 characters, and C13 finds no history there
+link_history() { # link_history COPY
+  proj="$HOME/.claude/projects"; from="$proj/${START//[^a-zA-Z0-9]/-}"; to="$proj/${1//[^a-zA-Z0-9]/-}"
+  [ -L "$from" ] || [ ! -e "$from" ] || die "$from is a real folder, not ours: move it away"
+  mkdir -p "$to" && ln -sfn "$to" "$from" || die "cannot link $from"
+}
+# soldier mode: the top of a linked worktree of PROJECT, without submodules (a gitlink over nothing is none)
+MODE=idle; GITDIR=""; COMMON=""; LINKS=(); WHY="no linked worktree of $PROJECT at $CWD"
 if [ -f "$CWD/.git" ] && [ "$(g -C "$CWD" rev-parse --show-toplevel 2>/dev/null)" = "$CWD" ]; then
   GITDIR="$(g -C "$CWD" rev-parse --absolute-git-dir)"; COMMON="$(g -C "$CWD" rev-parse --path-format=absolute --git-common-dir)"
   # the git dir points back at this folder, so a copy of a worktree does not count
   if [ "$GITDIR" != "$COMMON" ] && [ -f "$GITDIR/gitdir" ] \
     && [ "$(cd "$GITDIR" && realpath -m -- "$(cat gitdir)")" = "$CWD/.git" ] \
-    && [ "$(basename -- "$(charles_run_root "$CWD")")" = "$PROJECT" ] \
-    && [ ! -e "$CWD/.gitmodules" ] && ! g -C "$CWD" ls-tree -r HEAD 2>/dev/null | awk '$1 == "160000" { n++ } END { exit !n }'; then
-    MODE=soldier
+    && [ "$(basename -- "$(charles_run_root "$CWD")")" = "$PROJECT" ]; then
+    if [ -e "$CWD/.gitmodules" ]; then WHY="submodules in $CWD"
+    else
+      mapfile -d '' -t LINKS < <(bash "$SCRIPT_DIR/soldier-sync.sh" links "$CWD" "$CWD" < /dev/null)
+      if ! wait $!; then WHY="${LINKS[0]:-cannot read the gitlinks of $CWD}"; WHY="${WHY%$'\n'}"
+      # a box rule reads these as a pattern
+      elif [[ "${LINKS[*]}" == *[]*?{}\(\)\\[]* ]]; then WHY="a gitlink path with pattern characters in $CWD"
+      else MODE=soldier
+      fi
+    fi
   fi
 fi
+if [ "$MODE" = soldier ] && [ "$START" != "$CWD" ]; then
+  mkdir -p "$WH/.threads" && exec 7>"$WH/.threads/history.lock" && flock -w 30 7 || die "cannot lock the history of $START"
+  if other="$(history_owner)"; then MODE=idle; WHY="the chat history of $START belongs to the sailor of $other"
+  else link_history "$CWD.soldier"; fi
+  exec 7>&-   # held for the claim only: an idle chat or a long first copy would stop every other start
+fi
+[ "$MODE" = soldier ] || CWD="$START"
 
 # state: out of the sandbox's and the file tools' reach, one folder per worktree
 THREADS="$WH/.threads"
@@ -62,9 +96,18 @@ for s in "$THREADS"/*/; do
   w="$(cat "$s/worktree")"
   # `shipyard sweep` may have set it aside, or put it back between the first two looks
   [ -n "$w" ] && [ ! -e "$w/.git" ] && [ ! -e "$w.sweeping" ] && [ ! -e "$w/.git" ] || continue
+  start=""; [ ! -f "$s/start" ] || start="$(cat "$s/start")"
   if [ -e "$s/unlanded" ]; then echo "warcamp-claude: kept $w.soldier: its worktree is gone and its work never landed" >&2; continue; fi
   chmod -R u+rwX "$w.soldier" 2>/dev/null; rm -rf -- "$w.soldier" "$s"
-  l="$HOME/.claude/projects/${w//[^a-zA-Z0-9]/-}"; [ ! -L "$l" ] || rm -f -- "$l"
+  # its history links, from the worktree and from a folder over it, but no link that now leads elsewhere
+  to="$HOME/.claude/projects/${w//[^a-zA-Z0-9]/-}-soldier"
+  for h in "$w" "$start"; do
+    l="$HOME/.claude/projects/${h//[^a-zA-Z0-9]/-}"
+    [ -n "$h" ] || continue
+    # another sailor can claim the folder's link between the look and the rm: take the claim's lock, dropped with the subshell
+    ( [ "$h" != "$start" ] || { exec 7>"$THREADS/history.lock" && flock -w 30 7; } || exit
+      [ ! -L "$l" ] || [ "$(readlink "$l")" != "$to" ] || rm -f -- "$l" )
+  done
 done
 
 COPY=""; ROOT=""
@@ -98,6 +141,7 @@ if [ "$MODE" = soldier ]; then
     rm -f -- "$built"
   fi
   printf '%s\n' "$CWD" > "$STATE/worktree"
+  [ "$START" = "$CWD" ] || printf '%s\n' "$START" > "$STATE/start" || die "cannot write $STATE/start"
   why="$(bash "$SCRIPT_DIR/soldier-sync.sh" recover "$CWD" "$COPY" < /dev/null)" || die "${why:-sync recover failed}"
   if [ ! -f "$built" ]; then
     mkdir -p "$COPY" \
@@ -107,16 +151,18 @@ if [ "$MODE" = soldier ]; then
       && cp -- "$CWD/.git" "$COPY/.git" && : > "$built" || die "cannot make the copy $COPY"
   fi
 
+  # a folder for each gitlink, so the box can close it; the look first keeps mkdir from following a link out
+  if [ "${#LINKS[@]}" -gt 0 ]; then
+    why="$(bash "$SCRIPT_DIR/soldier-sync.sh" links "$CWD" "$COPY" < /dev/null | tr '\0' '\n')" || die "$why"
+    for l in "${LINKS[@]}"; do mkdir -p -- "$COPY/$l" || die "cannot make $COPY/$l"; done
+  fi
+
   # the refs that keep a sync's objects from git's cleanup outlive their worktree
   g -C "$CWD" for-each-ref --format='%(refname)' refs/warcamp | while IFS= read -r r; do
     id="${r#refs/warcamp/}"; [ -d "$COMMON/worktrees/${id%/*}" ] || g -C "$CWD" update-ref -d "$r"
   done
 
-  # C13 looks a thread's history up by the worktree's path; claude files it under the copy's
-  # shortcut: claude shortens folder names past 200 characters, and C13 finds no history there
-  proj="$HOME/.claude/projects"; from="$proj/${CWD//[^a-zA-Z0-9]/-}"; to="$proj/${COPY//[^a-zA-Z0-9]/-}"
-  [ -L "$from" ] || [ ! -e "$from" ] || die "$from is a real folder, not ours: move it away"
-  mkdir -p "$to" && ln -sfn "$to" "$from" || die "cannot link $from"
+  [ "$START" != "$CWD" ] || link_history "$COPY"   # a folder over the worktree was linked when it was claimed
 fi
 
 # claude keeps its proxy sockets in TMPDIR: /tmp is hidden, and a socket path must stay under 108 bytes
@@ -140,9 +186,10 @@ TOOLS=""; LEAN=false
 if [ "$MODE" = soldier ]; then
   TOOLS=Bash,Read,Edit,Write,Grep,Glob
   [ "$LEAN" = false ] || TOOLS+=,ToolSearch
+  links="$([ "${#LINKS[@]}" -eq 0 ] || printf '%s\0' "${LINKS[@]}" | jq -Rsc 'split("\u0000") | map(select(. != ""))')"
   box_settings "$WH" "$HOSTS" "$COPY" "$CACHE" "$CWD" "$ROOT" "$CTMP" "$COMMON" \
-    | jq --argjson hooks "$hooks" --arg c "$COPY" --arg git "$COMMON" --arg state "$THREADS" '
-        ([".git", ".claude", ".mcp.json", ".charles"] | map("\($c)/\(.)")) as $shut
+    | jq --argjson hooks "$hooks" --arg c "$COPY" --arg git "$COMMON" --arg state "$THREADS" --argjson links "${links:-[]}" '
+        ([".git", ".claude", ".mcp.json", ".charles"] + $links | map("\($c)/\(.)")) as $shut
         | .hooks = $hooks
         | .permissions.deny = [($shut[], $git) | "Edit(/\(.))", "Edit(/\(.)/**)"]
         | .sandbox.filesystem.denyWrite += $shut + [$git]
@@ -172,8 +219,8 @@ for v in CLAUDE_CODE_ENTRYPOINT CLAUDE_AGENT_SDK_VERSION MCP_CONNECTION_NONBLOCK
 done
 
 CFG="$(jq -nc --arg claude "$CLAUDE" --arg mode "$MODE" --arg wt "$CWD" --arg copy "$COPY" --arg root "$ROOT" --arg state "$STATE" --arg project "$PROJECT_DIR" \
-  --arg tools "$TOOLS" --argjson lean "$LEAN" --arg name "$NAME" --arg tmp "$CTMP" --arg dir "$SCRIPT_DIR" \
-  '{claude: $claude, mode: $mode, wt: $wt, copy: $copy, root: $root, state: $state, tools: $tools, lean: $lean, name: $name, tmp: $tmp, dir: $dir, project: $project,
+  --arg tools "$TOOLS" --argjson lean "$LEAN" --arg name "$NAME" --arg why "$WHY" --arg tmp "$CTMP" --arg dir "$SCRIPT_DIR" \
+  '{claude: $claude, mode: $mode, wt: $wt, copy: $copy, root: $root, state: $state, tools: $tools, lean: $lean, name: $name, why: $why, tmp: $tmp, dir: $dir, project: $project,
     env: ([$ARGS.positional[] | capture("^(?<key>[^=]+)=(?<value>.*)$"; "m")] | from_entries)}' --args -- "${BOX_ENV[@]}")" \
   || die "cannot build the configuration"
 [ "$MODE" != soldier ] || cd "$COPY" || die "cannot enter $COPY"
