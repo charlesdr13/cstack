@@ -8543,7 +8543,7 @@ wt_start off "$S"
   && [[ "$wt_text" == C13-TEXT$'\n\n'* ]] && grep -qxF "$wt_old" <<<"$wt_text" && ! grep -q ToolSearch <<<"$wt_text"
 wt_t "WARCAMP_LEAN=off: the old tools, env and text" $? "$wt_argl"
 wt_start on "$S"
-[[ "$wt_argl" == *",Glob,ToolSearch|--settings|"* ]] && grep -qx 'ENABLE_TOOL_SEARCH=true' "$WT_/out/env" && [[ "$wt_text" != *C13-TEXT* ]]
+[[ "$wt_argl" == *",Glob,ToolSearch|--settings|"* ]] && grep -qx 'ENABLE_TOOL_SEARCH=true' "$WT_/out/env" && [ "$wt_text" = "$(cat "$wt_state/system.md")" ]
 wt_t "WARCAMP_LEAN set to anything else is lean" $? "$wt_argl"
 wt_args=(--output-format stream-json --input-format stream-json)
 { wt_user "$(wt_spawn other)"; echo @result; } | wt_talk "$S"
@@ -11465,7 +11465,7 @@ grep -q 'past\.md' "$in_root/agents/claude-reviewer.md" && grep -qi 'every case'
 grep -q 'shipyard inspector <project>' "$in_root/README.md" && grep -q 'past\.md' "$in_root/README.md" && grep -q '^#   shipyard .*inspector' "$in_root/scripts/warcamp.sh" \
   && [[ "$(bash "$in_root/scripts/warcamp.sh" help 2>&1)" == *'inspector <project>'* ]]; in_t "the README, the header and the usage line name it" $?
 [ "$(grep -c '`warcamp` is the old name' "$in_root/README.md")" -eq 1 ]; in_t "the README says once that warcamp still works" $?
-jq -e '.version == "3.28.0"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.28.0" and .plugins[0].version == "3.28.0"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.28.0" $?
+jq -e '.version == "3.29.0"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.29.0" and .plugins[0].version == "3.29.0"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.29.0" $?
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
