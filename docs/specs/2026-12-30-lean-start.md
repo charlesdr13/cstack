@@ -13,6 +13,10 @@ Why: on 12 measured starts, about 36,600 tokens were descriptions of 87 app tool
 - [ ] **R7** Tests that asserted the old tool list, env names and append text now assert the new values; none is removed or loosened.
 - [ ] **R8** The inspector tests pass under both a C and a UTF-8 locale (`LC_ALL=C` on the one `ls -A` that is compared).
 
+What the app's text holds, read by the sailor from its own prompt (R2): file link and image formatting; linking and watching pull requests; playbooks, helpers, crews, peers and personas; thread and machine tools; charts and preview; background waits, messages to the user and secrets; how crew members group their updates. All but the last two groups of manners need tools a sailor is refused. No work or safety rule in it is missing from our own text, so nothing is kept.
+
+- [ ] **R9** The plugin version is 3.29.0 in all three places and in the self-test that pins it.
+
 Not in this change: the live token count of a real sailor start. It is measured after the merge and before the install is relied on; `WARCAMP_LEAN=off` is the way back.
 
 ## Sign-off
