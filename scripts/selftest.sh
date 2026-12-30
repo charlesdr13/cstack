@@ -8417,6 +8417,9 @@ c="$(dirname "$0")/../../ctl"; echo "$1 $2 $3" >> "$c/sync.log"
 [ ! -e "$c/fail-$1" ] || { cat "$c/fail-$1"; exit 1; }
 [ "$1" != out ] || [ ! -e "$c/break-log" ] || { l="$2/.charles/dispatches.jsonl"; mv "$l" "$l.kept"; mkdir "$l"; }
 EOF2
+# reading the gitlinks is not a sync: that one runs for real
+cp "$wt_repo/scripts/soldier-sync.sh" "$WT_/plug/scripts/soldier-sync.real.sh"
+sed -i '1a [ "$1" != links ] || exec bash "$(dirname "$0")/soldier-sync.real.sh" "$@"' "$WT_/plug/scripts/soldier-sync.sh"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$WT_/bin/socat"; cp "$WT_/bin/socat" "$WT_/bin/bwrap"
 cat > "$WT_/bin/claude" <<'EOF2'
 #!/usr/bin/env bash
@@ -8627,6 +8630,7 @@ wt_pinned ''; wt_t "a captain that is not a C13 agent is nobody" $?
 wt_pinned ''; wt_t "another soldier's start is nobody" $?
 rm "$wt_q"; wt_pinned ''; wt_t "with no list, nobody, as before" $?
 
+# --- [thread-turns: soldier-threads] soldier threads: turns in the log, logins, copies of gone worktrees
 # R11: turns in the log
 rm -f "$S/.charles/dispatches.jsonl"; : > "$WT_/ctl/sync.log"; echo two > "$WT_/ctl/mode"
 mkdir -p "$WT_/proj/.charles/runs/other"; echo '# Run other' > "$WT_/proj/.charles/runs/other/RUN.md"  # another session's open run
@@ -8740,6 +8744,100 @@ wt_git -C "$WT_/proj" worktree add -q -b seat5 "$WT_/seat5"; wt_h5="$WT_/home/.c
 wt_bad=""; (S="$WT_/seat5"; wt_no history 'is a real folder' "${wt_args[@]}"; [ -z "$wt_bad" ]) || wt_bad=history
 [ -z "$wt_bad" ] && [ ! -L "$wt_h5" ] && [ "$(cat "$wt_h5/keep")" = mine ]; wt_t "a real history folder for the worktree is refused and left alone" $?
 
+# --- [thread-folders: soldier-threads] soldier threads: several repos, temp folders, the real sync
+# an app project over several repos: the chat starts in a folder without .git that holds one worktree per repo
+wt_box="$WT_/trees/app/chat é 1"; wt_in="$wt_box/proj"; wt_mc="$wt_in.soldier"; wt_far="$wt_box/second"; mkdir -p "$wt_box"
+wt_git -C "$WT_/proj" worktree add -q -b multi "$wt_in"
+wt_git init -q -b main "$WT_/second"; echo secret > "$WT_/second/s.txt"; wt_git -C "$WT_/second" add -A; wt_git -C "$WT_/second" commit -qm base
+wt_git -C "$WT_/second" worktree add -q -b multi "$wt_far"
+wt_enc() { printf '%s' "$WT_/home/.claude/projects/${1//[^a-zA-Z0-9]/-}"; }
+wt_tools() { : > "$WT_/out/argv"; : | wt_talk "$1"; mapfile -d '' -t wt_argv < "$WT_/out/argv"; printf '%s|' "${wt_argv[@]}" | grep -o -- '|--tools|[^|]*|'; }
+wt_args=(--output-format stream-json --input-format stream-json)
+: > "$WT_/ctl/sync.log"
+{ wt_user "$(wt_spawn cap-1 "edit $wt_in/a.txt and $wt_in, not ${wt_in}-2 or $wt_far/s.txt")"; echo @result; } | wt_talk "$wt_box"
+mapfile -d '' -t wt_argv < "$WT_/out/argv"; wt_argl="$(printf '%s|' "${wt_argv[@]}")"
+[[ "$wt_argl" == *"|--tools|Bash,Read,Edit,Write,Grep,Glob,ToolSearch|"* ]]
+wt_t "several repos: a sailor started in the folder over the worktrees has its tools, not idle" $? "$wt_argl"
+wt_sent() { jq -rs 'map(select(.type == "user"))[0].message.content[0].text' "$WT_/out/stdin"; }
+[ "$(cat "$WT_/out/pwd")" = "$wt_mc" ] && cmp -s "$wt_in/.git" "$wt_mc/.git" && [ ! -e "$wt_box.soldier" ] && [ ! -e "$wt_far.soldier" ] \
+  && [ "$(cat "$WT_/ctl/sync.log")" = "$(printf '%s %s %s\n' recover "$wt_in" "$wt_mc" in "$wt_in" "$wt_mc" out "$wt_in" "$wt_mc")" ] \
+  && [ "$(jq -rs 'map(.dir) | unique | join(",")' "$wt_in/.charles/dispatches.jsonl")" = "$wt_in" ] && [ ! -e "$wt_box/.charles" ]
+wt_t "several repos: the project's worktree is copied, synced and logged" $? "$(cat "$WT_/ctl/sync.log")"
+[[ "$(wt_sent)" == *"edit $wt_mc/a.txt and $wt_mc, not ${wt_in}-2 or $wt_far/s.txt" ]] && [ "$(readlink "$(wt_enc "$wt_box")")" = "$(wt_enc "$wt_mc")" ] && [ ! -e "$(wt_enc "$wt_in")" ]
+wt_t "several repos: paths lead to the copy, and history is linked from the app's folder" $? "$(wt_sent)"
+cp "$WT_/out/settings.json" "$WT_/multi.json"
+jq -e --arg far "$wt_far" --arg git "$WT_/second/.git" --arg main "$WT_/second" --arg box "$wt_box" --arg c "$wt_mc" '
+  def under($d): . == $d or startswith($d + "/");
+  .sandbox.filesystem as $f
+  | all($far, $git, $main; . as $p | any($f.denyRead[]; . as $d | $p | under($d)))
+  and all(($f.allowRead + $f.allowWrite)[]; . as $a | all($far, $git, $main, $box; (under($a) or (. as $p | $a | under($p) and ($a | under($c) | not))) | not))
+  and .permissions.allow == ["Bash", "Read(/\($c)/**)", "Edit(/\($c)/**)"] and (.permissions | has("additionalDirectories") | not)' "$WT_/multi.json" >/dev/null
+wt_t "several repos: the other repo's worktree and git data are neither readable nor writable" $? "$(cat "$WT_/multi.json")"
+printf 'more\n' > "$wt_in/later.txt"; : > "$WT_/ctl/sync.log"
+wt_args=(--output-format stream-json --input-format stream-json --resume S1)
+{ wt_user "again $wt_in/later.txt"; echo @result; } | wt_talk "$wt_box"
+mapfile -d '' -t wt_argv < "$WT_/out/argv"; wt_argl="$(printf '%s|' "${wt_argv[@]}")"
+[[ "$wt_argl" == *"|--resume=S1|"* ]] && [ "$(cat "$WT_/out/pwd")" = "$wt_mc" ] && [ "$(wt_sent)" = "again $wt_mc/later.txt" ] \
+  && [ -L "$(wt_enc "$wt_box")" ] && [ "$(readlink "$(wt_enc "$wt_box")")" = "$(wt_enc "$wt_mc")" ] && grep -q "^in $wt_in " "$WT_/ctl/sync.log"
+wt_t "several repos: a second turn finds its history and its paths" $? "$wt_argl $(cat "$WT_/out/err")"
+wt_args=(--output-format stream-json --input-format stream-json)
+# every check of the one-folder layout still holds for the folder inside
+wt_o="$WT_/trees/app"; wt_bad=""
+wt_idle() { [ "$(wt_tools "$1")" = '|--tools||' ] && [ "$(cat "$WT_/out/pwd")" = "$1" ] && [ ! -e "$2.soldier" ] \
+  && [ -d "$wt_wh/.threads/$(printf %s "rex:$1" | sha256sum | cut -c1-24)" ] || wt_bad="$wt_bad [${1##*/}]"; }   # state under the start folder, as before
+mkdir -p "$wt_o/none" "$wt_o/near" "$wt_o/link" "$wt_o/main" "$wt_o/other" "$wt_o/subs" "$wt_o/copied/proj"
+wt_git -C "$WT_/proj" worktree add -q -b near "$wt_o/near/proj-2"; wt_git -C "$WT_/proj" worktree add -q -b linked "$WT_/linked"; ln -s "$WT_/linked" "$wt_o/link/proj"
+wt_git init -q "$wt_o/main/proj"; wt_git -C "$WT_/second" worktree add -q -b other "$wt_o/other/proj"
+wt_git -C "$WT_/proj" worktree add -q -b subs "$wt_o/subs/proj"; : > "$wt_o/subs/proj/.gitmodules"; cp "$wt_in/.git" "$wt_o/copied/proj/.git"
+wt_idle "$wt_o/none" "$wt_o/none/proj"; wt_idle "$wt_o/near" "$wt_o/near/proj-2"; wt_idle "$wt_o/link" "$WT_/linked"; wt_idle "$wt_o/main" "$wt_o/main/proj"
+wt_idle "$wt_o/other" "$wt_o/other/proj"; wt_idle "$wt_o/subs" "$wt_o/subs/proj"; wt_idle "$wt_o/copied" "$wt_o/copied/proj"
+# a start folder with a .git of its own is judged by itself
+wt_git -C "$WT_/second" worktree add -q -b holder "$wt_o/holder"; wt_git -C "$WT_/proj" worktree add -q -b held "$wt_o/holder/proj"
+wt_idle "$wt_o/holder" "$wt_o/holder/proj"
+[ -z "$wt_bad" ]; wt_t "several repos: anything but a good worktree of the project inside stays idle" $? "$wt_bad"
+[ "$(cat "$wt_wh"/.threads/*/start)" = "$wt_box" ]
+wt_t "several repos: only that layout records a start folder" $?
+# one folder, one history link: a sailor of a second project never takes it
+mkdir -p "$wt_wh/second/bo"; echo BO > "$wt_wh/second/bo/agent.md"; ln -s "$WT_/bin/warcamp-claude" "$wt_wh/second/bo/claude"
+wt_bo() { : > "$WT_/out/argv"; (cd "$1" && env HOME="$WT_/home" PATH="$WT_/bin:$PATH" python3 -I "$WT_/drive.py" "$WT_/out/c13" "$wt_wh/second/bo/claude" --output-format=stream-json --input-format=stream-json 2> "$WT_/out/err" </dev/null)
+  mapfile -d '' -t wt_argv < "$WT_/out/argv"; wt_argl="$(printf '%s|' "${wt_argv[@]}")"; }
+wt_bo "$wt_box"
+[[ "$wt_argl" == *"|--tools||"* ]] && [ "$(readlink "$(wt_enc "$wt_box")")" = "$(wt_enc "$wt_mc")" ] && [ ! -e "$wt_far.soldier" ]
+wt_t "several repos: a second project's sailor comes up idle and leaves the first one's history link" $? "$wt_argl $(cat "$WT_/out/err")"
+mv "$wt_in" "$wt_in.sweeping"; wt_bo "$wt_box"; mv "$wt_in.sweeping" "$wt_in"
+[[ "$wt_argl" == *"|--tools||"* ]]; wt_t "several repos: a worktree a sweep has set aside still holds the history link" $? "$wt_argl"
+# the history lock is held to claim the link, not while an idle chat stays open or a first copy is made
+rm -f "$WT_/out/free"
+{ wt_user hi; echo @result; printf '@run flock -n %q true && : > %q\n' "$wt_wh/.threads/history.lock" "$WT_/out/free"; } \
+  | (cd "$wt_box" && env HOME="$WT_/home" PATH="$WT_/bin:$PATH" python3 -I "$WT_/drive.py" "$WT_/out/c13" "$wt_wh/second/bo/claude" --output-format=stream-json --input-format=stream-json 2> "$WT_/out/err")
+[ -e "$WT_/out/free" ]; wt_t "several repos: an idle sailor's open chat holds no history lock" $? "$(cat "$WT_/out/err")"
+rm -f "$WT_/out/held" "$WT_/out/copied" "$(wt_git -C "$wt_in" rev-parse --absolute-git-dir)/warcamp-built"
+# -s: the two tar of the copy run at once and must not take it from each other
+printf '#!/usr/bin/env bash\n: > %q; flock -s -n %q true || : > %q\nexec %q "$@"\n' "$WT_/out/copied" "$wt_wh/.threads/history.lock" "$WT_/out/held" "$(command -v tar)" > "$WT_/bin/tar"; chmod +x "$WT_/bin/tar"
+: | wt_talk "$wt_box"; rm "$WT_/bin/tar"
+[ -e "$WT_/out/copied" ] && [ ! -e "$WT_/out/held" ]; wt_t "several repos: the history lock is free while the copy is made" $? "$(cat "$WT_/out/err")"
+printf '#!/usr/bin/env bash\n[ "$*" != "-w 30 7" ]\n' > "$WT_/bin/flock"; chmod +x "$WT_/bin/flock"
+wt_bad=""; (S="$wt_box"; wt_no history 'cannot lock the history' "${wt_args[@]}"; [ -z "$wt_bad" ]) || wt_bad=lock; rm "$WT_/bin/flock"
+[ -z "$wt_bad" ]; wt_t "several repos: two sailors cannot claim the history link at once" $? "$wt_bad"
+# a link that leads elsewhere is not this worktree's to remove; its own are, the direct one too
+: | wt_talk "$wt_in"; [ "$(readlink "$(wt_enc "$wt_in")")" = "$(wt_enc "$wt_mc")" ]; wt_t "several repos: the same worktree started directly links itself" $?
+wt_git -C "$WT_/proj" worktree remove --force "$wt_in"; wt_bo "$wt_box"
+[[ "$wt_argl" != *"|--tools||"* ]] && [ "$(readlink "$(wt_enc "$wt_box")")" = "$(wt_enc "$wt_far.soldier")" ]
+wt_t "several repos: once the first worktree is gone, the second takes the history link" $? "$wt_argl $(cat "$WT_/out/err")"
+# as `shipyard sweep` leaves links behind: a gone worktree's record, its link now another sailor's
+mkdir "$wt_wh/.threads/swept"; echo "$wt_in" > "$wt_wh/.threads/swept/worktree"; echo "$wt_box" > "$wt_wh/.threads/swept/start"
+# whoever looks at the app folder's link to remove it holds the lock a claim takes
+rm -f "$WT_/out/held" "$WT_/out/free"
+printf '#!/usr/bin/env bash\n[ "$1" != %q ] || { if flock -n %q true; then : > %q; else : > %q; fi; }\nexec %q "$@"\n' \
+  "$(wt_enc "$wt_box")" "$wt_wh/.threads/history.lock" "$WT_/out/free" "$WT_/out/held" "$(command -v readlink)" > "$WT_/bin/readlink"; chmod +x "$WT_/bin/readlink"
+: | wt_talk "$S"; rm "$WT_/bin/readlink"
+[ -e "$WT_/out/held" ] && [ ! -e "$WT_/out/free" ]; wt_t "several repos: the cleanup checks the app folder's link under the history lock" $? "$(cat "$WT_/out/err")"
+[ ! -e "$wt_wh/.threads/swept" ] && [ ! -e "$wt_mc" ] && [ ! -L "$(wt_enc "$wt_in")" ] && [ -d "$wt_far" ] && [ "$(readlink "$(wt_enc "$wt_box")")" = "$(wt_enc "$wt_far.soldier")" ]
+wt_t "several repos: a gone worktree takes its copy and its own links, not one another sailor now has" $? "$(cat "$WT_/out/err")"
+wt_git -C "$WT_/second" worktree remove --force "$wt_far"; : | wt_talk "$S"
+[ ! -e "$wt_far.soldier" ] && [ ! -L "$(wt_enc "$wt_box")" ]
+wt_t "several repos: a gone worktree takes the app folder's history link with it" $? "$(cat "$WT_/out/err")"
+
 # R13: each session's temp folder is held by a lock that claude does not inherit, unlike the worktree's; a start removes the free old ones
 mkdir -p "$WT_/home/.cache/wc.lane" "$WT_/home/.cache/wt.young"; touch -d '1 hour ago' "$WT_/home/.cache/wc.lane"
 wt_args=(--output-format=stream-json --input-format=stream-json)
@@ -8802,6 +8900,77 @@ wt_git -C "$WR/proj" add -A; wt_git -C "$WR/proj" commit -qm base; wt_git -C "$W
   && jq -es 'length == 4 and all(.[]; .is_error != true)' "$WR/c13" >/dev/null \
   && jq -es 'map(select(.event == "end") | .rc) == [0, 0]' "$WR/seat/.charles/dispatches.jsonl" >/dev/null
 wt_t "a new copy, two synced turns and a commander edit between them, with .charles/ ignored by the repo" $? "$(cat "$WR/c13")"
+
+# --- [thread-gitlinks: soldier-threads] soldier threads: empty gitlinks
+# gitlinks with no .gitmodules over nothing: vendored code, not a submodule. Real wrapper and sync; claude runs $GL/act
+GL="$BOX/links"; mkdir -p "$GL/bin" "$GL/home" "$GL/wh/proj/rex"
+cat > "$GL/bin/claude" <<'EOF2'
+#!/usr/bin/env bash
+g="$(dirname "$0")/.."; printf '%s|' "$@" > "$g/argv"
+while [ $# -gt 0 ]; do [ "$1" != --settings ] || cp "$2" "$g/settings.json"; shift; done
+while IFS= read -r l; do
+  [[ "$l" == *'"type": "user"'* ]] || continue
+  [ ! -e "$g/act" ] || . "$g/act"
+  echo '{"type":"result","subtype":"success","is_error":false,"session_id":"S1","result":"done"}'
+done
+EOF2
+chmod +x "$GL/bin/claude"; echo AGENT > "$GL/wh/proj/rex/agent.md"; ln -s "$wt_repo/scripts/warcamp-claude.sh" "$GL/wh/proj/rex/claude"
+wt_git init -q -b main "$GL/proj"; echo one > "$GL/proj/a.txt"; wt_git -C "$GL/proj" add a.txt
+wt_git -C "$GL/proj" commit -qm base; gl_id="$(wt_git -C "$GL/proj" rev-parse HEAD)"
+for p in vendor/lib 'far é x'; do wt_git -C "$GL/proj" update-index --add --cacheinfo "160000,$gl_id,$p"; done; wt_git -C "$GL/proj" commit -qm links
+gl_new() { gl_w="$GL${2:+/$2}/$1"; mkdir -p "${gl_w%/*}"; wt_git -C "$GL/proj" worktree add -q -b "gl-$1" "$gl_w"; rm -f "$GL/act"; }
+gl_turn() { # gl_turn DIR: one message; -> gl_out
+  rm -f "$GL/argv"; { wt_user go; echo @result; } | (cd "$1" && env HOME="$GL/home" PATH="$GL/bin:$WT_/bin:$PATH" python3 -I "$WT_/drive.py" "$GL/c13" "$GL/wh/proj/rex/claude" --output-format=stream-json --input-format=stream-json 2> "$WT_/out/err"); gl_out="$(cat "$GL/c13")"; }
+gl_tools() { grep -qF -- '|--tools|Bash,' "$GL/argv"; }
+gl_ok() { [ "$(tail -n 1 <<<"$gl_out" | jq -r .is_error)" = false ]; }
+gl_bare() { [ -d "$gl_w/vendor/lib" ] && [ ! -L "$gl_w/vendor/lib" ] && [ ! -L "$gl_w/vendor" ] && [ -z "$(ls -A "$gl_w/vendor/lib")" ] && [ -z "$(wt_git -C "$gl_w" status --porcelain -- vendor)" ]; }
+gl_new one; rmdir "$gl_w/far é x"; echo 'echo two > a.txt' > "$GL/act"; gl_turn "$gl_w"
+gl_tools && gl_ok && [ "$(cat "$gl_w/a.txt")" = two ] && gl_bare && [ ! -e "$gl_w/far é x" ] && [ -d "$gl_w.soldier/far é x" ]
+wt_t "gitlinks over an empty and a missing folder: the sailor works, and its turn leaves them alone" $? "$gl_out $(cat "$WT_/out/err")"
+jq -e --arg c "$gl_w.soldier" '.sandbox.filesystem.denyWrite as $d | .permissions.deny as $p
+  | all("\($c)/vendor/lib", "\($c)/far é x"; . as $l | ($d | index($l)) and ($p | index("Edit(/\($l))")) and ($p | index("Edit(/\($l)/**)")))' "$GL/settings.json" >/dev/null
+wt_t "gitlinks: each is closed for writing, to the shell and to the file tools" $? "$(cat "$GL/settings.json")"
+echo 'rmdir vendor/lib; echo three > a.txt' > "$GL/act"; gl_turn "$gl_w"
+gl_ok && [ "$(cat "$gl_w/a.txt")" = three ] && gl_bare
+wt_t "gitlinks: a folder the sailor removed stays in the worktree" $? "$gl_out"
+gl_new proj trees/chat; echo 'echo boxed > a.txt' > "$GL/act"; gl_turn "$GL/trees/chat"
+gl_tools && gl_ok && [ "$(cat "$gl_w/a.txt")" = boxed ] && gl_bare
+wt_t "gitlinks in the container layout: the sailor works" $? "$gl_out $(cat "$WT_/out/err")"
+# what a sailor leaves at a gitlink never reaches the worktree, and a planted repo's config never runs
+gl_evil='git init -q vendor/lib; git -C vendor/lib -c user.name=t -c user.email=t@e.invalid commit -q --allow-empty -m x
+printf "#!/bin/sh\ntouch %s\n" "'"$GL/ran"'" > vendor/lib/run; chmod +x vendor/lib/run; git -C vendor/lib config core.fsmonitor "$PWD/vendor/lib/run"
+printf "* filter=x\n" > vendor/lib/.gitattributes; : > vendor/lib/f; git -C vendor/lib config filter.x.clean "$PWD/vendor/lib/run"'
+gl_bad=""; gl_n=0
+for gl_c in "$gl_evil" 'echo x > vendor/lib/x' 'mkdir vendor/lib/sub' 'rmdir vendor/lib; ln -s ../a.txt vendor/lib' 'rmdir vendor/lib; : > vendor/lib' \
+    'mv vendor v2; ln -s v2 vendor' 'printf "[submodule]\n" > .gitmodules'; do
+  gl_n=$((gl_n + 1)); gl_new "bad$gl_n"; printf 'echo lost > a.txt\n%s\n' "$gl_c" > "$GL/act"; gl_turn "$gl_w"
+  gl_tools && ! gl_ok && [ "$(cat "$gl_w/a.txt")" = one ] && gl_bare && [ ! -e "$gl_w/.gitmodules" ] && [ ! -e "$gl_w/v2" ] && [ ! -e "$GL/ran" ] || gl_bad="$gl_bad [$gl_n $gl_out]"
+done
+[ -z "$gl_bad" ]; wt_t "gitlinks: a repo, a file, a folder, a symlink or a .gitmodules from the sailor brings nothing back" $? "$gl_bad"
+# the worktree's side: each of these shapes stays idle
+gl_bad=""; gl_n=0
+for gl_c in ': > vendor/lib/x' 'git init -q vendor/lib' 'mkdir vendor/lib/.git' ': > .gitmodules' 'ln -s nowhere .gitmodules' \
+    'rmdir vendor/lib; ln -s ../a.txt vendor/lib' 'rmdir vendor/lib; : > vendor/lib' 'mv vendor v2; ln -s v2 vendor' 'chmod 0 vendor/lib' \
+    ': > .gitmodules; git add .gitmodules; git -c user.name=t -c user.email=t@e.invalid commit -qm m; rm .gitmodules' \
+    'git update-index --add --cacheinfo 160000,'"$gl_id"',g[1]; git -c user.name=t -c user.email=t@e.invalid commit -qm g'; do
+  gl_n=$((gl_n + 1)); gl_new "idle$gl_n"; (cd "$gl_w" && eval "$gl_c") >/dev/null 2>&1; gl_turn "$gl_w"
+  [ "$(id -u)" = 0 ] || { ! gl_tools && [ ! -e "$gl_w.soldier" ]; } || gl_bad="$gl_bad [$gl_n]"
+done
+[ -z "$gl_bad" ]; wt_t "gitlinks: content, a repo, a symlink, a file, .gitmodules or a pattern path stays idle" $? "$gl_bad"
+# the commander's side, during a chat
+gl_new late; gl_turn "$gl_w"; : > "$gl_w/vendor/lib/x"; gl_turn "$gl_w"
+! gl_tools && [ "$(cat "$gl_w/a.txt")" = one ]; wt_t "gitlinks: content that appears later in the worktree stops the next start" $? "$gl_out"
+rm "$gl_w/vendor/lib/x"; printf 'echo two > a.txt; : > %q\n' "$gl_w/vendor/lib/x" > "$GL/act"; gl_turn "$gl_w"
+! gl_ok && [ "$(cat "$gl_w/a.txt")" = one ] && [[ "$gl_out" == *"gitlink vendor/lib"* ]]
+wt_t "gitlinks: content that appears in the worktree during a turn refuses the sync" $? "$gl_out"
+# a symlink left in the copy where a gitlink's parent was: the next start makes no folder through it
+gl_new out; gl_turn "$gl_w"; mkdir "$GL/outside"; rm -rf "$gl_w.soldier/vendor"; ln -s "$GL/outside" "$gl_w.soldier/vendor"; gl_turn "$gl_w"
+[ ! -e "$GL/outside/lib" ] && [ ! -e "$GL/argv" ] && grep -q 'symlink on the way' "$WT_/out/err"; wt_t "gitlinks: a start makes no folder through a symlink in the copy" $? "$(cat "$WT_/out/err")"
+# finishing a cut landing runs git over the copy, so the look comes first there too
+gl_new cut; gl_turn "$gl_w"; gl_t="$(wt_git -C "$gl_w" rev-parse 'HEAD^{tree}')"
+for p in from to; do wt_git -C "$gl_w" update-ref "refs/worktree/warcamp-$p" "$gl_t"; done; echo copy > "$(wt_git -C "$gl_w" rev-parse --absolute-git-dir)/warcamp-landing"
+git init -q "$gl_w.soldier/vendor/lib"; gl_out="$(bash "$wt_repo/scripts/soldier-sync.sh" recover "$gl_w" "$gl_w.soldier")"; gl_rc=$?
+[ "$gl_rc" -eq 1 ] && [[ "$gl_out" == *"gitlink vendor/lib"* ]]; wt_t "gitlinks: a cut landing is not finished over a repo at a gitlink" $? "$gl_rc $gl_out"
 
 # R2: the session hook links warcamp-claude beside codex-run and warcamp
 wt_h="$WT_/linkhome"; mkdir -p "$wt_h/.claude/plugins/cache/cstack/cstack/9.9.9/scripts" "$WT_/linkroot/.claude-plugin"
@@ -10156,6 +10325,56 @@ ho_bad_rec() { mkdir "$ho_wh/proj/ann/reflections.jsonl"; }
 ho_msg ho_bad_rec; [ "$(cat "$HO/bin/msg")" = "$ho_plain" ] && [[ "$ho_out" == *"STARTED proj/one"* ]]; ho_t "handout: an unreadable record still starts the piece" $?
 ho_bad_json() { printf '{"run":\n\377\n[1]\n' > "$ho_wh/proj/ann/reflections.jsonl"; }
 ho_msg ho_bad_json; [ "$(cat "$HO/bin/msg")" = "$ho_plain" ] && [[ "$ho_out" == *"STARTED proj/one"* ]]; ho_t "handout: a broken record still starts the piece" $?
+
+# --- [idle-start: queue] handout: a sailor that comes up without tools
+# a sailor that comes up without tools after a hand-out is listed, not lost
+printf '#!/usr/bin/env bash\nexit 0\n' > "$HO/bin/socat"; cp "$HO/bin/socat" "$HO/bin/bwrap"
+cat > "$HO/bin/claude" <<'EOF2'
+#!/usr/bin/env bash
+while IFS= read -r l; do [[ "$l" != *'"type": "user"'* ]] || echo '{"type":"result","subtype":"success","is_error":false,"result":"ok"}'; done
+EOF2
+chmod +x "$HO/bin/socat" "$HO/bin/bwrap" "$HO/bin/claude"
+ho_chat() { # ho_chat DIR TEXT: ann's chat in DIR gets one message
+  ln -sfn "${WCS%/*}/warcamp-claude.sh" "$ho_wh/proj/ann/claude"
+  ho_out="$(jq -nc --arg t "$2" '{type:"user",message:{role:"user",content:[{type:"text",text:$t}]}}' \
+    | (cd "$1" && env HOME="$HO/home" PATH="$HO/bin:$PATH" WARCAMP_HOME="$ho_wh" WARCAMP_C13_SETTINGS="$HO/settings.json" WARCAMP_J5="$HO/bin/j5" \
+      WARCAMP_HANDOUT_LIMITS="1 100 20" "$ho_wh/proj/ann/claude" --output-format=stream-json --input-format=stream-json) 2>&1)"
+  ho_wait; }   # the pass is asked for (.handout.again) before claude gets the message, so this cannot run ahead of it
+ho_idles() { jq -rs 'map(select(.event == "idle")) | length' "$ho_q"; }
+ho_new; ho_add "$(ho_piece one app/one)"; ho_msg1="$(cat "$HO/bin/msg")"; mkdir -p "$HO/box é" "$ho_p/.charles"
+ho_chat "$HO/box é" "hello, no piece here"; [[ "$ho_out" == *'"result"'* ]] && [ "$(ho_idles)" = 0 ]; ho_t "idle start: a chat without the start message records nothing" $?
+ho_chat "$HO/box é" "${ho_msg1/Goal: do one/Goal: do one more}"; [ "$(ho_idles)" = 0 ]; ho_t "idle start: a goal that only starts the same is not the piece" $?
+ho_chat "$HO/box é" "${ho_msg1/cap-1,/cap-2,}"; [ "$(ho_idles)" = 0 ]; ho_t "idle start: another captain's message is not the piece" $?
+cp "$ho_q" "$HO/q"; sed -i 's/"sailor": "ann", "at"/"sailor": "zed", "at"/' "$ho_q"
+ho_chat "$HO/box é" "$ho_msg1"; [ "$(ho_idles)" = 0 ]; ho_t "idle start: another sailor's piece is not this chat's" $?
+cp "$HO/q" "$ho_q"; ho_chat "$HO/box é" "$ho_msg1"; ho_chat "$HO/box é" "$ho_msg1"
+ho_out="$(ho_w next "$ho_p")"; [ "$(ho_idles)" = 1 ] && [[ "$ho_out" == *"waiting: one  failed to start: no linked worktree of proj at $HO/box é"* ]]
+ho_t "idle start: next lists the piece as failed to start, with the reason" $?
+ho_w handout >/dev/null; ho_out="$(ho_w next "$ho_p")"; [[ "$ho_out" == *"waiting: one  failed to start: "* ]] && [ "$(ho_chats)" -eq 1 ]
+ho_t "idle start: it stays listed after later passes, and no second chat is made" $?
+# the same goal queued again: the mark goes to the newest piece that is still wanted
+ho_again() { # ho_again EXTRA-JQ: pieces one and two, same goal and captain, two started last -> ho_out: "one two" marks
+  cp "$HO/q" "$ho_q"; jq -c 'select(.id == "one" and (.event == "piece" or .event == "start")) | .id = "two"' "$HO/q" >> "$ho_q"; [ -z "$1" ] || jq -nc "$1" >> "$ho_q"
+  ho_chat "$HO/box é" "$ho_msg1"; ho_out="$(jq -rs 'map(select(.event == "idle") | .id) | join(" ")' "$ho_q")"; }
+# --- [idle-again: idle-start] idle start: the same goal queued again
+ho_again '{event:"drop",id:"one"}'; [ "$ho_out" = two ]; ho_t "idle start: a dropped piece with the same goal does not take the mark" $?
+ho_again ''; [ "$ho_out" = two ]; ho_t "idle start: of two matching pieces the newest start takes the mark" $?
+ho_again '{event:"drop",id:"two"}'; [ "$ho_out" = one ]; ho_t "idle start: a dropped newer piece leaves the mark to the one still wanted" $?
+# --- [idle-newest: idle-start] idle start: the newest start, and when the mark goes
+ho_again '{event:"start",id:"one",sailor:"ann",branch:"s/ann-one",at:"2099-01-01T00:00:00Z"}'; [ "$ho_out" = one ]; ho_t "idle start: newest means started last, not listed last" $?
+ho_chat "$HO/box é" "$ho_msg1"; ho_again '{event:"idle",id:"two",why:"x"}'; [ "$ho_out" = two ]; ho_t "idle start: a marked newest piece does not pass the mark to an older one" $?
+cp "$HO/q" "$ho_q"; ho_chat "$HO/box é" "$ho_msg1"
+echo '{"event":"start","lane":"implement","run":"i1","soldier":"ann","branch":"s/ann-one","dir":"'"$ho_p"'"}' >> "$ho_p/.charles/dispatches.jsonl"
+ho_w handout >/dev/null; ! grep -q 'failed to start' "$ho_wh/proj/waiting"; ho_t "idle start: once a turn has run on the branch it is no longer listed" $?
+ho_new; ho_add "$(ho_piece one app/one)"; ho_msg1="$(cat "$HO/bin/msg")"; mkdir -p "$HO/box é"; ho_chat "$HO/box é" "$ho_msg1"
+grep -q 'failed to start' "$ho_wh/proj/waiting"; ho_t "idle start: the piece is listed before it is dropped" $?
+ho_out="$(ho_queue "$ho_p" --drop one)"; ! grep -q 'failed to start' "$ho_wh/proj/waiting"; ho_t "idle start: a dropped piece is no longer listed" $?
+jq -nc '({event:"idle",id:"one",why:"old"},{event:"failed",id:"one"},{event:"start",id:"one",sailor:"ann",branch:"b2"})' >> "$ho_q"
+ho_out="$(python3 -I -B -c 'import importlib.util as u, sys; s = u.spec_from_file_location("h", sys.argv[1]); h = u.module_from_spec(s); s.loader.exec_module(h); h.roster.HOME = sys.argv[2]; print(repr(h.pieces("proj")["one"]["idle"]))' "${WCS%/*}/warcamp-handout.py" "$ho_wh")"
+[ "$ho_out" = "''" ]; ho_t "idle start: a new start clears the old mark" $?
+jq -nc '({event:"idle",id:"one",why:"old"},{event:"failed",id:"one"})' >> "$ho_q"
+ho_out="$(python3 -I -B -c 'import importlib.util as u, sys; s = u.spec_from_file_location("h", sys.argv[1]); h = u.module_from_spec(s); s.loader.exec_module(h); h.roster.HOME = sys.argv[2]; print(repr(h.pieces("proj")["one"]["idle"]))' "${WCS%/*}/warcamp-handout.py" "$ho_wh")"
+[ "$ho_out" = "''" ]; ho_t "idle start: a failed start clears the old mark" $?
 
 # --- [handout-start: queue] handout: the first start, a deckhand, a recruit
 # R5, R6: the first start, then a busy sailor gets a deckhand
@@ -11523,7 +11742,8 @@ grep -q 'past\.md' "$in_root/agents/claude-reviewer.md" && grep -qi 'every case'
 grep -q 'shipyard inspector <project>' "$in_root/README.md" && grep -q 'past\.md' "$in_root/README.md" && grep -q '^#   shipyard .*inspector' "$in_root/scripts/warcamp.sh" \
   && [[ "$(bash "$in_root/scripts/warcamp.sh" help 2>&1)" == *'inspector <project>'* ]]; in_t "the README, the header and the usage line name it" $?
 [ "$(grep -c '`warcamp` is the old name' "$in_root/README.md")" -eq 1 ]; in_t "the README says once that warcamp still works" $?
-jq -e '.version == "3.29.0"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.29.0" and .plugins[0].version == "3.29.0"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.29.0" $?
+in_v="$(jq -r .version "$in_root/.claude-plugin/plugin.json")"
+[[ "$in_v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && jq -e --arg v "$in_v" '.metadata.version == $v and .plugins[0].version == $v' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "one version in all three places" $?
 
 # --- [self-test-parts] every test belongs to a listed part ---------------------
 SP="$BOX/sp"; mkdir -p "$SP/scripts"; cp "$0" "$SP/scripts/selftest.sh"

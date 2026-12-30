@@ -761,6 +761,15 @@ is switched off gets nothing. It also runs by itself,
 silently, after a run records a phase or closes and after `shipyard push`. `next` shows what the last pass
 left waiting; `handout --replay` decides every logged pass again and counts the differences.
 
+A soldier works in a linked worktree of its project. An app project over several repos starts the chat in a
+folder without `.git` that holds one worktree per repo; the soldier then works in the one named like its
+project and cannot read or write the others. Such a folder has one chat history: a sailor of a second project
+comes up with no tools while the first one's worktree is there. A repo with submodules is no place to work, except
+a gitlink with no `.gitmodules` over a missing or empty folder (vendored code nothing fetches): the sailor cannot
+write there, and a turn that leaves anything there brings nothing back. Anywhere else it comes up with no tools. When that happens to a
+handed-out piece, `next` lists it as `failed to start` with the reason, until a turn runs on its branch or the
+piece is dropped.
+
 `reflect` runs after a run is merged and closed (without a run: those of the last 24 hours not yet
 reflected on; `next` says when there are any). For each soldier it names the cause of what the first
 review proved, reads about it online with a question that carries no finding, file or name, and
