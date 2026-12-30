@@ -50,6 +50,13 @@ history_owner() { # history_owner -> the other worktree under START that the lin
   done
   return 1
 }
+# C13 looks a thread's history up by the folder it started the chat in; claude files it under the copy's
+# shortcut: claude shortens folder names past 200 characters, and C13 finds no history there
+link_history() { # link_history COPY
+  proj="$HOME/.claude/projects"; from="$proj/${START//[^a-zA-Z0-9]/-}"; to="$proj/${1//[^a-zA-Z0-9]/-}"
+  [ -L "$from" ] || [ ! -e "$from" ] || die "$from is a real folder, not ours: move it away"
+  mkdir -p "$to" && ln -sfn "$to" "$from" || die "cannot link $from"
+}
 # soldier mode: the top of a linked worktree of PROJECT, without submodules (a gitlink over nothing is none)
 MODE=idle; GITDIR=""; COMMON=""; LINKS=(); WHY="no linked worktree of $PROJECT at $CWD"
 if [ -f "$CWD/.git" ] && [ "$(g -C "$CWD" rev-parse --show-toplevel 2>/dev/null)" = "$CWD" ]; then
@@ -71,7 +78,9 @@ if [ -f "$CWD/.git" ] && [ "$(g -C "$CWD" rev-parse --show-toplevel 2>/dev/null)
 fi
 if [ "$MODE" = soldier ] && [ "$START" != "$CWD" ]; then
   mkdir -p "$WH/.threads" && exec 7>"$WH/.threads/history.lock" && flock -w 30 7 || die "cannot lock the history of $START"
-  if other="$(history_owner)"; then MODE=idle; WHY="the chat history of $START belongs to the sailor of $other"; fi
+  if other="$(history_owner)"; then MODE=idle; WHY="the chat history of $START belongs to the sailor of $other"
+  else link_history "$CWD.soldier"; fi
+  exec 7>&-   # held for the claim only: an idle chat or a long first copy would stop every other start
 fi
 [ "$MODE" = soldier ] || CWD="$START"
 
@@ -150,12 +159,7 @@ if [ "$MODE" = soldier ]; then
     id="${r#refs/warcamp/}"; [ -d "$COMMON/worktrees/${id%/*}" ] || g -C "$CWD" update-ref -d "$r"
   done
 
-  # C13 looks a thread's history up by the folder it started the chat in; claude files it under the copy's
-  # shortcut: claude shortens folder names past 200 characters, and C13 finds no history there
-  proj="$HOME/.claude/projects"; from="$proj/${START//[^a-zA-Z0-9]/-}"; to="$proj/${COPY//[^a-zA-Z0-9]/-}"
-  [ -L "$from" ] || [ ! -e "$from" ] || die "$from is a real folder, not ours: move it away"
-  mkdir -p "$to" && ln -sfn "$to" "$from" || die "cannot link $from"
-  exec 7>&-
+  [ "$START" != "$CWD" ] || link_history "$COPY"   # a folder over the worktree was linked when it was claimed
 fi
 
 # claude keeps its proxy sockets in TMPDIR: /tmp is hidden, and a socket path must stay under 108 bytes

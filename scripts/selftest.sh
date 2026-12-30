@@ -8758,6 +8758,16 @@ wt_bo "$wt_box"
 wt_t "several repos: a second project's sailor comes up idle and leaves the first one's history link" $? "$wt_argl $(cat "$WT_/out/err")"
 mv "$wt_in" "$wt_in.sweeping"; wt_bo "$wt_box"; mv "$wt_in.sweeping" "$wt_in"
 [[ "$wt_argl" == *"|--tools||"* ]]; wt_t "several repos: a worktree a sweep has set aside still holds the history link" $? "$wt_argl"
+# the history lock is held to claim the link, not while an idle chat stays open or a first copy is made
+rm -f "$WT_/out/free"
+{ wt_user hi; echo @result; printf '@run flock -n %q true && : > %q\n' "$wt_wh/.threads/history.lock" "$WT_/out/free"; } \
+  | (cd "$wt_box" && env HOME="$WT_/home" PATH="$WT_/bin:$PATH" python3 -I "$WT_/drive.py" "$WT_/out/c13" "$wt_wh/second/bo/claude" --output-format=stream-json --input-format=stream-json 2> "$WT_/out/err")
+[ -e "$WT_/out/free" ]; wt_t "several repos: an idle sailor's open chat holds no history lock" $? "$(cat "$WT_/out/err")"
+rm -f "$WT_/out/held" "$WT_/out/copied" "$(wt_git -C "$wt_in" rev-parse --absolute-git-dir)/warcamp-built"
+# -s: the two tar of the copy run at once and must not take it from each other
+printf '#!/usr/bin/env bash\n: > %q; flock -s -n %q true || : > %q\nexec %q "$@"\n' "$WT_/out/copied" "$wt_wh/.threads/history.lock" "$WT_/out/held" "$(command -v tar)" > "$WT_/bin/tar"; chmod +x "$WT_/bin/tar"
+: | wt_talk "$wt_box"; rm "$WT_/bin/tar"
+[ -e "$WT_/out/copied" ] && [ ! -e "$WT_/out/held" ]; wt_t "several repos: the history lock is free while the copy is made" $? "$(cat "$WT_/out/err")"
 printf '#!/usr/bin/env bash\n[ "$*" != "-w 30 7" ]\n' > "$WT_/bin/flock"; chmod +x "$WT_/bin/flock"
 wt_bad=""; (S="$wt_box"; wt_no history 'cannot lock the history' "${wt_args[@]}"; [ -z "$wt_bad" ]) || wt_bad=lock; rm "$WT_/bin/flock"
 [ -z "$wt_bad" ]; wt_t "several repos: two sailors cannot claim the history link at once" $? "$wt_bad"
@@ -10285,6 +10295,16 @@ ho_out="$(ho_w next "$ho_p")"; [ "$(ho_idles)" = 1 ] && [[ "$ho_out" == *"waitin
 ho_t "idle start: next lists the piece as failed to start, with the reason" $?
 ho_w handout >/dev/null; ho_out="$(ho_w next "$ho_p")"; [[ "$ho_out" == *"waiting: one  failed to start: "* ]] && [ "$(ho_chats)" -eq 1 ]
 ho_t "idle start: it stays listed after later passes, and no second chat is made" $?
+# the same goal queued again: the mark goes to the newest piece that is still wanted
+ho_again() { # ho_again EXTRA-JQ: pieces one and two, same goal and captain, two started last -> ho_out: "one two" marks
+  cp "$HO/q" "$ho_q"; jq -c 'select(.id == "one" and (.event == "piece" or .event == "start")) | .id = "two"' "$HO/q" >> "$ho_q"; [ -z "$1" ] || jq -nc "$1" >> "$ho_q"
+  ho_chat "$HO/box é" "$ho_msg1"; ho_out="$(jq -rs 'map(select(.event == "idle") | .id) | join(" ")' "$ho_q")"; }
+ho_again '{event:"drop",id:"one"}'; [ "$ho_out" = two ]; ho_t "idle start: a dropped piece with the same goal does not take the mark" $?
+ho_again ''; [ "$ho_out" = two ]; ho_t "idle start: of two matching pieces the newest start takes the mark" $?
+ho_again '{event:"drop",id:"two"}'; [ "$ho_out" = one ]; ho_t "idle start: a dropped newer piece leaves the mark to the one still wanted" $?
+ho_again '{event:"start",id:"one",sailor:"ann",branch:"s/ann-one",at:"2099-01-01T00:00:00Z"}'; [ "$ho_out" = one ]; ho_t "idle start: newest means started last, not listed last" $?
+ho_chat "$HO/box é" "$ho_msg1"; ho_again '{event:"idle",id:"two",why:"x"}'; [ "$ho_out" = two ]; ho_t "idle start: a marked newest piece does not pass the mark to an older one" $?
+cp "$HO/q" "$ho_q"; ho_chat "$HO/box é" "$ho_msg1"
 echo '{"event":"start","lane":"implement","run":"i1","soldier":"ann","branch":"s/ann-one","dir":"'"$ho_p"'"}' >> "$ho_p/.charles/dispatches.jsonl"
 ho_w handout >/dev/null; ! grep -q 'failed to start' "$ho_wh/proj/waiting"; ho_t "idle start: once a turn has run on the branch it is no longer listed" $?
 ho_new; ho_add "$(ho_piece one app/one)"; ho_msg1="$(cat "$HO/bin/msg")"; mkdir -p "$HO/box é"; ho_chat "$HO/box é" "$ho_msg1"
@@ -11650,7 +11670,8 @@ grep -q 'past\.md' "$in_root/agents/claude-reviewer.md" && grep -qi 'every case'
 grep -q 'shipyard inspector <project>' "$in_root/README.md" && grep -q 'past\.md' "$in_root/README.md" && grep -q '^#   shipyard .*inspector' "$in_root/scripts/warcamp.sh" \
   && [[ "$(bash "$in_root/scripts/warcamp.sh" help 2>&1)" == *'inspector <project>'* ]]; in_t "the README, the header and the usage line name it" $?
 [ "$(grep -c '`warcamp` is the old name' "$in_root/README.md")" -eq 1 ]; in_t "the README says once that warcamp still works" $?
-jq -e '.version == "3.29.0"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.29.0" and .plugins[0].version == "3.29.0"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.29.0" $?
+in_v="$(jq -r .version "$in_root/.claude-plugin/plugin.json")"
+[[ "$in_v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && jq -e --arg v "$in_v" '.metadata.version == $v and .plugins[0].version == $v' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "one version in all three places" $?
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

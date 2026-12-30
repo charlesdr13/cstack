@@ -245,14 +245,14 @@ def idle(args):
     """A sailor's chat came up without tools: record it on the piece whose start message it just got."""
     text = sys.stdin.buffer.read().decode("utf-8", "replace")
     with locked():
-        for key, p in pieces(args.project).items():
-            start = p["start"] or {}
-            if (not p["idle"] and roster.text(start, "sailor") == args.sailor
-                    and "Goal: %s\n" % p.get("goal") in text and "your captain, %s," % p.get("captain") in text):
-                append(args.project, {"event": "idle", "id": key, "why": args.why})
-                break
-        else:
+        # a goal can be queued again: the message is that of the newest start still wanted
+        mine = [(roster.text(p["start"], "at"), i, key, p) for i, (key, p) in enumerate(pieces(args.project).items())
+                if not p["dropped"] and p["start"] and roster.text(p["start"], "sailor") == args.sailor
+                and "Goal: %s\n" % p.get("goal") in text and "your captain, %s," % p.get("captain") in text]
+        key, p = max(mine, default=(None,) * 4)[2:]
+        if not p or p["idle"]:
             return 0
+        append(args.project, {"event": "idle", "id": key, "why": args.why})
     wake()
     return 0
 
