@@ -227,7 +227,7 @@ def control_request(request):
         kept = {k: request[k] for k in ("subtype", "promptSuggestions", "title") if k in request}
         with open(os.path.join(STATE, "system.md"), errors="replace") as f:
             text = f.read()
-        theirs = request.get("appendSystemPrompt")
+        theirs = None if CFG["lean"] else request.get("appendSystemPrompt")  # C13's own text
         kept["appendSystemPrompt"] = f"{theirs}\n\n{text}" if isinstance(theirs, str) and theirs else text
         hooks = request.get("hooks")
         if isinstance(hooks, dict):

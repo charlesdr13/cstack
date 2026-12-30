@@ -134,9 +134,12 @@ CACHE="$CTMP/c"; mkdir "$CACHE" || die "cannot make $CACHE"
 
 hook="$(printf '%q %q %q' "$BASH" "$SCRIPT_DIR/warcamp-to-commander.sh" "$STATE/commander")"
 hooks="$(jq -nc --arg c "$hook" '{PreToolUse: [{matcher: "mcp__t3-code__j5_send_message", hooks: [{type: "command", command: $c}]}]}')"
-TOOLS=""
+TOOLS=""; LEAN=false
+# a sailor's chat starts small: C13's tool descriptions load on demand and its own text is left out
+[ "$MODE" != soldier ] || [ "${WARCAMP_LEAN:-}" = off ] || LEAN=true
 if [ "$MODE" = soldier ]; then
   TOOLS=Bash,Read,Edit,Write,Grep,Glob
+  [ "$LEAN" = false ] || TOOLS+=,ToolSearch
   box_settings "$WH" "$HOSTS" "$COPY" "$CACHE" "$CWD" "$ROOT" "$CTMP" "$COMMON" \
     | jq --argjson hooks "$hooks" --arg c "$COPY" --arg git "$COMMON" --arg state "$THREADS" '
         ([".git", ".claude", ".mcp.json", ".charles"] | map("\($c)/\(.)")) as $shut
@@ -152,20 +155,25 @@ fi > "$STATE/settings.$$" && mv -f "$STATE/settings.$$" "$STATE/settings.json" |
 
 { box_implementer "$SCRIPT_DIR"
   printf '\n%s\n' "$folder"
-  printf '%s\n' "Of the C13 tools your instructions name, you have only j5_send_message, and only to your captain. delegate_task, t3_thread_launch and the rest are refused."
+  if [ "$LEAN" = true ]; then
+    printf '%s\n' "Of the C13 tools, you have only mcp__t3-code__j5_send_message, and only to your captain. Load it with ToolSearch before you call it, query \"select:mcp__t3-code__j5_send_message\". delegate_task, t3_thread_launch and the rest are refused."
+  else
+    printf '%s\n' "Of the C13 tools your instructions name, you have only j5_send_message, and only to your captain. delegate_task, t3_thread_launch and the rest are refused."
+  fi
   printf '\n'; cat "$SOLDIER/agent.md"
   if [ -f "$SOLDIER/lessons.md" ]; then printf '\n'; cat "$SOLDIER/lessons.md"; fi
 } > "$STATE/system.$$" && mv -f "$STATE/system.$$" "$STATE/system.md" || die "cannot write the soldier's text"
 
 box_env "$CTMP" "$CACHE"
 BOX_ENV+=(CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1)
+[ "$LEAN" = false ] || BOX_ENV+=(ENABLE_TOOL_SEARCH=true)
 for v in CLAUDE_CODE_ENTRYPOINT CLAUDE_AGENT_SDK_VERSION MCP_CONNECTION_NONBLOCKING CLAUDE_CODE_RESUME_INTERRUPTED_TURN CLAUDE_CODE_RESUME_REASON; do
   [ -z "${!v:-}" ] || BOX_ENV+=("$v=${!v}")
 done
 
 CFG="$(jq -nc --arg claude "$CLAUDE" --arg mode "$MODE" --arg wt "$CWD" --arg copy "$COPY" --arg root "$ROOT" --arg state "$STATE" --arg project "$PROJECT_DIR" \
-  --arg tools "$TOOLS" --arg name "$NAME" --arg tmp "$CTMP" --arg dir "$SCRIPT_DIR" \
-  '{claude: $claude, mode: $mode, wt: $wt, copy: $copy, root: $root, state: $state, tools: $tools, name: $name, tmp: $tmp, dir: $dir, project: $project,
+  --arg tools "$TOOLS" --argjson lean "$LEAN" --arg name "$NAME" --arg tmp "$CTMP" --arg dir "$SCRIPT_DIR" \
+  '{claude: $claude, mode: $mode, wt: $wt, copy: $copy, root: $root, state: $state, tools: $tools, lean: $lean, name: $name, tmp: $tmp, dir: $dir, project: $project,
     env: ([$ARGS.positional[] | capture("^(?<key>[^=]+)=(?<value>.*)$"; "m")] | from_entries)}' --args -- "${BOX_ENV[@]}")" \
   || die "cannot build the configuration"
 [ "$MODE" != soldier ] || cd "$COPY" || die "cannot enter $COPY"
