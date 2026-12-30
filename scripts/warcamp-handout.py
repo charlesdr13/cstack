@@ -95,7 +95,7 @@ def pieces(project):
         if not (isinstance(key, str) and ID.fullmatch(key)):
             continue
         if event == "piece" and isinstance(r.get("files"), list):
-            found[key] = dict(r, project=project, dropped=False, start=None, seated=False, failed="", last=None)
+            found[key] = dict(r, project=project, dropped=False, start=None, seated=False, failed="", last=None, idle="")
         elif key in found:
             p = found[key]
             if event == "drop":
@@ -104,6 +104,8 @@ def pieces(project):
                 p.update(start=r, seated=False)
             elif event == "seated":
                 p["seated"] = True
+            elif event == "idle":
+                p["idle"] = str(r.get("why"))
             elif event == "failed":
                 p.update(start=None, last=p["start"], failed=str(r.get("at")))
     return found
@@ -228,9 +230,30 @@ def queue(args):
             roster.replace(os.path.join(base, "path"), (main + "\n").encode(), 0o644)
             append(project, *[dict(p, event="piece", captain="agent:j5:a2a:" + thread) for p in new])
             print("QUEUED %s: %s" % (project, ", ".join(p["id"] for p in new)))
+    wake()
+    return 0
+
+
+def wake():
+    """A pass of its own; this process does not wait for it."""
     open(AGAIN, "a").close()  # before returning, so the request stands even if the process below dies early
     subprocess.Popen([sys.executable, "-I", os.path.realpath(__file__), "handout"], start_new_session=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def idle(args):
+    """A sailor's chat came up without tools: record it on the piece whose start message it just got."""
+    text = sys.stdin.buffer.read().decode("utf-8", "replace")
+    with locked():
+        for key, p in pieces(args.project).items():
+            start = p["start"] or {}
+            if (not p["idle"] and roster.text(start, "sailor") == args.sailor
+                    and "Goal: %s\n" % p.get("goal") in text and "your captain, %s," % p.get("captain") in text):
+                append(args.project, {"event": "idle", "id": key, "why": args.why})
+                break
+        else:
+            return 0
+    wake()
     return 0
 
 
@@ -772,6 +795,13 @@ def one_pass(lock):
         if problem:
             why[key], ended = problem, problem.startswith("start failed")
     for project, found in lists.items():
+        try:
+            worked = log_of(maybe(os.path.join(roster.HOME, project, "path")).strip())[0]
+        except OSError:  # a log that cannot be read hides nothing
+            worked = {}
+        for key, p in pieces(project).items():  # read again: a chat can come up idle during the pass
+            if p["idle"] and not p["dropped"] and roster.text(p["start"] or {}, "branch") not in worked:
+                why[project, key] = "failed to start: " + p["idle"]
         mine = [(key, clean(why[project, key], 300)) for key in found if (project, key) in why]
         roster.replace(os.path.join(roster.HOME, project, "waiting"),
                        "".join("waiting: %s  %s\n" % w for w in mine).encode("utf-8", "replace"), 0o644)
@@ -832,10 +862,15 @@ def main():
     what.add_argument("--drop")
     p = sub.add_parser("handout")
     p.add_argument("--replay", action="store_true")
+    p = sub.add_parser("idle")  # warcamp-filter.py, not a command of `shipyard`
+    for name in ("project", "sailor", "why"):
+        p.add_argument(name)
     args = top.parse_args()
     try:
         if args.cmd == "queue":
             return queue(args)
+        if args.cmd == "idle":
+            return idle(args)
         return replay() if args.replay else handout()
     except Refused as e:
         print("REFUSED: %s" % clean(str(e), 300))

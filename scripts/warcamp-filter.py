@@ -183,6 +183,17 @@ def pin_commander(text):
     write_file("commander", (found.group(1) if found else "") if block else queued_captain())
 
 
+def came_up_idle(text):
+    """A handed-out piece whose chat has no tools is listed by `shipyard next`; handout.py tells whether this is one."""
+    env = dict(os.environ, WARCAMP_HOME=os.path.dirname(CFG["project"]))
+    try:
+        subprocess.run([sys.executable, "-I", os.path.join(CFG["dir"], "warcamp-handout.py"), "idle",
+                        os.path.basename(CFG["project"]), CFG["name"], CFG["why"]],
+                       input=text.encode("utf-8", "replace"), stdout=subprocess.DEVNULL, env=env, cwd="/", timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print("warcamp-filter: cannot record the idle start: %s" % e, file=sys.stderr)
+
+
 def user_line(message):
     """The message to pass on, or None when it must not reach claude."""
     body = message.get("message")
@@ -191,6 +202,7 @@ def user_line(message):
         if isinstance(content, list) else []
     pin_commander(content if isinstance(content, str) else blocks[0]["text"] if blocks else "")
     if not SOLDIER_MODE:
+        came_up_idle("\n".join([content] if isinstance(content, str) else [b["text"] for b in blocks]))
         return message
     # the worktree's path, not a longer one that starts with it
     path = re.compile(re.escape(CFG["wt"]) + r"(?![\w-]|\.\w)")

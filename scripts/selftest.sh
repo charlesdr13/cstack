@@ -8694,6 +8694,62 @@ wt_git -C "$WT_/proj" worktree add -q -b seat5 "$WT_/seat5"; wt_h5="$WT_/home/.c
 wt_bad=""; (S="$WT_/seat5"; wt_no history 'is a real folder' "${wt_args[@]}"; [ -z "$wt_bad" ]) || wt_bad=history
 [ -z "$wt_bad" ] && [ ! -L "$wt_h5" ] && [ "$(cat "$wt_h5/keep")" = mine ]; wt_t "a real history folder for the worktree is refused and left alone" $?
 
+# an app project over several repos: the chat starts in a folder without .git that holds one worktree per repo
+wt_box="$WT_/trees/app/chat é 1"; wt_in="$wt_box/proj"; wt_mc="$wt_in.soldier"; wt_far="$wt_box/second"; mkdir -p "$wt_box"
+wt_git -C "$WT_/proj" worktree add -q -b multi "$wt_in"
+wt_git init -q -b main "$WT_/second"; echo secret > "$WT_/second/s.txt"; wt_git -C "$WT_/second" add -A; wt_git -C "$WT_/second" commit -qm base
+wt_git -C "$WT_/second" worktree add -q -b multi "$wt_far"
+wt_enc() { printf '%s' "$WT_/home/.claude/projects/${1//[^a-zA-Z0-9]/-}"; }
+wt_tools() { : > "$WT_/out/argv"; : | wt_talk "$1"; mapfile -d '' -t wt_argv < "$WT_/out/argv"; printf '%s|' "${wt_argv[@]}" | grep -o -- '|--tools|[^|]*|'; }
+wt_args=(--output-format stream-json --input-format stream-json)
+: > "$WT_/ctl/sync.log"
+{ wt_user "$(wt_spawn cap-1 "edit $wt_in/a.txt and $wt_in, not ${wt_in}-2 or $wt_far/s.txt")"; echo @result; } | wt_talk "$wt_box"
+mapfile -d '' -t wt_argv < "$WT_/out/argv"; wt_argl="$(printf '%s|' "${wt_argv[@]}")"
+[[ "$wt_argl" == *"|--tools|Bash,Read,Edit,Write,Grep,Glob,ToolSearch|"* ]]
+wt_t "several repos: a sailor started in the folder over the worktrees has its tools, not idle" $? "$wt_argl"
+wt_sent() { jq -rs 'map(select(.type == "user"))[0].message.content[0].text' "$WT_/out/stdin"; }
+[ "$(cat "$WT_/out/pwd")" = "$wt_mc" ] && cmp -s "$wt_in/.git" "$wt_mc/.git" && [ ! -e "$wt_box.soldier" ] && [ ! -e "$wt_far.soldier" ] \
+  && [ "$(cat "$WT_/ctl/sync.log")" = "$(printf '%s %s %s\n' recover "$wt_in" "$wt_mc" in "$wt_in" "$wt_mc" out "$wt_in" "$wt_mc")" ] \
+  && [ "$(jq -rs 'map(.dir) | unique | join(",")' "$wt_in/.charles/dispatches.jsonl")" = "$wt_in" ] && [ ! -e "$wt_box/.charles" ]
+wt_t "several repos: the project's worktree is copied, synced and logged" $? "$(cat "$WT_/ctl/sync.log")"
+[[ "$(wt_sent)" == *"edit $wt_mc/a.txt and $wt_mc, not ${wt_in}-2 or $wt_far/s.txt" ]] && [ "$(readlink "$(wt_enc "$wt_box")")" = "$(wt_enc "$wt_mc")" ] && [ ! -e "$(wt_enc "$wt_in")" ]
+wt_t "several repos: paths lead to the copy, and history is linked from the app's folder" $? "$(wt_sent)"
+cp "$WT_/out/settings.json" "$WT_/multi.json"
+jq -e --arg far "$wt_far" --arg git "$WT_/second/.git" --arg main "$WT_/second" --arg box "$wt_box" --arg c "$wt_mc" '
+  def under($d): . == $d or startswith($d + "/");
+  .sandbox.filesystem as $f
+  | all($far, $git, $main; . as $p | any($f.denyRead[]; . as $d | $p | under($d)))
+  and all(($f.allowRead + $f.allowWrite)[]; . as $a | all($far, $git, $main, $box; (under($a) or (. as $p | $a | under($p) and ($a | under($c) | not))) | not))
+  and .permissions.allow == ["Bash", "Read(/\($c)/**)", "Edit(/\($c)/**)"] and (.permissions | has("additionalDirectories") | not)' "$WT_/multi.json" >/dev/null
+wt_t "several repos: the other repo's worktree and git data are neither readable nor writable" $? "$(cat "$WT_/multi.json")"
+printf 'more\n' > "$wt_in/later.txt"; : > "$WT_/ctl/sync.log"
+wt_args=(--output-format stream-json --input-format stream-json --resume S1)
+{ wt_user "again $wt_in/later.txt"; echo @result; } | wt_talk "$wt_box"
+mapfile -d '' -t wt_argv < "$WT_/out/argv"; wt_argl="$(printf '%s|' "${wt_argv[@]}")"
+[[ "$wt_argl" == *"|--resume=S1|"* ]] && [ "$(cat "$WT_/out/pwd")" = "$wt_mc" ] && [ "$(wt_sent)" = "again $wt_mc/later.txt" ] \
+  && [ -L "$(wt_enc "$wt_box")" ] && [ "$(readlink "$(wt_enc "$wt_box")")" = "$(wt_enc "$wt_mc")" ] && grep -q "^in $wt_in " "$WT_/ctl/sync.log"
+wt_t "several repos: a second turn finds its history and its paths" $? "$wt_argl $(cat "$WT_/out/err")"
+wt_args=(--output-format stream-json --input-format stream-json)
+# every check of the one-folder layout still holds for the folder inside
+wt_o="$WT_/trees/app"; wt_bad=""
+wt_idle() { [ "$(wt_tools "$1")" = '|--tools||' ] && [ "$(cat "$WT_/out/pwd")" = "$1" ] && [ ! -e "$2.soldier" ] \
+  && [ -d "$wt_wh/.threads/$(printf %s "rex:$1" | sha256sum | cut -c1-24)" ] || wt_bad="$wt_bad [${1##*/}]"; }   # state under the start folder, as before
+mkdir -p "$wt_o/none" "$wt_o/near" "$wt_o/link" "$wt_o/main" "$wt_o/other" "$wt_o/subs" "$wt_o/copied/proj"
+wt_git -C "$WT_/proj" worktree add -q -b near "$wt_o/near/proj-2"; wt_git -C "$WT_/proj" worktree add -q -b linked "$WT_/linked"; ln -s "$WT_/linked" "$wt_o/link/proj"
+wt_git init -q "$wt_o/main/proj"; wt_git -C "$WT_/second" worktree add -q -b other "$wt_o/other/proj"
+wt_git -C "$WT_/proj" worktree add -q -b subs "$wt_o/subs/proj"; : > "$wt_o/subs/proj/.gitmodules"; cp "$wt_in/.git" "$wt_o/copied/proj/.git"
+wt_idle "$wt_o/none" "$wt_o/none/proj"; wt_idle "$wt_o/near" "$wt_o/near/proj-2"; wt_idle "$wt_o/link" "$WT_/linked"; wt_idle "$wt_o/main" "$wt_o/main/proj"
+wt_idle "$wt_o/other" "$wt_o/other/proj"; wt_idle "$wt_o/subs" "$wt_o/subs/proj"; wt_idle "$wt_o/copied" "$wt_o/copied/proj"
+# a start folder with a .git of its own is judged by itself
+wt_git -C "$WT_/second" worktree add -q -b holder "$wt_o/holder"; wt_git -C "$WT_/proj" worktree add -q -b held "$wt_o/holder/proj"
+wt_idle "$wt_o/holder" "$wt_o/holder/proj"
+[ -z "$wt_bad" ]; wt_t "several repos: anything but a good worktree of the project inside stays idle" $? "$wt_bad"
+[ "$(cat "$wt_wh"/.threads/*/start)" = "$wt_box" ]
+wt_t "several repos: only that layout records a start folder" $?
+wt_git -C "$WT_/proj" worktree remove --force "$wt_in"; : | wt_talk "$S"
+[ ! -e "$wt_mc" ] && [ ! -L "$(wt_enc "$wt_box")" ] && [ -d "$wt_far" ]
+wt_t "several repos: a gone worktree takes its copy and the app folder's history link with it" $? "$(cat "$WT_/out/err")"
+
 # R13: each session's temp folder is held by a lock that claude does not inherit, unlike the worktree's; a start removes the free old ones
 mkdir -p "$WT_/home/.cache/wc.lane" "$WT_/home/.cache/wt.young"; touch -d '1 hour ago' "$WT_/home/.cache/wc.lane"
 wt_args=(--output-format=stream-json --input-format=stream-json)
@@ -10108,6 +10164,36 @@ ho_bad_rec() { mkdir "$ho_wh/proj/ann/reflections.jsonl"; }
 ho_msg ho_bad_rec; [ "$(cat "$HO/bin/msg")" = "$ho_plain" ] && [[ "$ho_out" == *"STARTED proj/one"* ]]; ho_t "handout: an unreadable record still starts the piece" $?
 ho_bad_json() { printf '{"run":\n\377\n[1]\n' > "$ho_wh/proj/ann/reflections.jsonl"; }
 ho_msg ho_bad_json; [ "$(cat "$HO/bin/msg")" = "$ho_plain" ] && [[ "$ho_out" == *"STARTED proj/one"* ]]; ho_t "handout: a broken record still starts the piece" $?
+
+# a sailor that comes up without tools after a hand-out is listed, not lost
+printf '#!/usr/bin/env bash\nexit 0\n' > "$HO/bin/socat"; cp "$HO/bin/socat" "$HO/bin/bwrap"
+cat > "$HO/bin/claude" <<'EOF2'
+#!/usr/bin/env bash
+while IFS= read -r l; do [[ "$l" != *'"type": "user"'* ]] || echo '{"type":"result","subtype":"success","is_error":false,"result":"ok"}'; done
+EOF2
+chmod +x "$HO/bin/socat" "$HO/bin/bwrap" "$HO/bin/claude"
+ho_chat() { # ho_chat DIR TEXT: ann's chat in DIR gets one message
+  ln -sfn "${WCS%/*}/warcamp-claude.sh" "$ho_wh/proj/ann/claude"
+  ho_out="$(jq -nc --arg t "$2" '{type:"user",message:{role:"user",content:[{type:"text",text:$t}]}}' \
+    | (cd "$1" && env HOME="$HO/home" PATH="$HO/bin:$PATH" WARCAMP_HOME="$ho_wh" WARCAMP_C13_SETTINGS="$HO/settings.json" WARCAMP_J5="$HO/bin/j5" \
+      WARCAMP_HANDOUT_LIMITS="1 100 20" "$ho_wh/proj/ann/claude" --output-format=stream-json --input-format=stream-json) 2>&1)"
+  sleep 0.2; ho_wait; }
+ho_idles() { jq -rs 'map(select(.event == "idle")) | length' "$ho_q"; }
+ho_new; ho_add "$(ho_piece one app/one)"; ho_msg1="$(cat "$HO/bin/msg")"; mkdir -p "$HO/box é" "$ho_p/.charles"
+ho_chat "$HO/box é" "hello, no piece here"; [[ "$ho_out" == *'"result"'* ]] && [ "$(ho_idles)" = 0 ]; ho_t "idle start: a chat without the start message records nothing" $?
+ho_chat "$HO/box é" "${ho_msg1/Goal: do one/Goal: do one more}"; [ "$(ho_idles)" = 0 ]; ho_t "idle start: a goal that only starts the same is not the piece" $?
+ho_chat "$HO/box é" "${ho_msg1/cap-1,/cap-2,}"; [ "$(ho_idles)" = 0 ]; ho_t "idle start: another captain's message is not the piece" $?
+cp "$ho_q" "$HO/q"; sed -i 's/"sailor": "ann", "at"/"sailor": "zed", "at"/' "$ho_q"
+ho_chat "$HO/box é" "$ho_msg1"; [ "$(ho_idles)" = 0 ]; ho_t "idle start: another sailor's piece is not this chat's" $?
+cp "$HO/q" "$ho_q"; ho_chat "$HO/box é" "$ho_msg1"; ho_chat "$HO/box é" "$ho_msg1"
+ho_out="$(ho_w next "$ho_p")"; [ "$(ho_idles)" = 1 ] && [[ "$ho_out" == *"waiting: one  failed to start: no linked worktree of proj at $HO/box é"* ]]
+ho_t "idle start: next lists the piece as failed to start, with the reason" $?
+ho_w handout >/dev/null; ho_out="$(ho_w next "$ho_p")"; [[ "$ho_out" == *"waiting: one  failed to start: "* ]] && [ "$(ho_chats)" -eq 1 ]
+ho_t "idle start: it stays listed after later passes, and no second chat is made" $?
+echo '{"event":"start","lane":"implement","run":"i1","soldier":"ann","branch":"s/ann-one","dir":"'"$ho_p"'"}' >> "$ho_p/.charles/dispatches.jsonl"
+ho_w handout >/dev/null; ! grep -q 'failed to start' "$ho_wh/proj/waiting"; ho_t "idle start: once a turn has run on the branch it is no longer listed" $?
+ho_new; ho_add "$(ho_piece one app/one)"; ho_msg1="$(cat "$HO/bin/msg")"; mkdir -p "$HO/box é"; ho_chat "$HO/box é" "$ho_msg1"
+ho_out="$(ho_queue "$ho_p" --drop one)"; ! grep -q 'failed to start' "$ho_wh/proj/waiting"; ho_t "idle start: a dropped piece is no longer listed" $?
 
 # R5, R6: the first start, then a busy sailor gets a deckhand
 ho_new; ho_add "$(ho_piece one app/one '{"brief":"mind the gap"}')"

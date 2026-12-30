@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # warcamp-claude — the program path of a soldier's account in C13 Code. It locks claude in the lane's box and
 # stays between C13 and claude (warcamp-filter.py). Called through a link: ~/.warcamp/<project>/<name>/claude.
-# Started at the top of a linked worktree of <project>, claude works in a copy, <worktree>.soldier, that
-# soldier-sync.sh keeps in step. Anywhere else it has no tools and can only message its commander.
+# Started at the top of a linked worktree of <project>, or in a folder without .git that holds it as <project>,
+# claude works in a copy, <worktree>.soldier, that soldier-sync.sh keeps in step. Anywhere else it has no tools
+# and can only message its commander.
 set -uo pipefail
 
 [ "$#" -ne 1 ] || [ "$1" != --version ] || exec claude --version
@@ -36,19 +37,24 @@ for t in socat bwrap python3; do command -v "$t" >/dev/null 2>&1 || die "$t is n
 HOSTS="$(box_hosts "$WH")"; box_check_hosts "$WH" "$HOSTS"
 CLAUDE="$(command -v claude)" || die "claude is not on PATH"
 
-CWD="$(pwd -P)"
+CWD="$(pwd -P)"; START="$CWD"
+# an app project over several repos starts the chat in a folder without .git that holds one worktree per repo
+[ -e "$CWD/.git" ] || [ -L "$CWD/.git" ] || [ ! -f "$CWD/$PROJECT/.git" ] || CWD="$CWD/$PROJECT"
 # soldier mode: the top of a linked worktree of PROJECT, without submodules
-MODE=idle; GITDIR=""; COMMON=""
+MODE=idle; GITDIR=""; COMMON=""; WHY="no linked worktree of $PROJECT at $CWD"
 if [ -f "$CWD/.git" ] && [ "$(g -C "$CWD" rev-parse --show-toplevel 2>/dev/null)" = "$CWD" ]; then
   GITDIR="$(g -C "$CWD" rev-parse --absolute-git-dir)"; COMMON="$(g -C "$CWD" rev-parse --path-format=absolute --git-common-dir)"
   # the git dir points back at this folder, so a copy of a worktree does not count
   if [ "$GITDIR" != "$COMMON" ] && [ -f "$GITDIR/gitdir" ] \
     && [ "$(cd "$GITDIR" && realpath -m -- "$(cat gitdir)")" = "$CWD/.git" ] \
-    && [ "$(basename -- "$(charles_run_root "$CWD")")" = "$PROJECT" ] \
-    && [ ! -e "$CWD/.gitmodules" ] && ! g -C "$CWD" ls-tree -r HEAD 2>/dev/null | awk '$1 == "160000" { n++ } END { exit !n }'; then
-    MODE=soldier
+    && [ "$(basename -- "$(charles_run_root "$CWD")")" = "$PROJECT" ]; then
+    if [ ! -e "$CWD/.gitmodules" ] && ! g -C "$CWD" ls-tree -r HEAD 2>/dev/null | awk '$1 == "160000" { n++ } END { exit !n }'; then
+      MODE=soldier
+    else WHY="submodules in $CWD"
+    fi
   fi
 fi
+[ "$MODE" = soldier ] || CWD="$START"
 
 # state: out of the sandbox's and the file tools' reach, one folder per worktree
 THREADS="$WH/.threads"
@@ -62,9 +68,10 @@ for s in "$THREADS"/*/; do
   w="$(cat "$s/worktree")"
   # `shipyard sweep` may have set it aside, or put it back between the first two looks
   [ -n "$w" ] && [ ! -e "$w/.git" ] && [ ! -e "$w.sweeping" ] && [ ! -e "$w/.git" ] || continue
+  h="$w"; [ ! -f "$s/start" ] || h="$(cat "$s/start")"   # the folder its history is linked from
   if [ -e "$s/unlanded" ]; then echo "warcamp-claude: kept $w.soldier: its worktree is gone and its work never landed" >&2; continue; fi
   chmod -R u+rwX "$w.soldier" 2>/dev/null; rm -rf -- "$w.soldier" "$s"
-  l="$HOME/.claude/projects/${w//[^a-zA-Z0-9]/-}"; [ ! -L "$l" ] || rm -f -- "$l"
+  l="$HOME/.claude/projects/${h//[^a-zA-Z0-9]/-}"; [ ! -L "$l" ] || rm -f -- "$l"
 done
 
 COPY=""; ROOT=""
@@ -98,6 +105,7 @@ if [ "$MODE" = soldier ]; then
     rm -f -- "$built"
   fi
   printf '%s\n' "$CWD" > "$STATE/worktree"
+  [ "$START" = "$CWD" ] || printf '%s\n' "$START" > "$STATE/start" || die "cannot write $STATE/start"
   why="$(bash "$SCRIPT_DIR/soldier-sync.sh" recover "$CWD" "$COPY" < /dev/null)" || die "${why:-sync recover failed}"
   if [ ! -f "$built" ]; then
     mkdir -p "$COPY" \
@@ -112,9 +120,9 @@ if [ "$MODE" = soldier ]; then
     id="${r#refs/warcamp/}"; [ -d "$COMMON/worktrees/${id%/*}" ] || g -C "$CWD" update-ref -d "$r"
   done
 
-  # C13 looks a thread's history up by the worktree's path; claude files it under the copy's
+  # C13 looks a thread's history up by the folder it started the chat in; claude files it under the copy's
   # shortcut: claude shortens folder names past 200 characters, and C13 finds no history there
-  proj="$HOME/.claude/projects"; from="$proj/${CWD//[^a-zA-Z0-9]/-}"; to="$proj/${COPY//[^a-zA-Z0-9]/-}"
+  proj="$HOME/.claude/projects"; from="$proj/${START//[^a-zA-Z0-9]/-}"; to="$proj/${COPY//[^a-zA-Z0-9]/-}"
   [ -L "$from" ] || [ ! -e "$from" ] || die "$from is a real folder, not ours: move it away"
   mkdir -p "$to" && ln -sfn "$to" "$from" || die "cannot link $from"
 fi
@@ -172,8 +180,8 @@ for v in CLAUDE_CODE_ENTRYPOINT CLAUDE_AGENT_SDK_VERSION MCP_CONNECTION_NONBLOCK
 done
 
 CFG="$(jq -nc --arg claude "$CLAUDE" --arg mode "$MODE" --arg wt "$CWD" --arg copy "$COPY" --arg root "$ROOT" --arg state "$STATE" --arg project "$PROJECT_DIR" \
-  --arg tools "$TOOLS" --argjson lean "$LEAN" --arg name "$NAME" --arg tmp "$CTMP" --arg dir "$SCRIPT_DIR" \
-  '{claude: $claude, mode: $mode, wt: $wt, copy: $copy, root: $root, state: $state, tools: $tools, lean: $lean, name: $name, tmp: $tmp, dir: $dir, project: $project,
+  --arg tools "$TOOLS" --argjson lean "$LEAN" --arg name "$NAME" --arg why "$WHY" --arg tmp "$CTMP" --arg dir "$SCRIPT_DIR" \
+  '{claude: $claude, mode: $mode, wt: $wt, copy: $copy, root: $root, state: $state, tools: $tools, lean: $lean, name: $name, why: $why, tmp: $tmp, dir: $dir, project: $project,
     env: ([$ARGS.positional[] | capture("^(?<key>[^=]+)=(?<value>.*)$"; "m")] | from_entries)}' --args -- "${BOX_ENV[@]}")" \
   || die "cannot build the configuration"
 [ "$MODE" != soldier ] || cd "$COPY" || die "cannot enter $COPY"
