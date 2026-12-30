@@ -9547,6 +9547,7 @@ done
 wn_new keptfail; touch "$W/gh-fail"; wn_next; [ "$(wn_kept)" = 1 ] && [ "$(wn_live)" = 0 ]; wc_t "next: a failed call is not asked again" $?
 wn_new kepthang; touch "$W/head-hang"; wn_next; [ "$(wn_kept)" = 1 ] && [ "$(wn_live)" = 0 ]; wc_t "next: nor one that timed out" $?
 
+# --- [next-unreadable: shipyard-next] shipyard next: outcomes, what cannot be read, waiting pieces
 # the outcome `run-state.sh close` appends to the plan is not uncommitted work; any other edit is
 for wnc in "" "## Outcome"; do
   wn_new "cut$wnc"; wn_start 2026-01-01T00:09:00Z; wn_pr MERGED "$(wc_head)"; [ -z "$wnc" ] || printf '\n%s\n\ndone\n' "$wnc" >> "$W/proj/.charles/runs/r1/RUN.md"
