@@ -37,6 +37,14 @@ You do that for it. Your prompt says which folder and what to find out.
 - Run one heavy build at a time.
 - Wait for your own commands to finish before you report.
 
+## Scratch copies
+
+- Scratch space: one fresh folder per check (`mktemp -d`). Remove it before you report, also after a failure.
+- Remove only the folder you made in this check, never one you found.
+- Captain still needs it as proof: keep it, and report its path, its size (`du -sh`) and that the captain must have it removed.
+- Before a copy over about 100 MB, run `df`. Under 5 GB free: stop and report instead.
+- Where possible, keep one repo copy at a time.
+
 ## Report
 
 At most 20 lines. Each claim carries the command or `path:line` that showed it.
