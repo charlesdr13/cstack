@@ -11,3 +11,7 @@ The owner decided this on 2026-12-30. It replaces the line in `2026-12-29-captai
 Before this goes live, the captain's own start text (kept outside this repo) must look for both endings too.
 
 ## Sign-off
+
+- [x] **R1** review of d36a31d: the lookup line accepts both endings and names one winner; the repo comes from the folder, so another repo's name cannot match.
+- [x] **R2** review of d36a31d: the start command gives the title `"<name>, <repo> captain"`.
+- [x] **R3** review of d36a31d: one file, two lines replaced, no version number.
