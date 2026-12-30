@@ -103,7 +103,10 @@ for s in "$THREADS"/*/; do
   to="$HOME/.claude/projects/${w//[^a-zA-Z0-9]/-}-soldier"
   for h in "$w" "$start"; do
     l="$HOME/.claude/projects/${h//[^a-zA-Z0-9]/-}"
-    [ -z "$h" ] || [ ! -L "$l" ] || [ "$(readlink "$l")" != "$to" ] || rm -f -- "$l"
+    [ -n "$h" ] || continue
+    # another sailor can claim the folder's link between the look and the rm: take the claim's lock, dropped with the subshell
+    ( [ "$h" != "$start" ] || { exec 7>"$THREADS/history.lock" && flock -w 30 7; } || exit
+      [ ! -L "$l" ] || [ "$(readlink "$l")" != "$to" ] || rm -f -- "$l" )
   done
 done
 

@@ -8778,7 +8778,12 @@ wt_git -C "$WT_/proj" worktree remove --force "$wt_in"; wt_bo "$wt_box"
 wt_t "several repos: once the first worktree is gone, the second takes the history link" $? "$wt_argl $(cat "$WT_/out/err")"
 # as `shipyard sweep` leaves links behind: a gone worktree's record, its link now another sailor's
 mkdir "$wt_wh/.threads/swept"; echo "$wt_in" > "$wt_wh/.threads/swept/worktree"; echo "$wt_box" > "$wt_wh/.threads/swept/start"
-: | wt_talk "$S"
+# whoever looks at the app folder's link to remove it holds the lock a claim takes
+rm -f "$WT_/out/held" "$WT_/out/free"
+printf '#!/usr/bin/env bash\n[ "$1" != %q ] || { if flock -n %q true; then : > %q; else : > %q; fi; }\nexec %q "$@"\n' \
+  "$(wt_enc "$wt_box")" "$wt_wh/.threads/history.lock" "$WT_/out/free" "$WT_/out/held" "$(command -v readlink)" > "$WT_/bin/readlink"; chmod +x "$WT_/bin/readlink"
+: | wt_talk "$S"; rm "$WT_/bin/readlink"
+[ -e "$WT_/out/held" ] && [ ! -e "$WT_/out/free" ]; wt_t "several repos: the cleanup checks the app folder's link under the history lock" $? "$(cat "$WT_/out/err")"
 [ ! -e "$wt_wh/.threads/swept" ] && [ ! -e "$wt_mc" ] && [ ! -L "$(wt_enc "$wt_in")" ] && [ -d "$wt_far" ] && [ "$(readlink "$(wt_enc "$wt_box")")" = "$(wt_enc "$wt_far.soldier")" ]
 wt_t "several repos: a gone worktree takes its copy and its own links, not one another sailor now has" $? "$(cat "$WT_/out/err")"
 wt_git -C "$WT_/second" worktree remove --force "$wt_far"; : | wt_talk "$S"
@@ -10313,6 +10318,9 @@ ho_out="$(ho_queue "$ho_p" --drop one)"; ! grep -q 'failed to start' "$ho_wh/pro
 jq -nc '({event:"idle",id:"one",why:"old"},{event:"failed",id:"one"},{event:"start",id:"one",sailor:"ann",branch:"b2"})' >> "$ho_q"
 ho_out="$(python3 -I -B -c 'import importlib.util as u, sys; s = u.spec_from_file_location("h", sys.argv[1]); h = u.module_from_spec(s); s.loader.exec_module(h); h.roster.HOME = sys.argv[2]; print(repr(h.pieces("proj")["one"]["idle"]))' "${WCS%/*}/warcamp-handout.py" "$ho_wh")"
 [ "$ho_out" = "''" ]; ho_t "idle start: a new start clears the old mark" $?
+jq -nc '({event:"idle",id:"one",why:"old"},{event:"failed",id:"one"})' >> "$ho_q"
+ho_out="$(python3 -I -B -c 'import importlib.util as u, sys; s = u.spec_from_file_location("h", sys.argv[1]); h = u.module_from_spec(s); s.loader.exec_module(h); h.roster.HOME = sys.argv[2]; print(repr(h.pieces("proj")["one"]["idle"]))' "${WCS%/*}/warcamp-handout.py" "$ho_wh")"
+[ "$ho_out" = "''" ]; ho_t "idle start: a failed start clears the old mark" $?
 
 # R5, R6: the first start, then a busy sailor gets a deckhand
 ho_new; ho_add "$(ho_piece one app/one '{"brief":"mind the gap"}')"

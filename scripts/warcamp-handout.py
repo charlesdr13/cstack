@@ -107,7 +107,7 @@ def pieces(project):
             elif event == "idle":
                 p["idle"] = str(r.get("why"))
             elif event == "failed":
-                p.update(start=None, last=p["start"], failed=str(r.get("at")))
+                p.update(start=None, last=p["start"], failed=str(r.get("at")), idle="")
     return found
 
 
