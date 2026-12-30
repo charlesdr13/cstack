@@ -282,7 +282,7 @@ check_run() { # R8 second half
   flow="$(sed -n 's/^- flow: //p' "$RUNMD" | head -1)"
   case "$flow" in release|ops) hold "flow is $flow" ;; esac
   why="$(charles_review_passed "$RUNMD" "$DIR" "$RUN")" || hold "$why"
-  # by log position, as `warcamp push` does: the reviewer never saw work a soldier finished after it began
+  # by log position, as `shipyard push` does: the reviewer never saw work a soldier finished after it began
   jq -enR --arg r "$RUN" '[inputs | fromjson? | select(type == "object")] as $E
     | ([$E[] | .event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r] | rindex(true)) as $z
     | $z != null and ($E[$z] as $v | ([$E[] | .event == "start" and .lane == "review" and .run == $v.run] | rindex(true) // $z) as $i

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""warcamp-reflect.py <project> [<run>] | --undo <project>/<soldier>      (run as `warcamp reflect ...`)
+"""warcamp-reflect.py <project> [<run>] | --undo <project>/<soldier>      (run as `shipyard reflect ...`)
 
 Changes at most one line of a soldier's lessons.md, and only when a replay on its own past work shows
 the new line catches more of what the first review proved.
@@ -544,7 +544,7 @@ def pending(project, runs):
 
 
 def count(root):
-    """`warcamp next` asks how many runs of this checkout `reflect` would take."""
+    """`shipyard next` asks how many runs of this checkout `reflect` would take."""
     project = os.path.basename(root.rstrip("/"))
     repo = roster.maybe(os.path.join(roster.HOME, project, "path")).strip() if plain(project) else ""
     if repo and os.path.realpath(repo) == os.path.realpath(root):
@@ -613,12 +613,12 @@ def undo(target):
 def main():
     sys.stdout.reconfigure(errors="replace")
     sys.stderr.reconfigure(errors="replace")
-    top = argparse.ArgumentParser(prog="warcamp reflect")
+    top = argparse.ArgumentParser(prog="shipyard reflect")
     top.add_argument("project", nargs="?")
     top.add_argument("run", nargs="?")
     top.add_argument("--undo", metavar="project/soldier")
     top.add_argument("--pending", help=argparse.SUPPRESS)
-    top.add_argument("--soldier", help=argparse.SUPPRESS)  # `warcamp idle` takes one at a time
+    top.add_argument("--soldier", help=argparse.SUPPRESS)  # `shipyard idle` takes one at a time
     args = top.parse_args()
     if args.pending:
         return count(args.pending)

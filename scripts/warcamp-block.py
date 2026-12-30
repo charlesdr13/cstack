@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """warcamp-block.py                          PreToolUse hook (hooks/captain-block.sh): payload on stdin
-   warcamp-block.py block <project> on|off   (run as `warcamp block ...`)
+   warcamp-block.py block <project> on|off   (run as `shipyard block ...`)
    warcamp-block.py --replay                 judge JSON lines {tool, input, cwd, background} from stdin
    warcamp-block.py --records                exit 0 when C13's chat records can be read
 
@@ -19,10 +19,10 @@ CHECKER = "give it to the Agent tool with cstack:claude-checker"
 WAYS = {
     "wait": "run it in the background (run_in_background)",
     "run": CHECKER, "live": CHECKER, "read": CHECKER,
-    "write": "use `warcamp queue`, or the Write tool for a plan or a /tmp file",
-    "crew": "use `warcamp push` or ship.sh; the block and the vice admiral are Charles's to switch",
+    "write": "use `shipyard queue`, or the Write tool for a plan or a /tmp file",
+    "crew": "use `shipyard push` or ship.sh; the block and the vice admiral are Charles's to switch",
     "agent": "a question goes to cstack:claude-checker (or claude-explorer, claude-reviewer) without `model`; what makes "
-             "or improves something goes to `warcamp queue`",
+             "or improves something goes to `shipyard queue`",
 }
 REFUSED = dict.fromkeys("cargo bun bunx npm npx pnpm yarn node deno tsc vitest pytest go make python python3 perl ruby "
                         "green.sh selftest.sh".split(), "run")
@@ -49,8 +49,10 @@ LONG = {prog: dict.fromkeys(flags.split(), 1) for prog, flags in {
     "gh": "--repo",
 }.items()}
 LONG["jq"].update(dict.fromkeys("--arg --argjson --slurpfile --rawfile --argfile".split(), 2))
-QUIET = {"warcamp", "warcamp.sh", "tlog", "j5", "wiki", "gh"}  # their arguments are text, never looked into
-CSTACK = {n for n in os.listdir(SCRIPTS) if n.endswith(".sh")} - {"green.sh", "selftest.sh"} | {"codex-run", "warcamp"}  # its PATH links
+COMMANDS = {"shipyard", "warcamp"}  # its names on PATH; warcamp is the old one
+GATE = COMMANDS | {"warcamp.sh"}
+QUIET = GATE | {"tlog", "j5", "wiki", "gh"}  # their arguments are text, never looked into
+CSTACK = {n for n in os.listdir(SCRIPTS) if n.endswith(".sh")} - {"green.sh", "selftest.sh"} | {"codex-run"} | COMMANDS  # its PATH links
 AGENTS = {p + a for p in ("", "cstack:") for a in ("claude-checker", "claude-reviewer", "claude-explorer")}
 IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
 MEMORY = re.compile(re.escape(os.path.expanduser("~/.claude/projects/")) + r"[^/]+/memory(/|$)")
@@ -358,15 +360,15 @@ class Judge:
         self.scripts = 0
 
     def refuse(self, rule, part):
-        if not self.reason and (not self.only_block or part.startswith("warcamp")):
+        if not self.reason and (not self.only_block or part.startswith(tuple(GATE))):
             part = " ".join(part.split())
             part = part if len(part) <= 80 else part[:40] + "..." + part[-37:]  # keep the verb and the target
             self.reason = "captain block: `%s` refused: %s" % (part, WAYS[rule])
 
     def removes(self, args):
-        """`warcamp sweep`, also inside `idle pass`, deletes folders: refused only while the block is on."""
+        """`shipyard sweep`, also inside `idle pass`, deletes folders: refused only while the block is on."""
         if not self.only_block and (args[:1] == ["sweep"] and "--dry-run" not in args or args[:2] == ["idle", "pass"]):
-            self.refuse("crew", "warcamp " + " ".join(args))
+            self.refuse("crew", "shipyard " + " ".join(args))
 
     def text(self, script):
         self.scripts += 1
@@ -461,12 +463,12 @@ class Judge:
                 self.text(args[flags])
             elif flags < len(args):
                 script = os.path.basename(args[flags])
-                if script in ("warcamp.sh", "warcamp"):
+                if script in GATE:
                     self.removes(args[flags + 1:])
                 if script not in CSTACK:
                     self.refuse("run", shown)
-                elif script in ("warcamp.sh", "warcamp") and args[flags + 1:flags + 2] in (["block"], ["vice"]):
-                    self.refuse("crew", "warcamp " + " ".join(args[flags + 1:]))
+                elif script in GATE and args[flags + 1:flags + 2] in (["block"], ["vice"]):
+                    self.refuse("crew", "shipyard " + " ".join(args[flags + 1:]))
             elif has(args, "s") or any(op.startswith("<") for op, _ in redirs):
                 self.refuse("run", shown + " (a script on stdin)")
         if prog not in QUIET and prog not in CSTACK and script not in CSTACK:
@@ -482,9 +484,9 @@ class Judge:
             self.refuse(REFUSED[prog], shown)
         if prog == "lg" and args[:1] == ["run"]:
             self.refuse("live", shown)
-        if prog in ("warcamp", "warcamp.sh") and args[:1] in (["block"], ["vice"]):
-            self.refuse("crew", "warcamp " + " ".join(args))
-        if prog in ("warcamp", "warcamp.sh"):
+        if prog in GATE and args[:1] in (["block"], ["vice"]):
+            self.refuse("crew", "shipyard " + " ".join(args))
+        if prog in GATE:
             self.removes(args)
         if gh[:2] in (["pr", "merge"], ["pr", "create"]):
             self.refuse("crew", shown)
@@ -596,7 +598,7 @@ def switch(project, state, name="captain-block"):
     spec.loader.exec_module(roster)
     folder = os.path.join(HOME, project)
     if project.startswith(".") or "/" in project or not read(os.path.join(folder, "path")):
-        print("warcamp: unknown project %s" % project, file=sys.stderr)
+        print("shipyard: unknown project %s" % project, file=sys.stderr)
         return 2
     roster.replace(os.path.join(folder, name), (state + "\n").encode(), 0o644)
     print("%s: %s %s" % (project, name.replace("-", " "), state))
@@ -625,7 +627,7 @@ def main(argv):
         return 0
     if len(argv) == 3 and argv[0] == "block" and argv[2] in ("on", "off"):
         return switch(argv[1], argv[2])
-    print("usage: warcamp block <project> on|off", file=sys.stderr)
+    print("usage: shipyard block <project> on|off", file=sys.stderr)
     return 2
 
 

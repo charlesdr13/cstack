@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""warcamp-sweep.py [--dry-run]                                        (run as `warcamp sweep`)
+"""warcamp-sweep.py [--dry-run]                                        (run as `shipyard sweep`)
 
 Removes the worktree and the `.soldier` copy of a sailor's job that is merged, closed, idle and holds nothing
 unsaved. Branches stay. Whatever cannot be proved or read keeps the pair.
@@ -590,7 +590,7 @@ def sweep(project, repo, folder, branch, head, others, have, dry):
 
 def main(argv):
     if argv not in ([], ["--dry-run"]):
-        print("usage: warcamp sweep [--dry-run]", file=sys.stderr)
+        print("usage: shipyard sweep [--dry-run]", file=sys.stderr)
         return 2
     sys.stdout.reconfigure(errors="replace")
     dry, seen = bool(argv), set()

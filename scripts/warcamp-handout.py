@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""warcamp-handout.py queue <repo dir> (--file F | --drop ID) | handout [--replay]   (run as `warcamp ...`)
+"""warcamp-handout.py queue <repo dir> (--file F | --drop ID) | handout [--replay]   (run as `shipyard ...`)
 
 The captain lists pieces of work once; a pass starts each one the moment it can run, on its sailor or a
 new recruit. A sailor is what the code calls a soldier, the captain what it calls the commander.
@@ -34,7 +34,7 @@ ID = re.compile(r"[a-z][a-z0-9-]{0,39}")
 KEYS = {"id", "goal", "files", "prove", "brief", "after", "sailor", "field", "heavy", "aim"}
 SMALL = re.compile(r"small( *: *\S.*)?", re.I)
 HEADER = re.compile(r"^(\(detached \w+\)|\S+)  (\S+)  (.+?)  \(review rounds: [^)]*\)$")
-# states of `warcamp next` in which a piece waits for the captain
+# states of `shipyard next` in which a piece waits for the captain
 CAPTAIN = re.compile(r"uncommitted work|never reviewed|soldier work after|.* changed after the last review|cannot tell what the "
                      r"last review|a finished review is not recorded|reviewed and not pushed|soldier stopped")
 CALLED = "(only what people call you on screen; work and write as usual)"
@@ -322,7 +322,7 @@ def log_of(repo):
 
 
 def next_lines(repo):
-    """[(branch, sailors, state)] from `warcamp next`, or None when it cannot list them all."""
+    """[(branch, sailors, state)] from `shipyard next`, or None when it cannot list them all."""
     try:
         done = run(["bash", os.path.join(_here, "warcamp-next.sh"), repo], 90)
     except (OSError, subprocess.TimeoutExpired):
@@ -333,7 +333,7 @@ def next_lines(repo):
 
 
 def worktrees(repo):
-    """branch as `warcamp next` names it -> folder"""
+    """branch as `shipyard next` names it -> folder"""
     found = {}
     for block in (roster.git(repo, "worktree", "list", "--porcelain") or "").split("\n\n"):
         row = dict(line.partition(" ")[::2] for line in block.split("\n"))
@@ -372,7 +372,7 @@ def project_state(project, listed, busy, names, off):
         return state
     lines = next_lines(repo)
     if lines is None:
-        state["blocked"] = "warcamp next cannot list pieces"
+        state["blocked"] = "shipyard next cannot list pieces"
         return state
     landed = roster.merges(repo)[0]
     worked, pushed = log_of(repo)
@@ -483,7 +483,7 @@ def snapshot(lists):
         taken.update(roster.folders(os.path.join(roster.HOME, project)))
     busy, turns, at_work = {}, set(), 0
     for path in sorted(glob.glob(os.path.join(glob.escape(roster.HOME), ".threads", "*", "turn"))):
-        # one a crash left behind: its worktree is gone, or it is older than `warcamp next` calls working
+        # one a crash left behind: its worktree is gone, or it is older than `shipyard next` calls working
         if not os.path.isdir(maybe(os.path.join(os.path.dirname(path), "worktree")).strip()) or age(path) > 7200:
             continue
         at_work += 1
@@ -823,7 +823,7 @@ def replay():
 
 def main():
     sys.stdout.reconfigure(errors="replace")
-    top = argparse.ArgumentParser(prog="warcamp")
+    top = argparse.ArgumentParser(prog="shipyard")
     sub = top.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("queue")
     p.add_argument("repo")

@@ -571,20 +571,20 @@ needing an eye becomes a `BLOCKED-HUMAN` item rather than a guess.
 - **`SessionStart` `link-dispatcher.sh`** links `codex-run` onto PATH and
   auto-abandons runs idle for `CHARLES_STALE_DAYS` (default 7).
 - **`SessionStart` (`compact`) `captain-start.sh`** shows a Code13 commander's chat its open asks and the
-  `warcamp next` job list again after its memory was compacted. Reads only.
+  `shipyard next` job list again after its memory was compacted. Reads only.
 - **`Stop` `warn-open-runs.sh`** warns about `FAILED` items in a run touched in
   the last 24 hours. Only `FAILED`: the others already resurface via `tasks-axi`.
 - **engine=claude lane hooks** (`claude-lane-dispatch.sh`, `claude-review-box.sh`,
   `claude-lane-receipt.sh`) dispatch a `claude-*` subagent through `codex-run`,
   confine the reviewer to its box, and log the receipts.
 - **`PreToolUse` `captain-block.sh`** refuses hands-on work in a Code13 commander's
-  own chat, only for a project switched on with `warcamp block`.
+  own chat, only for a project switched on with `shipyard block`.
 - **`PreToolUse` `vice-admiral.sh`** judges a commander's new question to Charles before he sees it
-  (prompt: `rules/vice-admiral.md`, one Opus call), only for a project switched on with `warcamp vice`.
+  (prompt: `rules/vice-admiral.md`, one Opus call), only for a project switched on with `shipyard vice`.
   His things reach him as a short card with the question's ``` blocks under it; a question with nothing
   of his is refused, with how to undo each step the commander then takes. A "go" is not Charles's yes.
   When it fails or times out, the question goes as written.
-  Once `warcamp vice --brainstorm <dir>` recorded the folder with your notes, a second call beside it
+  Once `shipyard vice --brainstorm <dir>` recorded the folder with your notes, a second call beside it
   (`rules/vice-admiral-notes.md`, read only, in that folder's `wiki`, one try of 45 s) looks for facts and
   earlier decisions. A note counts only when its quote is on the page it names. It refuses the question once,
   with the notes, so the commander checks them; asked again, it goes on as above. A note is never your yes,
@@ -665,14 +665,16 @@ The small transition table in `scripts/flow.json` drives the expected-next hints
 `scripts/runs-sweep.sh [root...]` is the standing read-only hygiene sweep across
 opted-in repos, so run it when `doctor` warns about open runs.
 
-## Soldiers and `warcamp push`
+## Soldiers and `shipyard push`
+
+The command is `shipyard`; `warcamp` is the old name and still works.
 
 A soldier is a named, persistent implementer: `codex-run --lane implement --soldier <name>` runs the
 slice headless on claude in a sandboxed clone that has no way to reach GitHub. What leaves the
 machine goes through one command, run by you (the orchestrator):
 
 ```bash
-warcamp push <dir> --title "<title>" --body-file <file>
+shipyard push <dir> --title "<title>" --body-file <file>
 ```
 
 It refuses (one reason line, exit 1) unless an open run's last review graded this folder and branch, finished,
@@ -684,7 +686,7 @@ off and no force, and opens the PR (or keeps the open one). Every try is logged 
 A new repo has no default branch to review against, so its first commit goes up with:
 
 ```bash
-warcamp push <dir> --first [--false-alarm <fingerprint>]...
+shipyard push <dir> --first [--false-alarm <fingerprint>]...
 ```
 
 No review and no PR. It uploads HEAD as the default branch of an empty, private GitHub repo (no `--title` or
@@ -697,11 +699,11 @@ alarm is cleared by its exact fingerprint: `--false-alarm <fingerprint>` (repeat
 `.gitleaksignore`. A `--false-alarm` the scan does not report is refused, a finding in a commit message cannot
 be cleared, and what was cleared is printed and logged. Later pushes go through the review as above.
 
-A ship can have one lasting inspector (`warcamp inspector <project> "<name>"`, 1 to 60 printable
+A ship can have one lasting inspector (`shipyard inspector <project> "<name>"`, 1 to 60 printable
 characters, one per ship). It never builds and has no account or rank. When the folder under claude review
 belongs to such a ship (a linked worktree counts), the review box also holds `past.md`: the newest 12
 different `wrong` lines from the reflections of all the ship's sailors. The prompt says `charles-inspector:
-<name>`, the review's `start` and `end` events carry the name, and `warcamp show` prints it. `show --json`
+<name>`, the review's `start` and `end` events carry the name, and `shipyard show` prints it. `show --json`
 also lists, per project, the reviews running (started at most 2 hours ago, not ended). Any failure to find
 the name or the lines gives a normal review without them.
 
@@ -712,29 +714,29 @@ if they cannot be read, the piece starts without them.
 A commander (a thread that runs soldiers) uses these too:
 
 ```bash
-warcamp queue <repo dir> --file F          # put pieces of work on the project's list (- is stdin)
-warcamp queue <repo dir> --drop <id>       # take a piece off
-warcamp handout [--replay]                 # start every listed piece that can run now
-warcamp ship <name> <repo dir>...          # make those repos one ship, under one captain
-warcamp inspector <project> ["<name>"|off] # name the ship's inspector; bare: who it is
-warcamp next [<dir>]   # every open piece of the project and the next command for each
-warcamp rules          # rules/commander.md of this install, under its version and hash, then the project's page
-warcamp rules vice     # rules/vice-chat.md, for the vice admiral's own chat; no page
-warcamp page <project> [--file F]          # print or replace what the project does and why
-warcamp golive ...     # put merged code live (warcamp-golive.sh)
-warcamp reflect <project> [<run>]          # learn from what the first review proved
-warcamp reflect --undo <project>/<soldier> # put the last replaced line back
-warcamp idle [on|off|pass]                 # while nothing works: hand out what waits and reflect; bare: how it stands
-warcamp sweep [--dry-run]                  # remove the worktree and .soldier copy of merged, closed, saved jobs; branches stay
-warcamp block <project> on|off             # stop its commander doing the work itself (off until switched on)
-warcamp vice <project> [on|off]            # check its questions to Charles; bare: on or off, and the newest 20
-warcamp vice <project> undo <id>           # reverse every "go" of one call: tells the commander to put it back
-warcamp vice <project> test                # judge the reversed calls again; exit 1 if one still gets a "go"
-warcamp vice --brainstorm [<dir>]          # record the folder with your notes (it has a wiki/); bare: print it
+shipyard queue <repo dir> --file F          # put pieces of work on the project's list (- is stdin)
+shipyard queue <repo dir> --drop <id>       # take a piece off
+shipyard handout [--replay]                 # start every listed piece that can run now
+shipyard ship <name> <repo dir>...          # make those repos one ship, under one captain
+shipyard inspector <project> ["<name>"|off] # name the ship's inspector; bare: who it is
+shipyard next [<dir>]   # every open piece of the project and the next command for each
+shipyard rules          # rules/commander.md of this install, under its version and hash, then the project's page
+shipyard rules vice     # rules/vice-chat.md, for the vice admiral's own chat; no page
+shipyard page <project> [--file F]          # print or replace what the project does and why
+shipyard golive ...     # put merged code live (warcamp-golive.sh)
+shipyard reflect <project> [<run>]          # learn from what the first review proved
+shipyard reflect --undo <project>/<soldier> # put the last replaced line back
+shipyard idle [on|off|pass]                 # while nothing works: hand out what waits and reflect; bare: how it stands
+shipyard sweep [--dry-run]                  # remove the worktree and .soldier copy of merged, closed, saved jobs; branches stay
+shipyard block <project> on|off             # stop its commander doing the work itself (off until switched on)
+shipyard vice <project> [on|off]            # check its questions to Charles; bare: on or off, and the newest 20
+shipyard vice <project> undo <id>           # reverse every "go" of one call: tells the commander to put it back
+shipyard vice <project> test                # judge the reversed calls again; exit 1 if one still gets a "go"
+shipyard vice --brainstorm [<dir>]          # record the folder with your notes (it has a wiki/); bare: print it
 ```
 
 The page is at most 800 words in `~/.warcamp/<project>/page.md`, for a commander that starts fresh. `--file`
-refuses a longer one and a line shaped like a secret, and keeps every version in `page.jsonl`. `warcamp rules`
+refuses a longer one and a line shaped like a secret, and keeps every version in `page.jsonl`. `shipyard rules`
 prints it when run in the project's folder or one of its git worktrees.
 
 `queue` takes a JSON list of pieces (`id`, `goal`, `aim`, `files`, `prove`, `sailor` or `field`, and optional
@@ -756,7 +758,7 @@ most 40 paths); its `Field:` and `Name:` stay, and the commands that prove a pie
 One without `lessons.md` starts with a copy from the soldier of that area, else from the highest-ranked
 one that has it. A soldier whose C13 account
 is switched off gets nothing. It also runs by itself,
-silently, after a run records a phase or closes and after `warcamp push`. `next` shows what the last pass
+silently, after a run records a phase or closes and after `shipyard push`. `next` shows what the last pass
 left waiting; `handout --replay` decides every logged pass again and counts the differences.
 
 `reflect` runs after a run is merged and closed (without a run: those of the last 24 hours not yet
@@ -820,27 +822,27 @@ a service whose socket lives elsewhere is reachable.
 ## Start a ship
 
 A ship is one captain over one or several repos. A vice admiral's chat, in the folder with your notes
-(it starts by running `warcamp rules vice`), can do these steps for you.
+(it starts by running `shipyard rules vice`), can do these steps for you.
 
-1. `warcamp ship <name> <repo dir>...` (the name is `[a-z][a-z0-9-]*`, at most 64 characters). Name every repo of the ship: one left
+1. `shipyard ship <name> <repo dir>...` (the name is `[a-z][a-z0-9-]*`, at most 64 characters). Name every repo of the ship: one left
    out leaves it, and with no repo dirs all do. It works for one repo too.
 2. Start the captain's chat in one of those repos, with its first mission.
-3. For each project: `warcamp page <project> --file F`, `warcamp block <project> on` and
-   `warcamp vice <project> on`. The block and the vice admiral follow the project the captain's chat sits in,
+3. For each project: `shipyard page <project> --file F`, `shipyard block <project> on` and
+   `shipyard vice <project> on`. The block and the vice admiral follow the project the captain's chat sits in,
    so there they cover what the captain does in the other repos too.
 4. Recruit nobody by hand: the hand-out script recruits lasting sailors when pieces are queued.
 
-In a ship's repo, `warcamp rules` ends with the other repos and their commands, `warcamp next` (no folder)
-lists their pieces too, and `warcamp show <name>` shows all its projects. Sailors, worktrees, the review log,
+In a ship's repo, `shipyard rules` ends with the other repos and their commands, `shipyard next` (no folder)
+lists their pieces too, and `shipyard show <name>` shows all its projects. Sailors, worktrees, the review log,
 the page, the list of pieces and the limit on pieces waiting for the captain stay per repo, and `after` does
 not reach across repos.
 
 ## Recruiting, records, points and ranks
 
 ```bash
-warcamp recruit <repo dir> <name> --agent-file F [--rank R]
-warcamp show [<project>] [--json]
-warcamp rank <project>/<soldier> <deckhand|sailor|bosun|"second mate"|"first mate"> --reason "<text>"
+shipyard recruit <repo dir> <name> --agent-file F [--rank R]
+shipyard show [<project>] [--json]
+shipyard rank <project>/<soldier> <deckhand|sailor|bosun|"second mate"|"first mate"> --reason "<text>"
 ```
 
 `recruit` makes the soldier folder (`agent.md`, `rank`, the `claude` link), writes the project's `path`
@@ -877,7 +879,7 @@ A soldier can also be a crew member in C13 Code, locked like the lane. It needs 
 To add one (here soldier `rex` of the repo `~/code/myrepo`):
 
 ```bash
-warcamp recruit ~/code/myrepo rex --agent-file rex.agent.md   # --rank defaults to rookie
+shipyard recruit ~/code/myrepo rex --agent-file rex.agent.md   # --rank defaults to rookie
 ```
 
 Then start the soldier's thread in C13 on the `soldier-rex` account and its own worktree (C13's `worktree`

@@ -35,14 +35,14 @@ target_ok() {
 
 ver="$(jq -r '.version' "$root/.claude-plugin/plugin.json" 2>/dev/null)" || ver=""
 bin="$HOME/.local/bin"
-for tool in codex-run warcamp warcamp-claude; do
-  target=""
+for tool in codex-run warcamp shipyard warcamp-claude; do
+  script="${tool/shipyard/warcamp}" target=""
   if [ -n "$ver" ]; then
-    cache="$HOME/.claude/plugins/cache/cstack/cstack/$ver/scripts/$tool.sh"
+    cache="$HOME/.claude/plugins/cache/cstack/cstack/$ver/scripts/$script.sh"
     target_ok "$cache" && target="$cache"
   fi
-  if [ -z "$target" ] && target_ok "$root/scripts/$tool.sh"; then
-    target="$root/scripts/$tool.sh"
+  if [ -z "$target" ] && target_ok "$root/scripts/$script.sh"; then
+    target="$root/scripts/$script.sh"
   fi
   # an older cache has no warcamp scripts; a missing codex-run still ends the hook, as before
   [ -n "$target" ] || { [ "$tool" = codex-run ] && exit 0; continue; }

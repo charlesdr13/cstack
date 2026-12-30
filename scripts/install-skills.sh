@@ -31,8 +31,10 @@ done
 # Put the dispatcher on PATH so the skills work without ${CLAUDE_PLUGIN_ROOT}.
 ln -sf "$REPO/scripts/codex-run.sh" "$BIN/codex-run"
 echo "installed dispatcher: $BIN/codex-run -> $REPO/scripts/codex-run.sh"
-ln -sf "$REPO/scripts/warcamp.sh" "$BIN/warcamp"
-echo "installed push gate: $BIN/warcamp -> $REPO/scripts/warcamp.sh"
+for name in shipyard warcamp; do
+  ln -sf "$REPO/scripts/warcamp.sh" "$BIN/$name"
+  echo "installed push gate: $BIN/$name -> $REPO/scripts/warcamp.sh"
+done
 
 case ":$PATH:" in
   *":$BIN:"*) ;;

@@ -1799,6 +1799,12 @@ else
   echo "  FAIL  session hook did not use the installed cache copy"; fail=$((fail+1))
 fi
 
+if [ ! -L "$HOME/.local/bin/shipyard" ] && [ ! -L "$HOME/.local/bin/warcamp" ]; then
+  echo "  PASS  an install without warcamp.sh gets neither name"; pass=$((pass+1))
+else
+  echo "  FAIL  an install without warcamp.sh must get neither name"; fail=$((fail+1))
+fi
+
 second="$(cd "$BOX" && CLAUDE_PLUGIN_ROOT="$DISPATCH_ROOT" bash "$LINK" 2>&1)"
 if [ -z "$second" ]; then
   echo "  PASS  hook is idempotent on reinstall"; pass=$((pass+1))
@@ -2798,6 +2804,7 @@ ln -s "$DRIFT_CACHE/scripts/codex-run.sh" "$DD/bin/codex-run"
 # Shadow the installed warcamp, or doctor fails the fixture on any machine that has the plugin.
 cp "$DD/repo/scripts/codex-run.sh" "$DRIFT_CACHE/scripts/warcamp.sh"
 ln -s "$DRIFT_CACHE/scripts/warcamp.sh" "$DD/bin/warcamp"
+ln -s "$DRIFT_CACHE/scripts/warcamp.sh" "$DD/bin/shipyard"
 for tool in codex treehouse tasks-axi; do
   printf '#!/usr/bin/env bash\nexit 0\n' > "$DD/bin/$tool"
   chmod +x "$DD/bin/$tool"
@@ -2846,6 +2853,20 @@ if [ "$doctor_target_open_rc" -ne 0 ] \
 else
   echo "  FAIL  dispatcher-target drift must remain FAIL while a run is open (rc=$doctor_target_open_rc)"; fail=$((fail+1))
 fi
+
+# PATH holds only the fixture and the system, so the machine's own links cannot answer
+dd_is() { # dd_is PATTERN LABEL
+  if grep -q "$1" <<<"$(cd "$DD/repo" && HOME="$DD/home" PATH="$DD/bin:/usr/bin:/bin" CHARLES_RELEASING=0 bash scripts/doctor.sh 2>&1)"
+  then echo "  PASS  doctor: $2"; pass=$((pass+1)); else echo "  FAIL  doctor: $2"; fail=$((fail+1)); fi
+}
+for dd_n in shipyard warcamp; do
+  dd_is "^  OK.*$dd_n -> installed vfixture" "$dd_n right version"
+  ln -sfn "$DD/repo/scripts/codex-run.sh" "$DD/bin/$dd_n"
+  dd_is "^  FAIL.*$dd_n points at .*not vfixture" "$dd_n wrong version"
+  rm "$DD/bin/$dd_n"
+  dd_is "^  WARN.*$dd_n not on PATH" "$dd_n missing"
+  ln -s "$DRIFT_CACHE/scripts/warcamp.sh" "$DD/bin/$dd_n"
+done
 
 # --- simplicity ladder --------------------------------------------------------
 # codex cannot load Claude Code skills, so ponytail's constraint has to travel in
@@ -3290,11 +3311,16 @@ cb_t() { # cb_t NAME RC
   if [ "$2" -eq 0 ]; then echo "  PASS  captain block: $1"; pass=$((pass+1))
   else echo "  FAIL  captain block: $1"; echo "        ${cb_out:-}"; fail=$((fail+1)); fi
 }
-cb_silent() { cb_out="$(cb_hook "${@:2}")" && [ -z "$cb_out" ]; cb_t "$1" $?; }
+cb_old() { sed -E 's/(^|[^A-Za-z0-9_.-])shipyard([^A-Za-z0-9_.-]|$)/\1warcamp\2/g' <<<"$1"; }  # the command's old name
+cb_silent() { # cb_silent NAME THREAD TOOL INPUT_JSON [AGENT_ID [DB]]
+  cb_out="$(cb_hook "${@:2}")" && [ -z "$cb_out" ]; cb_t "$1" $?
+  local old; old="$(cb_old "$4")"; [ "$old" = "$4" ] || cb_silent "$(cb_old "$1") (old name)" "$2" "$3" "$old" "${@:5}"
+}
 cb_deny() { # cb_deny NAME WAY THREAD TOOL INPUT_JSON
   cb_out="$(cb_hook "${@:3}")"
   jq -e --arg w "$2" '.hookSpecificOutput | .hookEventName == "PreToolUse" and .permissionDecision == "deny"
     and (.permissionDecisionReason | contains($w) and (contains("\n") | not))' <<<"$cb_out" >/dev/null 2>&1; cb_t "$1" $?
+  local old; old="$(cb_old "$5")"; [ "$old" = "$5" ] || cb_deny "$(cb_old "$1") (old name)" "$2" "$3" "$4" "$old"
 }
 cb_cmd() { jq -nc --arg c "$1" '{command:$c}'; }
 cb_no() { cb_deny "refused: $2" "$1" cap Bash "$(cb_cmd "$2")"; }
@@ -3303,11 +3329,11 @@ cb_yes() {
   cb_silent "passes: $1" cap Bash "$(cb_cmd "$1")"
   cb_deny "judged to its end: $1" '`sleep 1` refused' cap Bash "$(cb_cmd "$1"$'\nsleep 1')"
 }
-CB_BG="background"; CB_CHECK="cstack:claude-checker"; CB_Q="warcamp queue"; CB_PUSH="warcamp push"
+CB_BG="background"; CB_CHECK="cstack:claude-checker"; CB_Q="shipyard queue"; CB_PUSH="shipyard push"
 
 cb_silent "never switched on" cap Bash "$(cb_cmd 'sleep 1')"
-cb_deny "warcamp block is refused while never switched on" "$CB_PUSH" cap Bash "$(cb_cmd 'warcamp block proj off')"
-cb_out="$(cb_w block proj on)" && [ "$(cat "$CBH/proj/captain-block")" = on ]; cb_t "warcamp block on" $?
+cb_deny "shipyard block is refused while never switched on" "$CB_PUSH" cap Bash "$(cb_cmd 'shipyard block proj off')"
+cb_out="$(cb_w block proj on)" && [ "$(cat "$CBH/proj/captain-block")" = on ]; cb_t "shipyard block on" $?
 cb_out="$(cb_w show)" && grep -q '^proj .*captain block on' <<<"$cb_out"; cb_t "show prints it when on" $?
 cb_out="$(cb_w block nope on 2>&1)"; [ $? -ne 0 ] && [ ! -e "$CBH/nope" ]; cb_t "unknown project cannot be switched" $?
 cb_deny "switched on, a captain's sleep is refused" "$CB_BG" cap Bash "$(cb_cmd 'sleep 1')"
@@ -3342,8 +3368,8 @@ cb_no "$CB_CHECK" 'systemd-run --user --scope -p MemoryMax=8G cargo build'
 cb_no "$CB_CHECK" 'echo "at `pytest -q`"'
 cb_yes 'bash ~/.local/bin/codex-run --help'
 cb_yes 'bash "$S/run-state.sh" phase /tmp/x review "bun test; sleep 3"'
-cb_yes 'S="$(dirname "$(readlink -f "$(command -v warcamp)")")"; bash $S/ship.sh /tmp/x 4 --commander "$(node -v)"'
-cb_yes 'warcamp golive /tmp/x --deploy "cd front && wrangler deploy"; tlog done x --note "$(cargo test)"'
+cb_yes 'S="$(dirname "$(readlink -f "$(command -v shipyard)")")"; bash $S/ship.sh /tmp/x 4 --commander "$(node -v)"'
+cb_yes 'shipyard golive /tmp/x --deploy "cd front && wrangler deploy"; tlog done x --note "$(cargo test)"'
 cb_yes $'cat > /tmp/plan.md <<\'E\'\nsleep 3; cargo test\n$(node -v)\nE\necho done'
 # nothing can follow what cannot be parsed
 cb_silent "passes: an unclosed quote" cap Bash "$(cb_cmd 'echo "unclosed; cargo test')"
@@ -3439,7 +3465,7 @@ cb_no 'pr merge`' 'gh -R an-owner-with-a-long-name/a-repository-with-a-very-long
 cb_no "$CB_PUSH" 'gh pr --repo o/r merge 4'
 cb_no "$CB_PUSH" 'gh pr --repo o/r create --fill'
 cb_no "$CB_BG" 'gh run --repo o/r watch 1'
-cb_yes 'git commit -qm "git push later"; gh pr view 4; warcamp push /tmp/x --title T --body-file /tmp/b'
+cb_yes 'git commit -qm "git push later"; gh pr view 4; shipyard push /tmp/x --title T --body-file /tmp/b'
 
 # R3: the other tools
 cb_path() { jq -nc --arg k "$1" --arg v "$2" '{($k):$v}'; }
@@ -3480,7 +3506,11 @@ cb_out="$(printf '%s\n' '{"tool":"Bash","input":"sleep 2","cwd":"/tmp","backgrou
   && [[ "$cb_out" == "refuse"$'\t'*"$CB_BG"*$'\n'"pass" ]]; cb_t "--replay needs no database" $?
 cb_out="$(cd "$CB" && WARCAMP_C13_DB="$CB/db" bash "$cb_root/scripts/doctor.sh")"; grep -q 'OK .*chat records' <<<"$cb_out"; cb_t "doctor: records readable" $?
 cb_out="$(cd "$CB" && WARCAMP_C13_DB="$CB/no-db" bash "$cb_root/scripts/doctor.sh")"; grep -q 'WARN .*chat records' <<<"$cb_out"; cb_t "doctor: records unreadable" $?
-cb_w block proj off >/dev/null; cb_silent "switched off again" cap Bash "$(cb_cmd 'sleep 1')"
+cb_w block proj off >/dev/null
+for c in 'bash ~/.local/bin/shipyard block proj off' '~/.local/bin/shipyard vice proj off' 'bash -e /x/shipyard block proj off'; do
+  cb_no "$CB_PUSH" "$c"
+done
+cb_silent "switched off again" cap Bash "$(cb_cmd 'sleep 1')"
 cb_out="$(cb_w show)" && ! grep -q 'captain block' <<<"$cb_out"; cb_t "show is quiet when off" $?
 
 # --- captain start (cs_): jobs and open asks after a compaction --------------------------------------
@@ -3555,24 +3585,24 @@ cs_has "owed-2-$(printf 'y%.0s' $(seq 200)) agent:bo long id"; cs_t "a long ask 
 cs_has "piece-one  ada" && cs_has "next: " && [[ "${cs_out%%piece-one*}" == *owed-1* ]]; cs_t "then the job list" $?
 cs_out="$(cs_hook idle)"; cs_has "No open asks." && ! cs_has "do not ask again" && cs_has "piece-one"; cs_t "none open" $?
 cs_out="$(cs_hook cap "$CS/old-db")"; cs_has "open asks could not be read" && cs_has "piece-one"; cs_t "no table: said, and the jobs still come" $?
-cs_out="$(cs_hook broken)"; cs_has 'run `warcamp next`' && cs_has "No open asks." && ! cs_has "cannot list"; cs_t "a failing job list" $?
-printf '#!/usr/bin/env bash\nexec sleep 31.4159\n' > "$CS/bin/gh"
+cs_out="$(cs_hook broken)"; cs_has 'run `shipyard next`' && cs_has "No open asks." && ! cs_has "cannot list"; cs_t "a failing job list" $?
+printf '#!/usr/bin/env bash\nexec sleep 31.%s\n' "$$" > "$CS/bin/gh"  # own number: another self-test may run beside this one
 cs_t0=$SECONDS; cs_out="$(WARCAMP_NEXT_TIMEOUT=3 cs_hook cap)"
-cs_has 'run `warcamp next`' && cs_has owed-1 && [ $((SECONDS - cs_t0)) -le 10 ]; cs_t "a slow job list: said, and the asks are shown" $?
-sleep 0.5; ! pgrep -f '^sleep 31[.]4159' >/dev/null; cs_t "a slow job list leaves no process" $?
-printf '#!/usr/bin/env bash\nexec sleep 31.5926\n' > "$CS/bin/gh"
+cs_has 'run `shipyard next`' && cs_has owed-1 && [ $((SECONDS - cs_t0)) -le 10 ]; cs_t "a slow job list: said, and the asks are shown" $?
+sleep 0.5; ! pgrep -f "^sleep 31[.]$$\$" >/dev/null; cs_t "a slow job list leaves no process" $?
+printf '#!/usr/bin/env bash\nexec sleep 32.%s\n' "$$" > "$CS/bin/gh"
 T3CODE_THREAD_ID=cap WARCAMP_HOME="$CSH" WARCAMP_C13_DB="$CS/db" PATH="$CS/bin:$PATH" \
   python3 -I "$cs_root/scripts/warcamp-start.py" <<<'{"source":"compact"}' >/dev/null 2>&1 & cs_pid=$!
-for i in $(seq 100); do pgrep -f '^sleep 31[.]5926' >/dev/null && break; sleep 0.1; done
-pgrep -f '^sleep 31[.]5926' >/dev/null; cs_started=$?
+for i in $(seq 100); do pgrep -f "^sleep 32[.]$$\$" >/dev/null && break; sleep 0.1; done
+pgrep -f "^sleep 32[.]$$\$" >/dev/null; cs_started=$?
 kill "$cs_pid"; wait "$cs_pid" 2>/dev/null; sleep 0.5
-[ "$cs_started" -eq 0 ] && ! pgrep -f '^sleep 31[.]5926' >/dev/null; cs_t "a stopped hook leaves no process" $?
+[ "$cs_started" -eq 0 ] && ! pgrep -f "^sleep 32[.]$$\$" >/dev/null; cs_t "a stopped hook leaves no process" $?
 printf '#!/usr/bin/env bash\necho "[]"\n' > "$CS/bin/gh"
-cs_out="$(WARCAMP_NEXT_TIMEOUT=soon cs_hook cap)"; cs_has 'run `warcamp next`' && cs_has owed-1; cs_t "an error in the job list: said, and the asks are shown" $?
+cs_out="$(WARCAMP_NEXT_TIMEOUT=soon cs_hook cap)"; cs_has 'run `shipyard next`' && cs_has owed-1; cs_t "an error in the job list: said, and the asks are shown" $?
 for i in $(seq 400); do echo "waiting: job number $i of a long list"; done > "$CSH/repo/waiting"
 cs_out="$(cs_hook cap; printf .)"; cs_out="${cs_out%.}"
 [ "${#cs_out}" -lt 9000 ] && [ "${#cs_out}" -gt 8900 ]; cs_t "the whole output stays under 9,000 characters" $?
-[[ "$cs_out" =~ "of a long list"$'\n'[^$'\n']*'run `warcamp next` for the rest'[^$'\n']*$'\n'$ ]]; cs_t "cut at a line end, then: run warcamp next" $?
+[[ "$cs_out" =~ "of a long list"$'\n'[^$'\n']*'run `shipyard next` for the rest'[^$'\n']*$'\n'$ ]]; cs_t "cut at a line end, then: run shipyard next" $?
 cs_out="$(cs_hook busy; printf .)"; cs_out="${cs_out%.}"
 [ "${#cs_out}" -lt 9000 ] && cs_has "do not ask again" && cs_has "you still owe" && cs_has "and 4 more" && cs_has "waiting: job number 1 "
 cs_t "20 asks with long ids: both groups and jobs, still under 9,000 characters" $?
@@ -4204,12 +4234,21 @@ else
   echo "  FAIL  release.sh must succeed when omp refresh creates the cache dir (rc=$rs_ok_rc)"; fail=$((fail+1))
 fi
 rs_bad=""
-for rs_t in codex-run warcamp warcamp-claude; do
+for rs_t in codex-run warcamp shipyard warcamp-claude; do
   grep -qE "for tool in .*\b$rs_t\b" "$REPO_ROOT/hooks/link-dispatcher.sh" && grep -qE "for tool in .*\b$rs_t\b" "$REPO_ROOT/scripts/release.sh" \
-    && [ "$(readlink "$RS_HOME/.local/bin/$rs_t")" = "$RS_HOME/.claude/plugins/cache/cstack/cstack/$RS_VERSION/scripts/$rs_t.sh" ] || rs_bad="$rs_bad $rs_t"
+    && [ "$(readlink "$RS_HOME/.local/bin/$rs_t")" = "$RS_HOME/.claude/plugins/cache/cstack/cstack/$RS_VERSION/scripts/${rs_t/shipyard/warcamp}.sh" ] || rs_bad="$rs_bad $rs_t"
 done
 if [ -z "$rs_bad" ]; then echo "  PASS  release.sh relinks every command the session hook links"; pass=$((pass+1))
 else echo "  FAIL  release.sh did not relink:$rs_bad"; fail=$((fail+1)); fi
+
+IS_HOME="$BOX/install-home"; mkdir -p "$IS_HOME"
+HOME="$IS_HOME" bash "$REPO_ROOT/scripts/install-skills.sh" >/dev/null 2>&1
+if [ "$(readlink "$IS_HOME/.local/bin/shipyard")" = "$REPO_ROOT/scripts/warcamp.sh" ] \
+  && [ "$(readlink "$IS_HOME/.local/bin/warcamp")" = "$REPO_ROOT/scripts/warcamp.sh" ]; then
+  echo "  PASS  install-skills.sh links shipyard and warcamp"; pass=$((pass+1))
+else
+  echo "  FAIL  install-skills.sh must link shipyard and warcamp"; fail=$((fail+1))
+fi
 
 # Execute the documented /engine command so its scope rules stay reviewable.
 ln -s "$RUN_SH" "$CL/bin/codex-run"
@@ -8699,8 +8738,14 @@ for f in codex-run warcamp warcamp-claude; do cp "$WT_/bin/socat" "$wt_h/.claude
 (cd "$WT_" && env HOME="$wt_h" CLAUDE_PLUGIN_ROOT="$WT_/linkroot" bash "$wt_repo/hooks/link-dispatcher.sh" >/dev/null 2>&1)
 [ "$(readlink "$wt_h/.local/bin/warcamp-claude")" = "$wt_h/.claude/plugins/cache/cstack/cstack/9.9.9/scripts/warcamp-claude.sh" ]
 wt_t "the session hook links warcamp-claude" $?
+wt_w="$wt_h/.claude/plugins/cache/cstack/cstack/9.9.9/scripts/warcamp.sh"
+[ "$(readlink "$wt_h/.local/bin/shipyard")" = "$wt_w" ] && [ "$(readlink "$wt_h/.local/bin/warcamp")" = "$wt_w" ]
+wt_t "the session hook links shipyard and warcamp to warcamp.sh" $?
+ln -sfn /nonexistent "$wt_h/.local/bin/shipyard"
+(cd "$WT_" && env HOME="$wt_h" CLAUDE_PLUGIN_ROOT="$WT_/linkroot" bash "$wt_repo/hooks/link-dispatcher.sh" >/dev/null 2>&1)
+[ "$(readlink "$wt_h/.local/bin/shipyard")" = "$wt_w" ]; wt_t "the session hook brings a stale shipyard link up to date" $?
 
-# --- warcamp push (R7-R10): stub gh, a local bare remote, no network --------------------------
+# --- shipyard push (R7-R10): stub gh, a local bare remote, no network --------------------------
 WCS="$(cd "$(dirname "$0")/.." && pwd)/scripts/warcamp.sh"
 WC="$BOX/wc"; mkdir -p "$WC/bin"
 cat > "$WC/bin/gh" <<'EOF2'
@@ -8915,7 +8960,7 @@ wc_new deadelsewhere sergeant; wc_commit src/api.txt
 wc_new timedout sergeant; wc_commit src/api.txt; wc_add start implement im2 r1 '{soldier:"rex"}'; wc_add end implement im2 r1 '{soldier:"rex",rc:124}'; wc_push
 [ "$wc_rc" -eq 0 ]; wc_t "a soldier lane that timed out changed nothing and does not block the push" $?
 
-# warcamp push --first (wf_): the first upload. github.com/o/r is a local bare repo by the global git config.
+# shipyard push --first (wf_): the first upload. github.com/o/r is a local bare repo by the global git config.
 WF_GL="$(command -v gitleaks || true)"
 mkdir -p "$WC/nogl"; (IFS=:; for d in $PATH; do ln -s "$d"/* "$WC/nogl/" 2>/dev/null; done); rm -f "$WC/nogl/gitleaks"
 cat > "$WC/fake-gitleaks" <<'EOF2'
@@ -9019,8 +9064,8 @@ wc_t "first: ...no commit, no file, only HEAD's sha sent" $?
 # the captain block lets through every command of the "New repo:" rule
 wf_cmds="$(grep '^New repo:' "$(dirname "$WCS")/../rules/commander.md" | grep -o '`[^`]*`' | tr -d '`' \
   | sed "s/<owner>/o/g; s/<name>/r/g; s/<dir>/\/tmp\/wt/g; s/<fingerprint>/$(printf 'a%.0s' {1..40}):k.txt:rule:1/g")"
-wc_out="$({ printf '%s\n' "$wf_cmds"; echo 'git commit -m first'; echo 'git push origin main'; } | jq -Rc '{tool:"Bash",input:{command:.},cwd:"/tmp",background:false}' | python3 -I "$(dirname "$WCS")/warcamp-block.py" --replay 2>&1)"; wc_rc=$?
-{ [ "$wc_rc" -eq 0 ] && grep -q -- '^warcamp push .*--first --false-alarm ' <<<"$wf_cmds" && [[ "$(tail -1 <<<"$wc_out")" == refuse* ]] && [ "$(sed '$d' <<<"$wc_out" | sort -u)" = pass ]; }
+wc_out="$({ printf '%s\n' "$wf_cmds"; cb_old "$wf_cmds"; echo 'git commit -m first'; echo 'git push origin main'; } | jq -Rc '{tool:"Bash",input:{command:.},cwd:"/tmp",background:false}' | python3 -I "$(dirname "$WCS")/warcamp-block.py" --replay 2>&1)"; wc_rc=$?
+{ [ "$wc_rc" -eq 0 ] && grep -q -- '^shipyard push .*--first --false-alarm ' <<<"$wf_cmds" && [[ "$(tail -1 <<<"$wc_out")" == refuse* ]] && [ "$(sed '$d' <<<"$wc_out" | sort -u)" = pass ]; }
 wc_t "first: the captain block lets each command of the New repo rule through, and not a plain git push" $?
 
 if [ -n "$WF_GL" ]; then
@@ -9058,7 +9103,7 @@ wc_new mission sergeant; bash "$MS" "$W/proj" --run r1 >/dev/null 2>&1
 { [ "$(jq -r .soldier "$W/proj/.charles/runs/r1/mission.json")" = rex ]; }; wc_t "mission.json names the soldier" $?
 { [ "$(mm_json .soldier "$mm_id")" = '"plain"' ]; }; wc_t "mission.json says plain for a run without soldiers" $?
 
-# --- warcamp rules, golive, next (wn_, R8-R10): stub gh, no network ------------------------------
+# --- shipyard rules, golive, next (wn_, R8-R10): stub gh, no network ------------------------------
 WN_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cat > "$WC/gh-next" <<'EOF2'
 #!/usr/bin/env bash
@@ -9108,12 +9153,13 @@ wn_ver="$(jq -r .version "$WN_ROOT/.claude-plugin/plugin.json")"; wn_sha="$(sha2
 wc_out="$(bash "$WCS" rules 2>&1)"; wc_rc=$?
 { [ "$wc_rc" -eq 0 ] && [ "$(head -n 1 <<<"$wc_out")" = "Rules $wn_ver $wn_sha" ] && [ "$(tail -n +2 <<<"$wc_out")" = "$(cat "$WN_ROOT/rules/commander.md")" ]; }
 wc_t "rules prints this install's commander rules under their version and hash" $?
-# captain block R2: nothing the rules or `warcamp next` tell a captain to run is refused.
+# captain block R2: nothing the rules or `shipyard next` tell a captain to run is refused.
 # Judged in a made-up checkout and in the foreground; only these are meant for the background.
 cb_passes() { # LABEL, one command per line on stdin
-  wc_out="$(sed 's/<[^<>]*>/word/g' | jq -Rc --arg d "$CBR" '{tool:"Bash",input:{command:.},cwd:$d,
+  local cmds; cmds="$(cat)"
+  wc_out="$(printf '%s\n' "$cmds" "$(cb_old "$cmds")" | sed 's/<[^<>]*>/word/g' | jq -Rc --arg d "$CBR" '{tool:"Bash",input:{command:.},cwd:$d,
       background:test("^(gh pr checks .*--watch|gh run watch|sleep$)")}' | python3 -I "$WN_ROOT/scripts/warcamp-block.py" --replay 2>&1)"; wc_rc=$?
-  [ "$wc_rc" -eq 0 ] && [ -n "$wc_out" ] && ! grep -qv '^pass' <<<"$wc_out"; wc_t "$1" $?
+  [ "$wc_rc" -eq 0 ] && [ -n "$cmds" ] && ! grep -qv '^pass' <<<"$wc_out"; wc_t "$1" $?
 }
 [ "$(wc -w < "$WN_ROOT/rules/commander.md")" -le 1647 ]; wc_t "the commander rules are at most 1647 words" $?
 wc_out="$(cat "$WN_ROOT/rules/commander.md" "$WN_ROOT/agents/claude-checker.md")" && ! grep -qi soldier <<<"$wc_out" && grep -qxF "Say captain and sailor; commands keep the old names." <<<"$wc_out"; wc_t "the captain's rules and the checker say sailor" $?
@@ -9159,7 +9205,7 @@ wn_third() { local i; for i in 2 3; do wc_add start review "rv$i" r1; wc_add end
 wn_new third; wn_third; wn_has "from the third round, stop patching" "findings open  (review rounds: 3)" "stop patching and change the approach"
 [[ "$wc_out" != *"send every proven finding"* ]]; wc_t "next: round three does not send findings again" $?
 
-wn_new unpushed; wn_has "reviewed and not pushed" "reviewed and not pushed" "warcamp push $W/wt --title"
+wn_new unpushed; wn_has "reviewed and not pushed" "reviewed and not pushed" "shipyard push $W/wt --title"
 wn_new pending; wn_pr OPEN "$(wc_head)" "[$(wn_check build IN_PROGRESS)]"
 wn_has "checks running: ship.sh right away, so a hold shows now" "pull request #7 open, checks running" "scripts/ship.sh $W/proj 7 --run r1 --commander \"" "\" --timeout 5400"
 [[ "$wc_out" != *"gh pr checks"* ]]; wc_t "next: running checks are left to ship.sh" $?
@@ -9185,7 +9231,7 @@ wn_new green; wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED SUCCESS)]"
 wn_has "passed: the ship command" "pull request #7 open, checks passed" "scripts/ship.sh $W/proj 7 --run r1 --commander \""
 wn_new behind; wn_pr OPEN "$(sl_git -C "$W/wt" rev-parse HEAD~1)"; wn_has "an open PR without the last commit is not pushed" "reviewed and not pushed" "#7"
 wn_new merged; wn_pr MERGED "$(wc_head)"
-wn_has "merged with the run open: go live, then close" "merged (#7), run still open" "warcamp golive $W/proj --deploy" "CHARLES_RUN=r1 bash" "run-state.sh close $W/wt"
+wn_has "merged with the run open: go live, then close" "merged (#7), run still open" "shipyard golive $W/proj --deploy" "CHARLES_RUN=r1 bash" "run-state.sh close $W/wt"
 printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; wn_next
 [ "$wc_rc" -eq 0 ] && [ "$wc_out" = "Rules $wn_ver $wn_sha"$'\n'"no open pieces" ]; wc_t "next: merged and closed is no piece" $?
 
@@ -9284,13 +9330,13 @@ chmod 600 "$W/proj/.charles/dispatches.jsonl"
 
 # R8: what the last hand-out pass left waiting, cleaned, after the pieces
 wn_new waiting; printf 'waiting: a  rex is busy\nnot this\nwaiting: b  \033[31mred\n' > "$W/wh/proj/waiting"
-wn_w=$'\nwaiting: a  rex is busy\nwaiting: b  [31mred\nnext: warcamp handout'
+wn_w=$'\nwaiting: a  rex is busy\nwaiting: b  [31mred\nnext: shipyard handout'
 wn_snap_w() { find "$W/wh" -type f -printf '%p %T@ %s\n' | sort; }
 wn_before="$(wn_snap_w)"; wn_has "waiting pieces follow the pieces" "reviewed and not pushed" "$wn_w"
 [[ "$wc_out" != *"not this"* ]] && [ "$(wn_snap_w)" = "$wn_before" ]; wc_t "next: only waiting lines, and the list is left alone" $?
 wn_pr MERGED "$(wc_head)"; printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"
 wn_has "with no open piece it says both" "no open pieces$wn_w"
-: > "$W/wh/proj/waiting"; wn_next; [[ "$wc_out" != *"warcamp handout"* ]]; wc_t "next: an empty waiting file adds nothing" $?
+: > "$W/wh/proj/waiting"; wn_next; [[ "$wc_out" != *"shipyard handout"* ]]; wc_t "next: an empty waiting file adds nothing" $?
 
 # the main checkout, a subfolder and no argument see the same, and nothing is written
 wn_new where; sl_git -C "$W/proj" worktree add -q -b idle "$W/idle"
@@ -9302,7 +9348,7 @@ wc_out="$(cd "$W/wt/src" && env PATH="$W/bin:$PATH" bash "$WCS" next 2>&1)"; wc_
 wn_next "$BOX/plain"; [ "$wc_rc" -eq 1 ] && [[ "$wc_out" == *"not a git repository"* ]]; wc_t "next: outside a repo says so" $?
 grep -q '^pr view 7 --json statusCheckRollup$' "$WC/gh-all" && grep -q '^api .*/pulls?head=' "$WC/gh-all" && ! grep -qE -- '^pr list|--search|--json[ =]([a-zA-Z,]*,)?commits(,|$| )' "$WC/gh-all"; wc_t "next: no call is pr list, asks for commits or searches" $?
 # the prose in front of each command goes, so the command itself is judged
-cb_passes "captain block passes every command warcamp next printed" < <(sed 's/^next: //; s/.*own tests: //; s/\(check it\|record\|then\): /; /g' "$WC/next-lines" | sort -u)
+cb_passes "captain block passes every command shipyard next printed" < <(sed 's/^next: //; s/.*own tests: //; s/\(check it\|record\|then\): /; /g' "$WC/next-lines" | sort -u)
 
 # --- hand-out triggers (ho_): a stub warcamp-handout.py that records how it was started -----------
 HO="$BOX/ho"; mkdir -p "$HO/repo"; cp -r "$WN_ROOT/scripts" "$HO/scripts"
@@ -9340,7 +9386,7 @@ rm "$W/gh-fail"; wc_push
 ho_ran 1 && [ "$wc_rc" -eq 0 ] && [[ "$wc_out" == "PUSHED "* ]] && [ "$(wc -l <<<"$wc_out")" -eq 1 ]; ho_t "a push that pushed starts one" $? "$wc_out"
 WCS="$ho_wcs"
 
-# --- warcamp show, rank, recruit (wr_): temp WARCAMP_HOME and C13 settings, no network -------------
+# --- shipyard show, rank, recruit (wr_): temp WARCAMP_HOME and C13 settings, no network -------------
 WR_="$BOX/wr_"; wr_wh="$WR_/wh"; wr_set="$WR_/settings.json"; wr_p="$WR_/proj"; mkdir -p "$WR_" "$wr_p"
 wr_w() { env HOME="$WR_/home" WARCAMP_HOME="$wr_wh" WARCAMP_C13_SETTINGS="$wr_set" bash "$WCS" "$@" 2>&1; }
 wr_t() { if [ "$2" -eq 0 ]; then echo "  PASS  $1"; pass=$((pass+1)); else echo "  FAIL  $1: ${wr_out:-}"; fail=$((fail+1)); fi; }
@@ -9544,7 +9590,7 @@ wr_agent new '- `docs/**`'; wr_out="$(wr_w recruit "$wr_p" new --agent-file "$WR
 wr_put zeta-2; wr_agent six '- `nothing-six/**`'; wr_out="$(wr_w recruit "$wr_p" six --agent-file "$WR_/six.md")"; [[ "$wr_out" == *"five"* ]]
 wr_t "a numbered name with no sailor before the number counts" $?
 
-# --- warcamp reflect (rf_): temp WARCAMP_HOME, a fake claude, no network ------------------------------
+# --- shipyard reflect (rf_): temp WARCAMP_HOME, a fake claude, no network ------------------------------
 RF="$BOX/rf_"; rf_wh="$RF/wh"; rf_p="$RF/zzrepo"; rf_h="$RF/home"; mkdir -p "$RF/bin" "$rf_p" "$rf_h" "$rf_wh/zzproj/quill"
 # the fake finds its script in HOME: reflect passes almost nothing else of the environment
 cat > "$RF/bin/claude" <<'EOF2'
@@ -9799,7 +9845,7 @@ rm -rf "$rf_p"/.charles/runs/m??; cp "$RF/log" "$rf_p/.charles/dispatches.jsonl"
 rf_next() { rf_out="$(rf_env timeout 90 bash "$WCS" next "$rf_p" 2>"$RF/err")"; rf_rc=$?; }
 rf_next; rf_plain="$rf_out"; [ "$rf_rc" -eq 0 ] && [[ "$rf_plain" != *reflect* ]]; rf_t "next: no project, no reflect line" $?
 cp -a "$rf_wh/zzproj" "$rf_wh/zzrepo"; rm -f "$rf_wh/zzrepo/quill/reflections.jsonl"
-rf_next; [ "$rf_rc" -eq 0 ] && [ "$rf_out" = "$rf_plain"$'\n'"reflect: 2 shipped, not reflected on yet"$'\n'"next: warcamp reflect zzrepo" ]
+rf_next; [ "$rf_rc" -eq 0 ] && [ "$rf_out" = "$rf_plain"$'\n'"reflect: 2 shipped, not reflected on yet"$'\n'"next: shipyard reflect zzrepo" ]
 rf_t "next: says what shipped and was not reflected on, after the pieces" $?
 rf_jr r2 done > "$rf_wh/zzrepo/quill/reflections.jsonl"; rf_jr rclean done >> "$rf_wh/zzrepo/quill/reflections.jsonl"
 rf_next; [ "$rf_rc" -eq 0 ] && [ "$rf_out" = "$rf_plain" ]; rf_t "next: nothing left, no reflect line" $?
@@ -9809,7 +9855,7 @@ rm -r "$rf_wh/zzrepo/quill/reflections.jsonl"; sl_git init -q -b main "$RF/other
 rf_out="$(rf_env timeout 90 bash "$WCS" next "$RF/other/zzrepo" 2>"$RF/err")"; rf_rc=$?; [ "$rf_rc" -eq 0 ] && [[ "$rf_out" != *reflect* ]]; rf_t "next: a same-named project of another folder is not counted" $?
 rm -rf "$rf_wh/zzrepo"
 
-# --- warcamp idle (id_): the rf_ repo and fake claude, temp HOME and C13 records, fake j5 and systemctl --
+# --- shipyard idle (id_): the rf_ repo and fake claude, temp HOME and C13 records, fake j5 and systemctl --
 ID="$BOX/id_"; id_wh="$ID/wh"; rf_h="$ID/home"; id_db="$ID/db"; id_log="$id_wh/idle.jsonl"; id_proj="$rf_h/.claude/projects"
 id_q="$id_wh/zzproj/quill"; mkdir -p "$ID/bin" "$rf_h/.local/bin"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$ID/bin/j5"
@@ -9949,7 +9995,7 @@ id_t "idle off, twice: stopped, disabled and removed" $?
 : > "$ID/bin/broken"; id_w on; [ "$rf_rc" -eq 1 ] && [[ "$rf_out" == "FAILED: systemctl --user daemon-reload: no bus" ]]; id_t "idle: a failed systemctl says so" $?
 rm "$ID/bin/broken"
 
-# --- warcamp queue, handout (ho_): temp WARCAMP_HOME and C13 settings, stub j5 and gh, no network ------
+# --- shipyard queue, handout (ho_): temp WARCAMP_HOME and C13 settings, stub j5 and gh, no network ------
 HO="$BOX/ho_"; mkdir -p "$HO/bin" "$HO/home"; ho_wh="$HO/wh"; ho_p="$HO/proj"; ho_q="$ho_wh/proj/queue.jsonl"
 cat > "$HO/bin/j5" <<'EOF2'
 #!/usr/bin/env bash
@@ -10076,7 +10122,7 @@ ho_add "$(ho_piece two app/two)"; ho_has "handout: and its sailor" "STARTED proj
 printf '#!/usr/bin/env bash\nexit 1\n' > "$HO/bin/gh"; sl_git -C "$ho_p" remote set-url origin "$HO/nowhere"
 ho_out="$(ho_w handout)"; ho_has "handout: a failed fetch starts nothing and says so" "waiting: proj/one  cannot fetch origin"
 printf '#!/usr/bin/env bash\necho "[]"\n' > "$HO/bin/gh"
-ho_new; mkdir -p "$ho_p/.charles/dispatches.jsonl"; ho_add "$(ho_piece one app/one)"; ho_has "handout: when next cannot list, nothing starts" "waiting: proj/one  warcamp next cannot list pieces"
+ho_new; mkdir -p "$ho_p/.charles/dispatches.jsonl"; ho_add "$(ho_piece one app/one)"; ho_has "handout: when next cannot list, nothing starts" "waiting: proj/one  shipyard next cannot list pieces"
 
 # R5: a kill at each step, a failure, two at once
 ho_bad=""
@@ -10618,7 +10664,7 @@ pg_is() { local want_rc="$1" want="$2"; shift 2; pg_out="$(pg_w "$@")"; [ $? -eq
 pg_git() { env -u GIT_DIR git -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null "$@" >/dev/null 2>&1; }
 pg_git init -q -b main "$pg_p"; pg_git -C "$pg_p" commit -q --allow-empty -m base; pg_git -C "$pg_p" worktree add -q "$PG/linked" -b other; mkdir -p "$PG/linked/deep"
 echo "$pg_p" > "$pg_wh/proj/path"
-pg_none='No page yet for proj: write one with warcamp page proj --file F'
+pg_none='No page yet for proj: write one with shipyard page proj --file F'
 
 pg_is 0 "$pg_none" page proj; pg_t "page: none yet" $?
 pg_rc=0; for p in nope .hidden proj/.. a/b '' ..; do pg_out="$(pg_w page "$p")"; [ $? -eq 2 ] || pg_rc=1; done; pg_t "page: an unknown project exits 2" "$pg_rc"
@@ -10666,7 +10712,7 @@ printf '\377\n' > "$pg_wh/proj/page.md"; pg_with "$pg_p" "$pg_rules" "rules with
 rm "$pg_wh/proj/page.md" "$pg_wh/inner/page.md"; pg_with "$pg_p" "$pg_rules"$'\n\n'"$pg_none" "rules of a project with no page say so"
 pg_with "$PG/linked/deep" "$pg_rules"$'\n\n'"$pg_none" "rules in a linked worktree of a project with no page say so"
 
-# --- warcamp ship (sh_, R1-R5): temp WARCAMP_HOME, a gh stub for one piece, no network --------------
+# --- shipyard ship (sh_, R1-R5): temp WARCAMP_HOME, a gh stub for one piece, no network --------------
 wn_new sh-ship; SH="$BOX/sh_"; sh_wh="$W/wh"; sh_app="$SH/app"; sh_api="$SH/api"; mkdir -p "$SH/out" "$SH/plain"
 for d in app api third twin/app twin/api; do sl_git init -q -b main "$SH/$d"; sl_git -C "$SH/$d" commit -q --allow-empty -m base; done
 sl_git -C "$sh_app" worktree add -q -b other "$SH/linked"
@@ -10694,9 +10740,9 @@ sh_no "two repos with one folder name" "project api already belongs to $sh_api" 
 # rules (R3)
 sh_out="$(sh_w ship legion "$sh_app")"
 [ "$sh_out" = "ship legion: app" ] && [ ! -e "$sh_wh/third/ship" ] && [ "$(cat "$sh_wh/third/path")" = "$SH/third" ]; sh_t "ship: a repo not named leaves, keeping the rest" $?
-sh_out="$(SH_CWD="$sh_app" sh_w rules)"; [ "$sh_out" = "$sh_alone"$'\n\nNo page yet for app: write one with warcamp page app --file F' ]; sh_t "rules: alone in a ship, as before" $?
+sh_out="$(SH_CWD="$sh_app" sh_w rules)"; [ "$sh_out" = "$sh_alone"$'\n\nNo page yet for app: write one with shipyard page app --file F' ]; sh_t "rules: alone in a ship, as before" $?
 sh_alone="$sh_out"; sh_w ship legion "$sh_app" "$sh_api" "$W/proj" >/dev/null; echo 'The api page.' > "$sh_wh/api/page.md"
-sh_line() { echo "- $2: warcamp page $1, warcamp show $1, warcamp next $2, warcamp queue $2 --file F"; }
+sh_line() { echo "- $2: shipyard page $1, shipyard show $1, shipyard next $2, shipyard queue $2 --file F"; }
 sh_out="$(SH_CWD="$sh_app" sh_w rules)"; [ "$sh_out" = "$sh_alone"$'\n\nShip legion, one captain. Also yours:\n'"$(sh_line api "$sh_api")"$'\n'"$(sh_line proj "$W/proj")" ]; sh_t "rules: ends with the other repos of the ship, without their pages" $?
 
 # next (R4)
@@ -10924,15 +10970,16 @@ rm "$VA/reply"; va_out="$(va_w vice proj test 2>&1)"; [ $? -eq 1 ] && grep -q 'c
 va_out="$(va_w vice proj off)" && [ "$(cat "$VAH/proj/vice-admiral")" = off ]; va_t "off" $?
 va_quiet "off: switched off again" "$va_in"
 
-# the captain block refuses `warcamp vice`, on or off
+# the captain block refuses `shipyard vice`, on or off
 va_deny() { # va_deny NAME COMMAND
+  local old; old="$(cb_old "$2")"; [ "$old" = "$2" ] || va_deny "$1 (old name)" "$old"
   va_out="$(T3CODE_THREAD_ID=cap WARCAMP_HOME="$VAH" WARCAMP_C13_DB="$VA/db" bash "$va_root/hooks/captain-block.sh" \
     <<<"$(jq -nc --arg c "$2" --arg d "$VAR" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}')")"
-  jq -e '.hookSpecificOutput.permissionDecisionReason | contains("warcamp vice") and contains("vice admiral")' <<<"$va_out" >/dev/null; va_t "$1" $?
+  jq -e '.hookSpecificOutput.permissionDecisionReason | contains("shipyard vice") and contains("vice admiral")' <<<"$va_out" >/dev/null; va_t "$1" $?
 }
-va_deny "refused with the block off" 'warcamp vice proj off'
+va_deny "refused with the block off" 'shipyard vice proj off'
 va_deny "refused through the script" 'bash "$S/warcamp.sh" vice proj undo 1'
-va_w block proj on >/dev/null; va_deny "refused with the block on" 'warcamp vice proj'; va_w block proj off >/dev/null
+va_w block proj on >/dev/null; va_deny "refused with the block on" 'shipyard vice proj'; va_w block proj off >/dev/null
 jq -e '.hooks.PreToolUse | any(.matcher == "mcp__t3-code__j5_send_message" and .hooks[0].timeout == 120
   and (.hooks[0].command | endswith("/hooks/vice-admiral.sh")))' "$va_root/hooks/hooks.json" >/dev/null; va_t "hooks.json wires it" $?
 
@@ -10951,7 +10998,7 @@ va_out="$(va_w vice --brainstorm)" && [ "$va_out" = "$va_real" ]; va_t "brainsto
 va_out="$(va_w vice --brainstorm "$VA/nowiki" 2>&1)"; [ $? -eq 1 ] && [ "$(cat "$VAH/brainstorm")" = "$va_real" ]; va_t "brainstorm: a refusal keeps the old one" $?
 va_out="$(cd "$VAB" && va_w vice --brainstorm "" 2>&1)"; [ $? -eq 1 ]; va_t "brainstorm: an empty name is not the current folder" $?
 va_out="$(va_w vice --brainstorm "$VAB" more 2>&1)"; [ $? -eq 2 ]; va_t "brainstorm: one folder only" $?
-va_deny "the captain is refused --brainstorm" 'warcamp vice --brainstorm /x'
+va_deny "the captain is refused --brainstorm" 'shipyard vice --brainstorm /x'
 va_w vice proj on >/dev/null
 
 va_note() { # va_note WHAT PAGE QUOTE [KIND]
@@ -11036,7 +11083,7 @@ va_out="$(va_w vice proj)" && grep -q '^1 x stopped$' <<<"$va_out" && grep -q 'b
 va_reply "{\"items\":[$VA_BACK],\"card\":null}"; rm "$VA/look.reply"
 va_out="$(va_hook)" && [ -z "$va_out" ]; va_t "an old back stop still counts" $?
 
-# warcamp rules vice
+# shipyard rules vice
 printf 'Page of proj.\n' > "$VAH/proj/page.md"
 va_ver="$(jq -r .version "$va_root/.claude-plugin/plugin.json")"; va_sha="$(sha256sum "$va_root/rules/vice-chat.md" | cut -c1-8)"
 va_out="$(cd "$VAR" && va_w rules vice)" && [ "$va_out" = "$(printf 'Rules %s %s\n' "$va_ver" "$va_sha"; cat "$va_root/rules/vice-chat.md")" ] \
@@ -11060,7 +11107,7 @@ ab_has "a sailor delivers full strength inside its files, honestly" "$(ab_part a
 ab_has "the vice admiral never makes the ask smaller" "$(grep -F 'Never make his ask smaller' "$va_root/rules/vice-chat.md")" \
   'larger than a small fix' '`be-delusional` and `be-superintelligent`, when installed' 'aim with a number' 'never wider; you add no scope' 'why not today?' 'keep the waits he set' 'send at once what waits for nobody'
 
-# --- warcamp sweep (sw_, R2-R7): a temp HOME and WARCAMP_HOME, a fake gh, no network ---------------------
+# --- shipyard sweep (sw_, R2-R7): a temp HOME and WARCAMP_HOME, a fake gh, no network ---------------------
 SW="$BOX/sw_"; sw_wcs="$WCS"; sw_h="$SW/home"; sw_wh="$SW/wh"; sw_p="$SW/proj"; sw_w="$SW/trees/job"; sw_c="$sw_w.soldier"
 sw_g() { git -c user.name=t -c user.email=t@t -c init.defaultBranch=main "$@"; }
 sw_prs() { # sw_prs FILE HOURS-AGO
@@ -11272,13 +11319,13 @@ cp -r "$(dirname "$WCS")" "$SW/scripts"; printf 'raise SystemExit("boom")\n' > "
 
 # the captain block (R7)
 cb_w block proj on >/dev/null
-for sw_cmd in 'warcamp sweep' 'bash ~/.local/bin/warcamp sweep' 'warcamp idle pass'; do cb_deny "refused: $sw_cmd" "$CB_PUSH" cap Bash "$(cb_cmd "$sw_cmd")"; done
+for sw_cmd in 'shipyard sweep' 'bash ~/.local/bin/shipyard sweep' 'shipyard idle pass'; do cb_deny "refused: $sw_cmd" "$CB_PUSH" cap Bash "$(cb_cmd "$sw_cmd")"; done
 cb_deny "refused: the script run by itself" claude-checker cap Bash "$(cb_cmd "python3 $(dirname "$WCS")/warcamp-sweep.py")"
-cb_yes 'warcamp sweep --dry-run'
-cb_w block proj off >/dev/null; cb_silent "passes with the block off: warcamp sweep" cap Bash "$(cb_cmd 'warcamp sweep')"
-sw_out="$(bash "$WCS" help 2>&1)"; [[ "$sw_out" == *"sweep [--dry-run]"* ]] && grep -q 'warcamp sweep \[--dry-run\]' "$(dirname "$WCS")/../README.md"; sw_t "help and the README name it" $?
+cb_yes 'shipyard sweep --dry-run'
+cb_w block proj off >/dev/null; cb_silent "passes with the block off: shipyard sweep" cap Bash "$(cb_cmd 'shipyard sweep')"
+sw_out="$(bash "$WCS" help 2>&1)"; [[ "$sw_out" == *"sweep [--dry-run]"* ]] && grep -q 'shipyard sweep \[--dry-run\]' "$(dirname "$WCS")/../README.md"; sw_t "help and the README name it" $?
 
-# --- warcamp inspector (in_, R1-R7): temp WARCAMP_HOME, claude review box only, no network -------------
+# --- shipyard inspector (in_, R1-R7): temp WARCAMP_HOME, claude review box only, no network -------------
 in_root="$(cd "$(dirname "$0")/.." && pwd)"; IN="$BOX/in_"; in_wh="$IN/wh"; in_app="$IN/app"; in_api="$IN/api"
 mkdir -p "$in_wh" "$IN/tmp" "$IN/stub" "$IN/sleep" "$IN/nopy"
 for d in app api solo twin/app; do
@@ -11389,9 +11436,10 @@ in_run "$in_app"; [ "$in_rc" -eq 0 ] && [ ! -e "$in_box/past.md" ]; in_t "broken
 
 # R5, R7
 grep -q 'past\.md' "$in_root/agents/claude-reviewer.md" && grep -qi 'every case' "$in_root/agents/claude-reviewer.md"; in_t "the reviewer is told about past.md" $?
-grep -q 'warcamp inspector <project>' "$in_root/README.md" && grep -q 'past\.md' "$in_root/README.md" && grep -q '^#   warcamp .*inspector' "$in_root/scripts/warcamp.sh" \
+grep -q 'shipyard inspector <project>' "$in_root/README.md" && grep -q 'past\.md' "$in_root/README.md" && grep -q '^#   shipyard .*inspector' "$in_root/scripts/warcamp.sh" \
   && [[ "$(bash "$in_root/scripts/warcamp.sh" help 2>&1)" == *'inspector <project>'* ]]; in_t "the README, the header and the usage line name it" $?
-jq -e '.version == "3.27.0"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.27.0" and .plugins[0].version == "3.27.0"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.27.0" $?
+[ "$(grep -c '`warcamp` is the old name' "$in_root/README.md")" -eq 1 ]; in_t "the README says once that warcamp still works" $?
+jq -e '.version == "3.28.0"' "$in_root/.claude-plugin/plugin.json" >/dev/null && jq -e '.metadata.version == "3.28.0" and .plugins[0].version == "3.28.0"' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "version 3.28.0" $?
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

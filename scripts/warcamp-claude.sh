@@ -60,7 +60,7 @@ mkdir -p "$STATE" || die "cannot make $STATE"
 for s in "$THREADS"/*/; do
   [ -f "$s/worktree" ] || continue
   w="$(cat "$s/worktree")"
-  # `warcamp sweep` may have set it aside, or put it back between the first two looks
+  # `shipyard sweep` may have set it aside, or put it back between the first two looks
   [ -n "$w" ] && [ ! -e "$w/.git" ] && [ ! -e "$w.sweeping" ] && [ ! -e "$w/.git" ] || continue
   if [ -e "$s/unlanded" ]; then echo "warcamp-claude: kept $w.soldier: its worktree is gone and its work never landed" >&2; continue; fi
   chmod -R u+rwX "$w.soldier" 2>/dev/null; rm -rf -- "$w.soldier" "$s"

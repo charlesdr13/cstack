@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """warcamp-vice.py                                          PreToolUse hook (hooks/vice-admiral.sh): payload on stdin
-   warcamp-vice.py vice <project> [on|off|undo <id>|test]   (run as `warcamp vice ...`)
+   warcamp-vice.py vice <project> [on|off|undo <id>|test]   (run as `shipyard vice ...`)
    warcamp-vice.py vice --brainstorm [<dir>]                 the folder with his notes
 
 A commander's question to Charles is judged before he sees it: what can be undone goes ahead, logged; the rest
@@ -277,7 +277,7 @@ def hook():
     print(json.dumps({"hookSpecificOutput": out}))
 
 
-# ---- warcamp vice ----------------------------------------------------------------------------------
+# ---- shipyard vice ----------------------------------------------------------------------------------
 
 def lines_of(folder):
     """-> (question records, the ids reversed)"""
@@ -305,7 +305,7 @@ def show(folder, project):
 
 
 def refuse(why):
-    print("warcamp: %s" % why, file=sys.stderr)
+    print("shipyard: %s" % why, file=sys.stderr)
     return 1
 
 
@@ -381,7 +381,7 @@ def main(argv):
             return test(folder)
         if len(rest) == 2 and rest[0] == "undo":
             return undo(folder, rest[1])
-    print("usage: warcamp vice <project> [on|off|undo <id>|test] | --brainstorm [<dir>]", file=sys.stderr)
+    print("usage: shipyard vice <project> [on|off|undo <id>|test] | --brainstorm [<dir>]", file=sys.stderr)
     return 2
 
 
