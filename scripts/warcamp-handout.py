@@ -101,7 +101,7 @@ def pieces(project):
             if event == "drop":
                 p["dropped"] = True
             elif event == "start":
-                p.update(start=r, seated=False)
+                p.update(start=r, seated=False, idle="")
             elif event == "seated":
                 p["seated"] = True
             elif event == "idle":

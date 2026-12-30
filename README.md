@@ -763,7 +763,10 @@ left waiting; `handout --replay` decides every logged pass again and counts the 
 
 A soldier works in a linked worktree of its project. An app project over several repos starts the chat in a
 folder without `.git` that holds one worktree per repo; the soldier then works in the one named like its
-project and cannot read or write the others. Anywhere else it comes up with no tools. When that happens to a
+project and cannot read or write the others. Such a folder has one chat history: a sailor of a second project
+comes up with no tools while the first one's worktree is there. A repo with submodules is no place to work, except
+a gitlink with no `.gitmodules` over a missing or empty folder (vendored code nothing fetches): the sailor cannot
+write there, and a turn that leaves anything there brings nothing back. Anywhere else it comes up with no tools. When that happens to a
 handed-out piece, `next` lists it as `failed to start` with the reason, until a turn runs on its branch or the
 piece is dropped.
 

@@ -2,6 +2,7 @@
 # soldier-sync.sh — carry work between a soldier's worktree and the copy its Claude runs in.
 #
 #   soldier-sync.sh in|out|recover <worktree> <copy>
+#   soldier-sync.sh links <worktree> <dir>   # NUL-separated gitlinks of HEAD; rc 1 unless <dir> holds nothing at each
 #
 # `in` lands the commander's changes in the copy, `out` lands the soldier's in the worktree, `recover`
 # finishes a landing that was cut short. rc 0: done. rc 1: one line on stdout says why, nothing changed.
@@ -9,9 +10,9 @@
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE
 
-usage() { echo "usage: soldier-sync.sh in|out|recover <worktree> <copy>" >&2; exit 2; }
+usage() { echo "usage: soldier-sync.sh in|out|recover|links <worktree> <copy>" >&2; exit 2; }
 [ $# -eq 3 ] && [ -d "$2" ] && { [ -d "$3" ] || [ "$1" = recover ]; } || usage
-MODE="$1"; case "$MODE" in in|out|recover) ;; *) usage ;; esac
+MODE="$1"; case "$MODE" in in|out|recover|links) ;; *) usage ;; esac
 WT="$(cd "$2" && pwd -P)"; CP="$(realpath -m -- "$3")"
 GD="$(git -C "$WT" rev-parse --absolute-git-dir 2>/dev/null)" || usage
 
@@ -30,11 +31,42 @@ KEEP="refs/warcamp/${GD##*/}"
 setref() { ref update-ref "$KEEP/$1" "$2" && ref update-ref "refs/worktree/warcamp-$1" "$2"; }
 delref() { ref update-ref -d "refs/worktree/warcamp-$1" && ref update-ref -d "$KEEP/$1"; }
 getref() { ref rev-parse -q --verify "refs/worktree/warcamp-$1"; }
+# A gitlink without .gitmodules is vendored code nothing fetches. Its folder must hold nothing: git would run the
+# config of a repo planted there, and carries nothing else below it back. So look before any git command on DIR.
+LINKS=()
+links() { # links DIR: sets LINKS
+  local d="$1" e p q modules=0
+  ref ls-tree -r -z HEAD > "$TMP/tree" 2>"$TMP/err" || die "cannot read HEAD of $WT: $(why)"
+  LINKS=()
+  while IFS= read -r -d '' e; do
+    p="${e#*$'\t'}"
+    [ "$p" != .gitmodules ] || modules=1
+    [[ "$e" != 160000\ * ]] || LINKS+=("$p")
+  done < "$TMP/tree"
+  [ "${#LINKS[@]}" -gt 0 ] || return 0
+  [ "$modules" = 0 ] && [ ! -e "$d/.gitmodules" ] && [ ! -L "$d/.gitmodules" ] || die "submodules in $d"
+  for p in "${LINKS[@]}"; do
+    q="$p"
+    while :; do
+      [ ! -L "$d/$q" ] || die "a symlink on the way to the gitlink $p in $d"
+      [[ "$q" == */* ]] || break; q="${q%/*}"
+    done
+    [ ! -e "$d/$p" ] || { [ -d "$d/$p" ] && [ -r "$d/$p" ] && [ -x "$d/$p" ] && [ -z "$(ls -A -- "$d/$p")" ]; } \
+      || die "the gitlink $p in $d is not an empty folder"
+  done
+}
+# gitlinks stay out of every tree compared here, so nothing lands on them
+unlink_all() { # unlink_all DIR INDEX
+  at "$1" "$2" ls-files -s -z > "$TMP/staged" 2>"$TMP/err" || return 1
+  local e; while IFS= read -r -d '' e; do [[ "$e" != 160000\ * ]] || printf '%s\0' "${e#*$'\t'}"; done < "$TMP/staged" > "$TMP/unlink"
+  at "$1" "$2" update-index -z --force-remove --stdin < "$TMP/unlink" 2>"$TMP/err"
+}
 # snap DIR INDEX BASE: print DIR as a tree, and leave INDEX equal to it
 # [.] because git add fails when an ignored path matches an exclude written plainly
 PRIVATE=(':(top,exclude)[.]charles' ':(top,exclude)[.]charles/*' ':(top,exclude)[.]claude' ':(top,exclude)[.]claude/*' ':(top,exclude)[.]mcp.json')
 snap() { rm -f "$TMP/$2"
   at "$1" "$2" read-tree "$3" 2>"$TMP/err" \
+    && unlink_all "$1" "$2" \
     && at "$1" "$2" add -A -- . "${PRIVATE[@]}" >/dev/null 2>"$TMP/err" \
     && at "$1" "$2" write-tree 2>"$TMP/err"; }
 # git would carry a nested repo over as an empty folder
@@ -75,6 +107,7 @@ recover() {
   from="$(getref from)" && to="$(getref to)" || return 0
   side="$(cat "$GD/warcamp-landing" 2>/dev/null)"
   case "$side" in worktree) dir="$WT"; same_branch ", and a landing on the first was cut short: switch back to it" ;; copy) dir="$CP"; [ -d "$CP" ] || { drop; return; } ;; *) die "cannot tell where the cut landing went: no $GD/warcamp-landing" ;; esac
+  links "$dir"
   ref diff-tree -r -z --no-renames "$from" "$to" > "$TMP/raw" || die "cannot read the cut landing"
   snap "$dir" here.idx "$from" >/dev/null || die "cannot read the files in $dir: $(why)"
   # what the landing already wrote may be ignored by now: keep it in the -before tree too
@@ -116,6 +149,11 @@ land() {
   drop || die "cannot clear the landing record"
 }
 
+if [ "$MODE" = links ]; then
+  links "$CP"
+  [ "${#LINKS[@]}" -eq 0 ] || printf '%s\0' "${LINKS[@]}"
+  exit 0
+fi
 recover
 [ "$MODE" != recover ] || exit 0
 
@@ -123,6 +161,7 @@ branch="$(head_of)" || die "$branch"
 [ "$MODE" != out ] || same_branch
 
 base="$(getref base || ref rev-parse -q --verify 'HEAD^{tree}')" || die "$WT has no commit"
+links "$WT"; links "$CP"
 w="$(snap "$WT" w.idx "$base")" || die "cannot read the files in $WT: $(why)"
 c="$(snap "$CP" c.idx "$base")" || die "cannot read the files in $CP: $(why)"
 no_nested "$w" "$WT"; no_nested "$c" "$CP"

@@ -40,19 +40,38 @@ CLAUDE="$(command -v claude)" || die "claude is not on PATH"
 CWD="$(pwd -P)"; START="$CWD"
 # an app project over several repos starts the chat in a folder without .git that holds one worktree per repo
 [ -e "$CWD/.git" ] || [ -L "$CWD/.git" ] || [ ! -f "$CWD/$PROJECT/.git" ] || CWD="$CWD/$PROJECT"
-# soldier mode: the top of a linked worktree of PROJECT, without submodules
-MODE=idle; GITDIR=""; COMMON=""; WHY="no linked worktree of $PROJECT at $CWD"
+# the start folder has one history link: it stays with a sailor whose worktree is still there
+history_owner() { # history_owner -> the other worktree under START that the link belongs to
+  local l="$HOME/.claude/projects/${START//[^a-zA-Z0-9]/-}" t d w
+  [ -L "$l" ] || return 1; t="$(readlink "$l")"; t="${t##*/}"
+  for d in "$START"/*/; do
+    d="${d%/}"; w="${d%.sweeping}"
+    [ "$w" != "$CWD" ] && [ -e "$d/.git" ] && [ "${w//[^a-zA-Z0-9]/-}-soldier" = "$t" ] && { printf %s "$w"; return 0; }
+  done
+  return 1
+}
+# soldier mode: the top of a linked worktree of PROJECT, without submodules (a gitlink over nothing is none)
+MODE=idle; GITDIR=""; COMMON=""; LINKS=(); WHY="no linked worktree of $PROJECT at $CWD"
 if [ -f "$CWD/.git" ] && [ "$(g -C "$CWD" rev-parse --show-toplevel 2>/dev/null)" = "$CWD" ]; then
   GITDIR="$(g -C "$CWD" rev-parse --absolute-git-dir)"; COMMON="$(g -C "$CWD" rev-parse --path-format=absolute --git-common-dir)"
   # the git dir points back at this folder, so a copy of a worktree does not count
   if [ "$GITDIR" != "$COMMON" ] && [ -f "$GITDIR/gitdir" ] \
     && [ "$(cd "$GITDIR" && realpath -m -- "$(cat gitdir)")" = "$CWD/.git" ] \
     && [ "$(basename -- "$(charles_run_root "$CWD")")" = "$PROJECT" ]; then
-    if [ ! -e "$CWD/.gitmodules" ] && ! g -C "$CWD" ls-tree -r HEAD 2>/dev/null | awk '$1 == "160000" { n++ } END { exit !n }'; then
-      MODE=soldier
-    else WHY="submodules in $CWD"
+    if [ -e "$CWD/.gitmodules" ]; then WHY="submodules in $CWD"
+    else
+      mapfile -d '' -t LINKS < <(bash "$SCRIPT_DIR/soldier-sync.sh" links "$CWD" "$CWD" < /dev/null)
+      if ! wait $!; then WHY="${LINKS[0]:-cannot read the gitlinks of $CWD}"; WHY="${WHY%$'\n'}"
+      # a box rule reads these as a pattern
+      elif [[ "${LINKS[*]}" == *[]*?{}\(\)\\[]* ]]; then WHY="a gitlink path with pattern characters in $CWD"
+      else MODE=soldier
+      fi
     fi
   fi
+fi
+if [ "$MODE" = soldier ] && [ "$START" != "$CWD" ]; then
+  mkdir -p "$WH/.threads" && exec 7>"$WH/.threads/history.lock" && flock -w 30 7 || die "cannot lock the history of $START"
+  if other="$(history_owner)"; then MODE=idle; WHY="the chat history of $START belongs to the sailor of $other"; fi
 fi
 [ "$MODE" = soldier ] || CWD="$START"
 
@@ -68,10 +87,15 @@ for s in "$THREADS"/*/; do
   w="$(cat "$s/worktree")"
   # `shipyard sweep` may have set it aside, or put it back between the first two looks
   [ -n "$w" ] && [ ! -e "$w/.git" ] && [ ! -e "$w.sweeping" ] && [ ! -e "$w/.git" ] || continue
-  h="$w"; [ ! -f "$s/start" ] || h="$(cat "$s/start")"   # the folder its history is linked from
+  start=""; [ ! -f "$s/start" ] || start="$(cat "$s/start")"
   if [ -e "$s/unlanded" ]; then echo "warcamp-claude: kept $w.soldier: its worktree is gone and its work never landed" >&2; continue; fi
   chmod -R u+rwX "$w.soldier" 2>/dev/null; rm -rf -- "$w.soldier" "$s"
-  l="$HOME/.claude/projects/${h//[^a-zA-Z0-9]/-}"; [ ! -L "$l" ] || rm -f -- "$l"
+  # its history links, from the worktree and from a folder over it, but no link that now leads elsewhere
+  to="$HOME/.claude/projects/${w//[^a-zA-Z0-9]/-}-soldier"
+  for h in "$w" "$start"; do
+    l="$HOME/.claude/projects/${h//[^a-zA-Z0-9]/-}"
+    [ -z "$h" ] || [ ! -L "$l" ] || [ "$(readlink "$l")" != "$to" ] || rm -f -- "$l"
+  done
 done
 
 COPY=""; ROOT=""
@@ -115,6 +139,12 @@ if [ "$MODE" = soldier ]; then
       && cp -- "$CWD/.git" "$COPY/.git" && : > "$built" || die "cannot make the copy $COPY"
   fi
 
+  # a folder for each gitlink, so the box can close it; the look first keeps mkdir from following a link out
+  if [ "${#LINKS[@]}" -gt 0 ]; then
+    why="$(bash "$SCRIPT_DIR/soldier-sync.sh" links "$CWD" "$COPY" < /dev/null | tr '\0' '\n')" || die "$why"
+    for l in "${LINKS[@]}"; do mkdir -p -- "$COPY/$l" || die "cannot make $COPY/$l"; done
+  fi
+
   # the refs that keep a sync's objects from git's cleanup outlive their worktree
   g -C "$CWD" for-each-ref --format='%(refname)' refs/warcamp | while IFS= read -r r; do
     id="${r#refs/warcamp/}"; [ -d "$COMMON/worktrees/${id%/*}" ] || g -C "$CWD" update-ref -d "$r"
@@ -125,6 +155,7 @@ if [ "$MODE" = soldier ]; then
   proj="$HOME/.claude/projects"; from="$proj/${START//[^a-zA-Z0-9]/-}"; to="$proj/${COPY//[^a-zA-Z0-9]/-}"
   [ -L "$from" ] || [ ! -e "$from" ] || die "$from is a real folder, not ours: move it away"
   mkdir -p "$to" && ln -sfn "$to" "$from" || die "cannot link $from"
+  exec 7>&-
 fi
 
 # claude keeps its proxy sockets in TMPDIR: /tmp is hidden, and a socket path must stay under 108 bytes
@@ -148,9 +179,10 @@ TOOLS=""; LEAN=false
 if [ "$MODE" = soldier ]; then
   TOOLS=Bash,Read,Edit,Write,Grep,Glob
   [ "$LEAN" = false ] || TOOLS+=,ToolSearch
+  links="$([ "${#LINKS[@]}" -eq 0 ] || printf '%s\0' "${LINKS[@]}" | jq -Rsc 'split("\u0000") | map(select(. != ""))')"
   box_settings "$WH" "$HOSTS" "$COPY" "$CACHE" "$CWD" "$ROOT" "$CTMP" "$COMMON" \
-    | jq --argjson hooks "$hooks" --arg c "$COPY" --arg git "$COMMON" --arg state "$THREADS" '
-        ([".git", ".claude", ".mcp.json", ".charles"] | map("\($c)/\(.)")) as $shut
+    | jq --argjson hooks "$hooks" --arg c "$COPY" --arg git "$COMMON" --arg state "$THREADS" --argjson links "${links:-[]}" '
+        ([".git", ".claude", ".mcp.json", ".charles"] + $links | map("\($c)/\(.)")) as $shut
         | .hooks = $hooks
         | .permissions.deny = [($shut[], $git) | "Edit(/\(.))", "Edit(/\(.)/**)"]
         | .sandbox.filesystem.denyWrite += $shut + [$git]
