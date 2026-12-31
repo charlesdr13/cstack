@@ -7204,6 +7204,90 @@ ship_review_cases() {
   ship_case "a soldier turn that only guessed this run holds" "HOLD: no implement-lane receipt from a worktree" 1
   sh_seat solp; sh_log 'if .lane=="implement" then del(.soldier) | .flow_run_id="other" else . end'
   ship_case "a plain lane of another run holds" "HOLD: no implement-lane receipt from a worktree" 1
+
+  # --chat-built: one chat wrote the job itself in a linked worktree; only the review left a receipt
+  cb_g() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -c user.name=t -c user.email=t@example.invalid "$@"; }
+  cb_rev() { # cb_rev DIR BRANCH HEAD RUN-ID: the two records of one review lane
+    local e; for e in start end; do jq -nc --arg e "$e" --arg r "$RUNID" --arg d "$1" --arg b "$2" --arg h "$3" --arg v "$4" \
+      '{event:$e,lane:"review",flow_run_id:$r,run:$v,dir:$d,branch:$b,head:$h} + (if $e == "end" then {rc:0} else {} end)' >> "$CBL"; done
+  }
+  cb_commit() { mkdir -p "$W/$(dirname -- "$1")"; echo "$2" >> "$W/$1"; cb_g -C "$W" add -A; cb_g -C "$W" commit -qm "$1"; CBH="$(cb_g -C "$W" rev-parse HEAD)"
+    cb_g -C "$W" push -q -f origin HEAD:refs/pull/7/head; pr_set ".headRefOid=\"$CBH\""; jq --arg h "$CBH" '.headRefOid=$h' "$S/merged.json" > "$S/d" && mv "$S/d" "$S/merged.json"; }
+  cb_new() { # cb_new NAME [BRANCH]: a real repo and origin, a linked worktree with one commit, reviewed there
+    ship_new "$1"; CBB="${2:-chat/job}"; W="$S/chat wt é"; CBL="$S/repo/.charles/dispatches.jsonl"; : > "$CBL"
+    cb_g init -q --bare -b main "$S/remote.git"; cb_g init -q -b main "$S/repo"; cb_g -C "$S/repo" remote add origin "$S/remote.git"
+    printf '.charles/\n' > "$S/repo/.gitignore"; cb_g -C "$S/repo" add .gitignore; cb_g -C "$S/repo" commit -qm base; cb_g -C "$S/repo" push -q origin main
+    cb_g -C "$S/repo" worktree add -q -b "$CBB" "$W"; pr_set ".headRefName=\"$CBB\""; cb_commit src/app.txt v1
+    cb_rev "$W" "$CBB" "$CBH" rv-1
+  }
+  cb_log() { jq -c "$1" "$CBL" > "$S/d" && mv "$S/d" "$CBL"; }
+  cb_no() { ship_case "chat-built: $1" "HOLD: $2" 1 --chat-built "${@:3}"; ship_ok "chat-built: $1: no merge call" test ! -f "$S/merge.called"; }
+  local cbf="--chat-built: the last review did not run in a linked worktree of this repo"
+  local cbw="--chat-built: a builder or sailor worked in the reviewed folder"
+  local W CBB CBH CBL
+
+  cb_new cb1
+  ship_case "chat-built: without the flag it holds as before" "HOLD: no implement-lane receipt from a worktree" 1
+  ship_case "chat-built: --check says so" "WOULD MERGE $CBH (chat-built)" 0 --chat-built --check
+  ship_case "chat-built: a reviewed small job merges and says so" "MERGE $CBH (chat-built)" 0 --chat-built
+  ship_ok "chat-built: merged the exact head" grep -qF -- "--match-head-commit $CBH" "$S/merge.called"
+  ship_ok "chat-built: the ship phase records it" grep -qF 'chat-built: one chat wrote it, no builder receipt' "$RUNMD"
+  cb_new cb2; rm "$S/merge.lands"
+  ship_case "chat-built: a queued merge holds" "HOLD: merge did not land" 1 --chat-built
+  cp "$S/merged.json" "$S/pr.json"
+  ship_case "chat-built: landed later, the receipt still says so" "MERGE $CBH (chat-built)" 0
+  ship_ok "chat-built: and records it" grep -qF 'chat-built: one chat wrote it' "$RUNMD"
+  # the whole way with the real run-state.sh: flow "chat" records a review with no builder receipt
+  cb_new cb3; bash "$RS" close "$S/repo" x --run "$RUNID" --force >/dev/null 2>&1
+  RUNID="$(bash "$RS" init "$S/repo" chat g --spec docs/specs/p.md)"; RUNMD="$S/repo/.charles/runs/$RUNID/RUN.md"; : > "$CBL"; cb_rev "$W" "$CBB" "$CBH" rv-1
+  ship_ok "chat-built: flow chat records its review" bash "$RS" phase "$S/repo" --run "$RUNID" review "PASS; open: 0"
+  ship_case "chat-built: flow chat merges" "MERGE $CBH (chat-built)" 0 --chat-built
+
+  # R2
+  cb_new cb4; sed -i 's/^PASS; open: 0$/GAPS; open: 1/; s/^  PASS; open: 0$/  GAPS; open: 1/' "$RUNMD"; cb_no "a review with findings" "review has open findings"
+  cb_new cb5; cb_rev "$W" "$CBB" "$CBH" rv-2; cb_no "a review nobody recorded" "--chat-built: a review ran that is not recorded"
+  cb_new cb6; cb_log ".dir=\"$S/repo\""; cb_no "a review in the main checkout" "$cbf"
+  cb_new cb7; mkdir "$S/repo/sub"; cb_log ".dir=\"$S/repo/sub\""; cb_no "a review in a folder of the main checkout" "$cbf"
+  cb_new cb8; cb_g init -q "$S/other"; cb_g -C "$S/other" commit -q --allow-empty -m i; cb_g -C "$S/other" worktree add -q -b o "$S/otherwt"
+  cb_log ".dir=\"$S/otherwt\""; cb_no "a review in another repo's worktree" "$cbf"
+  cb_new cb9; cb_log 'del(.dir)'; cb_no "a review with no folder" "$cbf"
+  cb_new cb10; cb_g -C "$S/repo" worktree remove --force "$W"
+  ship_case "chat-built: a removed worktree counts, as a builder's does" "MERGE $CBH (chat-built)" 0 --chat-built
+  local cbb="--chat-built: the PR branch is not the one the last review graded"
+  cb_new cb11; pr_set '.headRefName="chat/job2"'; cb_no "another branch that starts the same" "$cbb"
+  cb_new cb12; cb_log 'del(.branch)'; cb_no "a review with no branch" "$cbb"
+  cb_new cb13; pr_set 'del(.headRefName)'; cb_no "a PR with no branch name" "$cbb"
+  cb_new cb14; cb_commit src/app.txt v2; cb_no "code pushed after the review" "src/app.txt changed after the last review: review again"
+  cb_new cb15; cb_log '.head="1111111111111111111111111111111111111111"'; cb_no "a reviewed commit nobody has" "cannot tell what the last review saw"
+  cb_new cb16; pr_set '.headRefOid="1111111111111111111111111111111111111111"'; cb_no "a PR head that cannot be fetched" "cannot tell what the last review saw"
+
+  # R3
+  cb_new cb17 s/rex-job; cb_no "a sailor's branch" "--chat-built: an s/ branch is a sailor's"
+  cb_new cb18 sx/s/job; ship_case "chat-built: a branch that only looks like s/ merges" "MERGE $CBH (chat-built)" 0 --chat-built
+  cb_new cb19; jq -nc --arg d "$W" '{event:"start",lane:"implement",flow_run_id:"other",run:"im",dir:$d}' >> "$CBL"; cb_no "a builder that only started in the folder" "$cbw"
+  cb_new cb20; jq -nc --arg d "$W/src" '{event:"end",lane:"explore",rc:1,soldier:"rex",run:"x",dir:$d}' >> "$CBL"; cb_no "a sailor's receipt for a folder inside it" "$cbw"
+  cb_new cb21; ln -s "$W" "$S/link"; jq -nc --arg d "$S/link" '{event:"end",lane:"implement",rc:0,run:"im",dir:$d}' >> "$CBL"; cb_no "a builder through a link" "$cbw"
+  cb_new cb22; mkdir "$W/.charles"; jq -nc --arg d "$W" '{event:"end",lane:"implement",rc:0,run:"im",dir:$d}' > "$W/.charles/dispatches.jsonl"
+  cb_no "a builder receipt only the worktree kept" "$cbw"
+  cb_new cb23; jq -nc --arg d "${W}2" '{event:"end",lane:"implement",rc:0,run:"im",dir:$d}' >> "$CBL"
+  ship_case "chat-built: a builder in a folder that only starts the same is another folder" "MERGE $CBH (chat-built)" 0 --chat-built
+  cb_new cb24; cb_no "with --commander" "--chat-built cannot be used with --commander" --commander "merge it"
+  cb_no "with an empty --commander" "--chat-built cannot be used with --commander" --commander ""
+
+  # R4
+  cb_new cb25; rm "$CBL"; cb_no "no receipt file" "review not from the reviewer lane (0 receipts for 1 reviews)"
+  cb_new cb26; : > "$CBL"; cb_no "an empty receipt file" "review not from the reviewer lane (0 receipts for 1 reviews)"
+  cb_new cb27; printf '{"event":"end","lane":"impl' >> "$CBL"; cb_no "a cut receipt line" "--chat-built: cannot read every line of"
+  cb_new cb28; mkdir "$W/.charles"; : > "$W/.charles/dispatches.jsonl"; cb_no "an empty worktree receipt file" "--chat-built: cannot read every line of"
+  cb_new cb29; cb_log 'del(.head)'; cb_no "a review with no head" "--chat-built: the last review records no commit"
+  cb_new cb30; cb_log 'select(.event == "end")'; cb_no "a review with no start record" "--chat-built: the last review records no commit"
+
+  # R5: the later holds still run
+  cb_new cb31; pr_set '.statusCheckRollup[0].conclusion="FAILURE"'; cb_no "a red test" "CI failed: selftest"
+  cb_new cb32; pr_set '.statusCheckRollup=[]'; cb_no "no test result" "no CI"
+  cb_new cb33; CHARLES_NO_TASKS=1 bash "$RS" item "$S/repo" --run "$RUNID" FAILED "lane died" >/dev/null 2>&1; cb_no "an open item" "open item: FAILED"
+  cb_new cb34; printf '# plan\n\nmerge: go\n' > "$S/repo/docs/specs/p.md"; cb_no "no sign-off" "plan docs/specs/p.md has no ## Sign-off section"
+  cb_new cb35; echo '[{"filename":"docs/specs/p.md"},{"filename":"db/1.sql"}]' > "$S/files.json"; cb_no "a risky path" "risky path: db/1.sql"
 }
 pr_set() { jq "$1" "$S/pr.json" > "$S/t.json" && mv "$S/t.json" "$S/pr.json"; }
 ship_put() { echo "$1" >> "$S/tree.paths"; jq -n --arg c "$(printf '%s\n' "$2" | base64 -w0)" '{type:"file",encoding:"base64",content:$c}' > "$S/contents/${1//\//_}"; }

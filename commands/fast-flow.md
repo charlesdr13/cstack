@@ -4,7 +4,7 @@ description: Fast flow — the lean loop on a small or medium ask, one worktree 
 
 Run the **lean loop** from the `charles-flow` skill on: $ARGUMENTS
 
-A named command always runs the full loop: `run-state.sh init`, an implement lane in a linked worktree, one isolated review, verify, sign-off, ship. Only an auto-triggered skill may skip it for a small ask.
+A named command always runs the full loop: `run-state.sh init`, an implement lane in a linked worktree (or step 4's chat-built route), one isolated review, verify, sign-off, ship. Only an auto-triggered skill may skip it for a small ask.
 
 For a small or medium ask. No `.charles.toml`: run `"$SCRIPTS/init-repo.sh" "$(pwd)"`
 (`SCRIPTS` as below), say so in one line and carry on; ask for the green command only
@@ -26,7 +26,9 @@ SCRIPTS="$(dirname "$(readlink -f "$(command -v codex-run)")")"
    requirements, scope, green command. Open the run:
    `"$SCRIPTS/run-state.sh" init "$(pwd)" fast "<goal>" --spec docs/specs/<plan>.md`.
    No `.chunks.json`; if it needs 2+ chunks, route to `:feature`.
-4. **Implement.** Always one implement lane (`cstack:claude-implementer`; `run-state.sh phase review`
+4. **Implement.** A chat may write a small job itself in a linked worktree: open the run as flow
+   `chat`, commit, review with `--dir "$WT" --base origin/<default>`, and after a clean review merge
+   with `ship.sh ... --chat-built`. Otherwise one implement lane (`cstack:claude-implementer`; `run-state.sh phase review`
    is refused without its worktree receipt) in a worktree (`treehouse get --lease --lease-holder fast-flow`, or
    `git worktree add .claude/worktrees/fast-<ts> HEAD`), via a Bash call with
    `run_in_background: true`, no `--run` (the worktree has no run directory):

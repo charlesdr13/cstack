@@ -8,7 +8,7 @@ description: Use FIRST, before brainstorming, debugging or TDD skills, for any b
 Default loop: **plan, implement, one isolated review, green, ship.** The orchestrator
 reads code and makes small edits itself; lanes are for breadth and parallelism.
 
-When this skill auto-triggers, small asks skip the flow; an explicit `/cstack:*` command always runs the full loop (run-state init, worktree implement lane, one isolated review, verify, sign-off, ship). The one exception: `/cstack:debug` on a small, low-risk bug fix takes the short path at the top of `commands/debug.md`, which still opens and closes a run. `SCRIPTS="$(dirname "$(readlink -f "$(command -v codex-run)")")"`
+When this skill auto-triggers, small asks skip the flow; an explicit `/cstack:*` command always runs the full loop (run-state init, worktree implement lane or step 4's chat-built route, one isolated review, verify, sign-off, ship). The one exception: `/cstack:debug` on a small, low-risk bug fix takes the short path at the top of `commands/debug.md`, which still opens and closes a run. `SCRIPTS="$(dirname "$(readlink -f "$(command -v codex-run)")")"`
 (no `codex-run` on PATH: stop, "run cstack's scripts/install-skills.sh"). No `.charles.toml`?
 Run `"$SCRIPTS/init-repo.sh" "$(pwd)"` (infers green), say so in one line, carry on.
 
@@ -39,9 +39,9 @@ Feature, debug, polish and fast-flow run the loop below; each command says only 
    `docs/specs/YYYY-MM-DD-<topic>.md`, as checkable requirements (see Plans); no
    separate implementation plan.
 3. **Open the run.** `run-state.sh init "$(pwd)" <flow> "<goal>" --spec docs/specs/<plan>.md`.
-4. **Implement.** Always through the implement lane (`cstack:claude-implementer`) in a
-   linked worktree, one per disjoint slice, in parallel worktrees when there are
-   2 or more (see Parallel). Dispatch with `--req <IDs>`. `phase review` is refused without it.
+4. **Implement.** Through the implement lane (`cstack:claude-implementer`) in a linked worktree, one per
+   disjoint slice, in parallel worktrees for 2 or more (see Parallel), with `--req <IDs>`; `phase review` needs it.
+   Or a chat writes a small job itself in a linked worktree: flow `chat`, commit, review `--dir <worktree> --base origin/<default>`; after a clean review `ship.sh ... --chat-built`.
 5. **Review once.** One isolated review per run after the last implement, never one
    per lane (plus one per fix slice, below). A GAPS verdict that only asks for more
    tests becomes a `DEFERRED` item. Never feed the reviewer the implementer's output.
