@@ -142,11 +142,12 @@ chat_built() {
   own="$(git -C "$dir" rev-parse --show-toplevel)" || hold "$no"
   logs=("$log")
   for f in "$own/.charles/dispatches.jsonl" "$dir/.charles/dispatches.jsonl"; do
-    [ -e "$f" ] || continue
+    [ -e "$f" ] || [ -L "$f" ] || { [ -L "${f%/*}" ] && [ ! -e "${f%/*}" ]; } || continue # a dead link fails the read below
     readable_log "$f" || hold "--chat-built: cannot read every line of $f"
     logs+=("$f")
   done
-  worked="$(cat -- "${logs[@]}" | jq -cR 'fromjson? | objects | select(.lane == "implement" or .soldier)')" || hold "$no"
+  # jq reads each file itself: cat glued a last line with no newline to the next one
+  worked="$(jq -c 'select(.lane == "implement" or .soldier)' "${logs[@]}")" || hold "$no"
   jq -se --arg r "$RUN" 'any(.[]; .flow_run_id == $r and (.dir // "") == "") | not' <<<"$worked" >/dev/null \
     || hold "--chat-built: a builder or sailor receipt of this run names no folder"
   dirs="$(jq -r '.dir // empty' <<<"$worked" | sort -u)" || hold "$no"

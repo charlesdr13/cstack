@@ -7272,6 +7272,10 @@ ship_review_cases() {
   cb_new cb21; ln -s "$W" "$S/link"; jq -nc --arg d "$S/link" '{event:"end",lane:"implement",rc:0,run:"im",dir:$d}' >> "$CBL"; cb_no "a builder through a link" "$cbw"
   cb_new cb22; mkdir "$W/.charles"; jq -nc --arg d "$W" '{event:"end",lane:"implement",rc:0,run:"im",dir:$d}' > "$W/.charles/dispatches.jsonl"
   cb_no "a builder receipt only the worktree kept" "$cbw"
+  cb_new cb22n; mkdir "$W/.charles"; jq -ncj --arg d "$W" '{event:"end",lane:"implement",rc:0,run:"im",dir:$d}' > "$W/.charles/dispatches.jsonl"
+  cb_no "a worktree receipt with no final newline" "$cbw"
+  cb_new cb22l; mkdir "$W/.charles"; ln -s "$S/nowhere" "$W/.charles/dispatches.jsonl"; cb_no "a worktree log that links nowhere" "--chat-built: cannot read every line of"
+  cb_new cb22d; ln -s "$S/nowhere" "$W/.charles"; cb_no "a worktree .charles that links nowhere" "--chat-built: cannot read every line of"
   cb_new cb23; jq -nc --arg d "${W}2" '{event:"end",lane:"implement",rc:0,run:"im",dir:$d}' >> "$CBL"
   ship_case "chat-built: a builder in a folder that only starts the same is another folder" "MERGE $CBH (chat-built)" 0 --chat-built
   cb_new cb24; cb_no "with --commander" "--chat-built cannot be used with --commander" --commander "merge it"
@@ -7288,13 +7292,13 @@ ship_review_cases() {
   ship_case "chat-built: a review that died before the good one is past" "MERGE $CBH (chat-built)" 0 --chat-built
   # a command that fails must hold, never read as "found nothing"
   cb_fails() { # cb_fails COMMAND CASE-PATTERN: that command exits 2 when its arguments match
-    printf '#!/usr/bin/env bash\ncase "$*" in %s) exit 2 ;; esac\nexec %s "$@"\n' "$2" "$(command -v "$1")" > "$S/bin/$1"; chmod +x "$S/bin/$1"; }
-  cb_new cbf1; cb_fails jq '*.dir\ //\ empty*'; cb_no "a failing read of the receipt folders" "--chat-built"
-  cbi=1; for cbs in '*--absolute-git-dir*' '*--git-common-dir*'; do
+    printf '#!/usr/bin/env bash\ncase "$*" in %s) : > "$GHS/faked"; exit 2 ;; esac\nexec %s "$@"\n' "$2" "$(command -v "$1")" > "$S/bin/$1"; chmod +x "$S/bin/$1"; }
+  cb_new cbf1; cb_fails jq '*.dir\ //\ empty*'; cb_no "a failing read of the receipt folders" "--chat-built"; ship_ok "chat-built: that read did fail" test -f "$S/faked"
+  cbi=1; for cbs in '*--absolute-git-dir*' '*--path-format=absolute\ --git-common-dir*'; do
     cbi=$((cbi+1)); cb_new "cbf$cbi"; mkdir "$S/repo/sub"; cb_log ".dir=\"$S/repo/sub\""; cb_fails git "*repo/sub$cbs"
-    cb_no "a failing git rev-parse ${cbs//\*/} in the main checkout" "--chat-built"
+    cbs="${cbs//[*\\]/}"; cb_no "a failing git rev-parse $cbs in the main checkout" "--chat-built"; ship_ok "chat-built: git rev-parse $cbs did fail" test -f "$S/faked"
   done
-  cb_new cbf4; cb_fails git '*é\ rev-parse\ --show-toplevel'; cb_no "a failing git rev-parse --show-toplevel" "--chat-built"
+  cb_new cbf4; cb_fails git '*é\ rev-parse\ --show-toplevel'; cb_no "a failing git rev-parse --show-toplevel" "--chat-built"; ship_ok "chat-built: git rev-parse --show-toplevel did fail" test -f "$S/faked"
   cb_new cb53; jq -nc --arg r "$RUNID" '{event:"end",lane:"implement",rc:0,run:"im",flow_run_id:$r}' >> "$CBL"; cb_no "a builder receipt of this run with no folder" "--chat-built: a builder or sailor receipt of this run names no folder"
 
   # R4
