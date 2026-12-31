@@ -12,7 +12,7 @@ Goal: `ship.sh` holds any run without a builder's receipt, so a small job that o
 - [ ] **R8** The commander gate, the captain block, the question check, the vice admiral, the ranks, `run-state.sh` and `flow.json` behave as before.
 
 Accepted limits:
-- A sailor's work copied by hand into new commits (cherry-pick, rebase) on a new branch in a new worktree is not recognised as the sailor's. The review, sign-off and tests still apply to it.
+- R3 recognises a sailor's or builder's work by its folder, branch or commits as they are on record. Work that left no such trace is not recognised: copied by hand into new commits (cherry-pick, rebase), or made on a detached HEAD in a worktree that is gone. The review, sign-off and tests still apply to it.
 - A chat's worktree with the same git name as a removed builder's worktree holds.
 - The reviewed worktree must still exist when the job merges.
 - The tool cannot measure "small"; the chat must ask for this way by name.

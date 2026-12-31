@@ -7224,7 +7224,7 @@ ship_review_cases() {
   cb_no() { ship_case "chat-built: $1" "HOLD: $2" 1 --chat-built "${@:3}"; ship_ok "chat-built: $1: no merge call" test ! -f "$S/merge.called"; }
   local cbf="--chat-built: the last review did not run in a linked worktree of this repo"
   local cbw="--chat-built: a builder or sailor worked in the reviewed folder"
-  local W CBB CBH CBL cbs
+  local W CBB CBH CBL cbs cbi
 
   cb_new cb1
   ship_case "chat-built: without the flag it holds as before" "HOLD: no implement-lane receipt from a worktree" 1
@@ -7297,6 +7297,19 @@ ship_review_cases() {
   cb_new cb51; cb_g -C "$W" push -q origin HEAD:refs/heads/built; cb_g -C "$S/repo" update-ref -d refs/remotes/origin/built; cb_built "$S/elsewhere" built; cb_no "commits also on origin under a builder's branch" "$cbk"
   cb_new cb52; cb_g -C "$S/repo" branch s/old main; cb_built "$S/elsewhere" gone-branch 2222222222222222222222222222222222222222; cb_built "$S/elsewhere2" main "$(cb_g -C "$S/repo" rev-parse main)"
   ship_case "chat-built: old receipts and s/ branches that hold none of its commits merge" "MERGE $CBH (chat-built)" 0 --chat-built
+  cb_new cb54; cb_g -C "$S/repo" worktree add -q --detach "$S/bld" "$CBH"; cb_built "$S/bld" "" "$(cb_g -C "$S/repo" rev-parse main)"; cb_no "a detached builder folder holding its commits" "$cbk"
+  cb_new cb55; mkdir "$S/plain"; cb_built "$S/plain"
+  ship_case "chat-built: a receipt folder that is no checkout merges" "MERGE $CBH (chat-built)" 0 --chat-built
+  cb_new cb56; mkdir "$S/broken"; echo junk > "$S/broken/.git"; cb_built "$S/broken"; cb_no "a receipt folder whose checkout cannot be read" "--chat-built: cannot tell whose this PR's commits are"
+  cb_new cb57; cb_g -C "$W" branch s/rex-one; cbs="$(printf '%0200d' 0)"; for cbi in $(seq 700); do cb_built "$S/elsewhere" "old/$cbs$cbi"; done; cb_no "a receipt list too long for one variable" "$cbk"
+  # a command that fails must hold, never read as "found nothing"
+  cbi=0; for cbs in 'awk *remotes*' 'jq *.dir\ //\ empty*' 'jq *.branch\ //\ empty*' 'jq *.head\ //\ empty*' 'jq *.branch\ ==\ *' 'grep -qxF\ -f*'; do
+    cbi=$((cbi+1)); cb_new "cbf$cbi"; cb_g -C "$S/repo" branch s/old main; printf '#!/usr/bin/env bash\ncase "$*" in %s) exit 2 ;; esac\nexec %s "$@"\n' "${cbs#* }" "$(command -v "${cbs%% *}")" > "$S/bin/${cbs%% *}"; chmod +x "$S/bin/${cbs%% *}"
+    cb_no "a failing ${cbs//\\/}" "--chat-built"
+  done
+  # git numbers a second worktree of the same folder name: job, job1
+  cb_new cb58; cbo="$S/a/${W##*/}"; mkdir "$S/a"; cb_g -C "$S/repo" worktree add -q -b j2 "$cbo" "$CBH"; cb_g -C "$S/repo" worktree move "$cbo" "$S/moved"; : > "$CBL"; cb_rev "$S/moved" j2 "$CBH" rv-1; pr_set '.headRefName="j2"'; cb_built "$cbo"
+  cb_no "a moved worktree git had numbered" "--chat-built: the reviewed worktree was a builder's or sailor's"
   cb_new cb53; jq -nc --arg r "$RUNID" '{event:"end",lane:"implement",rc:0,run:"im",flow_run_id:$r}' >> "$CBL"; cb_no "a builder receipt of this run with no folder" "--chat-built: a builder or sailor receipt of this run names no folder"
 
   # R4
