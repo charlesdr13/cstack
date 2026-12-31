@@ -42,15 +42,15 @@ Feature, debug, polish and fast-flow run the loop below; each command says only 
 4. **Implement.** Through the implement lane (`cstack:claude-implementer`) in a linked worktree, one per
    disjoint slice, in parallel worktrees for 2 or more (see Parallel), with `--req <IDs>`; `phase review` needs it.
    Or a chat writes a small job itself: flow `chat`, `git worktree add -b <branch> <new folder> origin/<default>`, commit, review `--dir <worktree> --base origin/<default>`; after a clean review `ship.sh ... --chat-built`; keep the worktree until the merge.
-5. **Review once.** One isolated review per run after the last implement, never one
-   per lane (plus one per fix slice, below). A GAPS verdict that only asks for more
-   tests becomes a `DEFERRED` item. Never feed the reviewer the implementer's output.
+5. **Commit, then review once.** Commit on a feature branch first: the review records `HEAD`, and code
+   committed after it holds the merge; review with `--base origin/<default>`. One isolated review per
+   run after the last implement, never one per lane (plus one per fix slice, below). A GAPS verdict that
+   only asks for more tests becomes a `DEFERRED` item. Never feed the reviewer the implementer's output.
    **Prove before fixing:** run each `Critical:`/`Required:` finding's `Repro:` in the
    implemented tree. Fix only proven ones (the run shows the failure), inline; a fix
    that needs a lane is a new fix slice with its own review. A fix is proved by its
-   `Repro:` passing plus `green.sh`, no second review; run a round 2 on the fixes only
-   for money, auth/security or data-loss changes. Unproven ones become
-   `DEFERRED "unproven: <finding>"`. Check from source instead: findings with no
+   `Repro:` passing plus `green.sh`; commit the fixes and review that commit (and record it) before ship,
+   which holds on code no review saw. Unproven ones become `DEFERRED "unproven: <finding>"`. Check from source instead: findings with no
    `Repro:` line (a missing requirement or check), and any `Critical:` on money,
    auth/security or data loss. Sign-off: `review: <n> proven, <m> dropped`.
    In a no-mistakes repo (`git remote get-url no-mistakes` succeeds), except a captain's piece, skip this
@@ -58,7 +58,7 @@ Feature, debug, polish and fast-flow run the loop below; each command says only 
    `/no-mistakes` with the plan's goal and requirements as `--intent`; its review,
    tests and CI are the gate, and any later fix goes back through it. Then
    `run-state.sh phase "$(pwd)" review "no-mistakes: passed, <PR url>"`.
-6. **Green, sign off, ship, close.** `green.sh`, `## Sign-off`, commit on a feature branch,
+6. **Green, sign off, ship, close.** `green.sh`, `## Sign-off`, commit the plan,
    push, open the PR, `ship.sh "$(pwd)" <pr> --run <id>` in the background. Close after it
    returns: `MERGE` then `run-state.sh close`, `HOLD` then stop with its line; "wait" kills
    it. The plan says `merge: hold <reason>` if told not to merge yet, to show someone

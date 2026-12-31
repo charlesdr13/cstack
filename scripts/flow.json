@@ -84,5 +84,18 @@
     },
     "first": "explore",
     "terminal": ["verify", "ship"]
+  },
+  "chat": {
+    "phases": {
+      "explore": {"next": ["plan"], "proof": "evidence-backed exploration"},
+      "plan": {"next": ["grill"], "proof": "plan in docs/specs"},
+      "grill": {"next": ["grill", "implement"], "proof": "Grill verdict"},
+      "implement": {"next": ["review"], "proof": "implementation receipt"},
+      "review": {"next": ["implement", "verify"], "proof": "review receipt"},
+      "verify": {"next": ["close", "ship"], "proof": "green output"},
+      "ship": {"next": ["close"], "proof": "ship.sh MERGE receipt or HOLD line"}
+    },
+    "first": "explore",
+    "terminal": ["verify", "ship"]
   }
 }
