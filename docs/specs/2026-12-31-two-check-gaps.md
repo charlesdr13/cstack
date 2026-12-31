@@ -14,8 +14,13 @@ Goal: every merge path in `scripts/ship.sh` holds when the reviewed commit is no
 - [ ] **R8** Every merge path holds when a later review of the same run started, or ended with an error, after the review that passed.
 - [ ] **R9** The version goes up one minor step in both `.claude-plugin` files.
 - [ ] **R10** No existing test is weakened or removed, and nothing that held before now passes.
+- [ ] **R11** Every flow text (README, the skill, the commands) gives the one order the merge check accepts: commit, review that commit, then push. A fix after a review is committed and reviewed again.
+- [ ] **R12** A review log with a line that cannot be read holds the merge; the message names the file and the line number and says to review again.
 
 ## Accepted limits
+
+- One unreadable line in a repo's review log holds every merge in that repo until it is removed. On purpose: the line may be a later review that did not pass.
+- A chat-built run left half-way needs `--force` to close.
 
 - A review record without a run id cannot be tied to a run, so a later one of those does not hold a merge.
 - `flow-status.sh` and `runs-sweep.sh` still print "no guidance" for old open runs named `fast-flow`: a message only, no check depends on it.

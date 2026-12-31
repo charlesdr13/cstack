@@ -41,12 +41,13 @@ SCRIPTS="$(dirname "$(readlink -f "$(command -v codex-run)")")"
    `apply` is a `FAILED` item and the diff stays in the worktree. Keep the
    worktree until green; return it after (`treehouse return --force "$WT"`, or
    `git worktree remove --force "$WT"`).
-5. **Review once.** `CHARLES_FAST_MODE=1 codex-run --lane review --dir "$(pwd)" --plan "$(pwd)/<plan>" --timeout 540 "<focus>"`
+5. **Commit, then review once.** Commit on a feature branch first: the review records `HEAD`, and code
+   committed after it holds the merge. `CHARLES_FAST_MODE=1 codex-run --lane review --dir "$(pwd)" --plan "$(pwd)/<plan>" --base origin/<default> --timeout 540 "<focus>"`
    (foreground, outer timeout 600; background with `--timeout 2700` for a heavy
    diff). Exit 3 is an empty diff: a `FAILED` item. Verify findings against source;
-   run one more implement cycle in the same worktree only for verified gaps.
+   run one more implement cycle in the same worktree only for verified gaps, then commit before reviewing again.
 6. **Green, sign off, commit, ship, close.** `"$SCRIPTS/green.sh" "$(pwd)"`, complete
-   `## Sign-off`, commit on a feature branch, push, open the PR, run
+   `## Sign-off`, commit the plan, push, open the PR, run
    `"$SCRIPTS/ship.sh" "$(pwd)" <pr> --run <id>` in the background. Close only after it
    returns: `MERGE` then `"$SCRIPTS/run-state.sh" close "$(pwd)" "<outcome>" --spec docs/specs/<plan>.md`,
    `HOLD` then stop with its one line; if the user says wait, kill it. The plan writes

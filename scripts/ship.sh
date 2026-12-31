@@ -9,7 +9,8 @@
 # --commander passes the risky-path and merge-deploys holds for soldiers' work that destroys no data;
 # with it, --skip-check lets a failed commit status (never a check run) of that name pass, and --approved
 # passes a destructive hold after Charles's yes: KEY is the one that hold printed, WORDS are his.
-# Every path holds on a change after the last passing review, or on a later review that did not finish.
+# Every path holds on a change after the last passing review, on a later review that did not finish, on a
+# passed review nobody recorded, and on a receipt line that cannot be read.
 # A git remote named no-mistakes holds unless --commander has a passed review of soldiers' work at the PR head.
 #
 # Prints `MERGE <sha>` (`WOULD MERGE <sha>` under --check; ` (chat-built)` follows under --chat-built) and exits 0, or
@@ -83,12 +84,22 @@ review_covers() { # $1 reviewed commit, $2 hold when head or base cannot be had;
     || hold "cannot tell what the last review saw: review again"
   [ -z "$why" ] || hold "$(head -n 1 <<<"$why") changed after the last review: review again"
 }
+# Holds on a receipt line that cannot be read (it may be a later review) and on a passed lane nobody recorded
+# (its findings are unknown); else fills REVIEW with last_review's lines. $1 prefixes the hold.
+read_review() {
+  local log="$DIR/.charles/dispatches.jsonl" n
+  readable_log "$log" || hold "${1}$(unread "$log")"
+  n="$(jq -rR --arg r "$RUN" 'fromjson? | select(.event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r) | .run' "$log" | sort -u | wc -l)" \
+    && [ "$n" -le "$(charles_review_count "$RUNMD")" ] || hold "${1}a review ran that is not recorded: record its result"
+  mapfile -t REVIEW < <(last_review)
+}
 # Of the last passing review of this run, four lines: its start row's head, dir and branch, and whether a
 # later review started or ended with an error without ever passing. The one reading all merge paths share.
 last_review() {
   jq -rnR --arg r "$RUN" '[inputs | fromjson? | select(type == "object" and .lane == "review")] as $E
-    | ([$E[] | select(.event == "end" and .rc == 0 and .flow_run_id == $r)] | last | .run) as $v
-    | ([range($E | length) | select($E[.].event == "start" and $E[.].run == $v)] | last) as $i
+    | ([range($E | length) | select($E[.] | .event == "end" and .rc == 0 and .flow_run_id == $r)] | last) as $z
+    | (if $z == null then null
+       else [range($z) | select($E[.] | .event == "start" and .run == $E[$z].run and .flow_run_id == $r)] | last end) as $i
     | [$E[] | select(.event == "end" and .rc == 0) | .run] as $ok
     | (if $i == null then {} else $E[$i] end | .head // "", .dir // "", .branch // ""),
       ($i != null and any($E[$i + 1:][]; .flow_run_id == $r and (.event == "start" or (.event == "end" and .rc != 0))
@@ -96,16 +107,15 @@ last_review() {
 }
 LATER="a later review did not finish: review again"
 captain_review() { # soldier work, reviewed up to the PR head; holds, else sets the caller's head and base
-  local rec
   # soldier work: a finished soldier implement lane in the folder this run's last review graded, before it
   jq -enR --arg r "$RUN" '[inputs | fromjson? | select(type == "object")] as $E
     | ([$E[] | .event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r] | rindex(true)) as $z
     | $z != null and ($E[$z].dir as $g | $g != null and any($E[:$z][];
         .event == "end" and .lane == "implement" and .rc == 0 and (.soldier // "") != "" and .dir == $g))' \
     "$DIR/.charles/dispatches.jsonl" >/dev/null 2>&1 || hold "--commander is for soldiers' work"
-  mapfile -t rec < <(last_review)
-  [ "${rec[3]:-}" != true ] || hold "$LATER"
-  review_covers "${rec[0]:-}" "cannot tell if it is destructive"
+  read_review ""
+  [ "${REVIEW[3]:-}" = false ] || hold "$LATER"
+  review_covers "${REVIEW[0]:-}" "cannot tell if it is destructive"
 }
 # a question, not a gate: in a subshell, where a failed check writes nothing and is only a "no"
 captain_passed() (
@@ -138,19 +148,23 @@ passed() { # every hold and status passed, once each
 
 jf() { jq -r "$1" <<<"$J"; }
 
+unread() { # $1 a receipt log readable_log refused: what is wrong with it and what to do
+  local n
+  n="$(jq -nrR 'first(inputs | select(test("\\S")) | select((fromjson? | type == "object") // false | not) | input_line_number)' "$1" 2>/dev/null)"
+  if [ -n "$n" ]; then echo "cannot read every line of $1: line $n is broken, so remove it and review again"
+  else echo "cannot read every line of $1: it has no records or cannot be opened, so review again"; fi
+}
+
 # ---- --chat-built: stands in for the builder's receipt; review_covers runs once the plan is known ----
 readable_log() { jq -enR '[inputs | select(test("\\S")) | fromjson | type == "object"] | length > 0 and all' "$1" >/dev/null 2>&1; }
 chat_built() {
-  local log="$DIR/.charles/dispatches.jsonl" logs rec dir branch own f d dirs at gitdir common worked pr
+  local log="$DIR/.charles/dispatches.jsonl" logs dir branch own f d dirs at gitdir common worked pr
   local no="--chat-built: cannot read the builder and sailor receipts"
   [ "$CMDR" -eq 0 ] || hold "--chat-built cannot be used with --commander"
-  readable_log "$log" || hold "--chat-built: cannot read every line of $log"
-  d="$(jq -rR --arg r "$RUN" 'fromjson? | select(.event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r) | .run' "$log" | sort -u | wc -l)" \
-    && [ "$d" -le "$(charles_review_count "$RUNMD")" ] || hold "--chat-built: a review ran that is not recorded: record its result"
-  mapfile -t rec < <(last_review)
-  SEEN="${rec[0]:-}"; dir="${rec[1]:-}"; branch="${rec[2]:-}"
+  read_review "--chat-built: "
+  SEEN="${REVIEW[0]:-}"; dir="${REVIEW[1]:-}"; branch="${REVIEW[2]:-}"
   [ -n "$SEEN" ] || hold "--chat-built: the last review records no commit"
-  [ "${rec[3]:-}" = false ] || hold "--chat-built: a later review did not finish"
+  [ "${REVIEW[3]:-}" = false ] || hold "--chat-built: a later review did not finish"
   # the folder has to be there: a removed worktree takes its own receipts with it
   [ -z "$dir" ] || [ -d "$dir" ] || hold "--chat-built: the reviewed worktree is gone: keep it until the merge"
   local unlinked="--chat-built: the last review did not run in a linked worktree of this repo"
@@ -162,7 +176,7 @@ chat_built() {
   logs=("$log")
   for f in "$own/.charles/dispatches.jsonl" "$dir/.charles/dispatches.jsonl"; do
     [ -e "$f" ] || [ -L "$f" ] || { [ -L "${f%/*}" ] && [ ! -e "${f%/*}" ]; } || continue # a dead link fails the read below
-    readable_log "$f" || hold "--chat-built: cannot read every line of $f"
+    readable_log "$f" || hold "--chat-built: $(unread "$f")"
     logs+=("$f")
   done
   # jq reads each file itself: cat glued a last line with no newline to the next one
@@ -538,12 +552,12 @@ cheap_checks() {
   check_scope; check_pr; check_run; check_plan
   # --commander compares in commander_gate, which every one of its merges passes
   if [ "$CHAT" -eq 1 ] || [ -z "$COMMANDER" ]; then
-    local head base rec
+    local head base
     if [ "$CHAT" -eq 0 ]; then
-      mapfile -t rec < <(last_review)
-      SEEN="${rec[0]:-}"
+      read_review ""
+      SEEN="${REVIEW[0]:-}"
       [ -n "$SEEN" ] || hold "the last review records no commit: review again"
-      [ "${rec[3]:-}" = false ] || hold "$LATER"
+      [ "${REVIEW[3]:-}" = false ] || hold "$LATER"
     fi
     review_covers "$SEEN" "cannot tell what the last review saw: review again"
   fi

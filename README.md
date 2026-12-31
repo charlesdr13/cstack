@@ -32,10 +32,10 @@ flowchart TD
     PLAN -.->|"risky: money · auth · migrations · 10+ reqs"| GRILL["grill-rounds"]
     GRILL -.-> IMPL
     PLAN --> IMPL["implement<br/>small edits inline · bigger slices on lanes<br/>parallel worktrees at 2+ slices"]
-    IMPL --> REV["one isolated review per run<br/><b>sol @ medium · luna/terra @ max</b>"]
+    IMPL --> REV["commit, then one isolated review per run<br/><b>sol @ medium · luna/terra @ max</b>"]
     REV --> GREEN{"green.sh<br/>real exit code"}
 
-    GREEN -->|"red, under 3 cycles: fix inline, no re-review"| GREEN
+    GREEN -->|"red, under 3 cycles: fix inline, commit, review again"| GREEN
     GREEN -->|"red, 3 cycles"| FAILED["FAILED item"]
     GREEN -->|green| CLOSE["sign-off · close run<br/>outcome → the committed plan"]
 
@@ -265,8 +265,9 @@ cannot verify itself cannot honestly say it is finished.
 
 ## Ship to merged
 
-After green, sign-off and the one review, the flow commits on a feature branch,
-opens the PR and runs `scripts/ship.sh`. It merges when a mechanical gate passes
+After green, the flow commits on a feature branch and only then runs the one review, of that commit
+(`--base`): the review records `HEAD`, so code committed afterwards holds the merge. It then signs off,
+commits the plan, opens the PR and runs `scripts/ship.sh`. It merges when a mechanical gate passes
 (CI green on the exact head commit, branch clean, review `open: 0` of the code
 being merged, no later review left unfinished, no risky paths, no deploy on merge) and otherwise stops with one `HOLD: <condition>`
 line. Deploys stay your call. Where a workflow deploys and the base branch's

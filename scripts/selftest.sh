@@ -2567,7 +2567,8 @@ fn_id="$(bash "$RS" init "$FN" fast-flow g)"; fn_md="$FN/.charles/runs/$fn_id/RU
 fn_t "fast-flow is recorded as fast" 'grep -qx -- "- flow: fast" "$fn_md"'
 sed -i 's/^- flow: fast$/- flow: fast-flow/' "$fn_md" # a run already open under the old name
 fn_t "an open fast-flow run: phase names are checked" '! bash "$RS" phase "$FN" nonsense >/dev/null 2>&1'
-fn_t "an open fast-flow run: the review text is checked" '! bash "$RS" phase "$FN" review "whatever, no open count" >/dev/null 2>&1'
+fn_err="$(bash "$RS" phase "$FN" review "whatever, no open count" 2>&1)"; fn_rc=$?
+fn_t "an open fast-flow run: the review text is checked" '[ "$fn_rc" -eq 2 ] && [[ "$fn_err" == *"review proof must end in"* ]]'
 fn_err="$(bash "$RS" phase "$FN" review "PASS; open: 0" 2>&1)"; fn_rc=$?
 fn_t "an open fast-flow run: review needs the builder receipt" '[ "$fn_rc" -eq 2 ] && [[ "$fn_err" == *"linked worktree"* ]]'
 fn_t "an open fast-flow run shows the fast flow next phase" 'bash "$RS" show "$FN" | grep -qx "next expected: explore"'
@@ -2580,7 +2581,12 @@ fn_t "chat: review needs no builder receipt" 'bash "$RS" phase "$FN" review "PAS
 fn_out="$(bash "$FS" "$FN" 2>&1)"
 fn_t "chat: a run left after review is mid-flow, as under fast" 'grep -q "ISSUE.*died mid-flow at review" <<<"$fn_out"'
 fn_t "chat has the phases of fast, no more and no fewer" 'jq -e ".chat == .fast" "$REPO_ROOT/scripts/flow.json" >/dev/null'
-fn_t "an open chat run can still be closed" 'bash "$RS" close "$FN" done --force >/dev/null 2>&1'
+# mid-flow it closes as a fast run does: --force, or once it is verified or shipped
+fn_t "an open chat run left mid-flow can still be closed by force" 'bash "$RS" close "$FN" done --force >/dev/null 2>&1'
+fn_id="$(bash "$RS" init "$FN" chat g)"
+fn_t "an open chat run can still be closed" 'bash "$RS" close "$FN" done >/dev/null 2>&1'
+fn_id="$(bash "$RS" init "$FN" chat g)"; bash "$RS" phase "$FN" review "PASS; open: 0" >/dev/null 2>&1; bash "$RS" phase "$FN" ship >/dev/null 2>&1
+fn_t "a reviewed and shipped chat run closes" 'bash "$RS" close "$FN" done >/dev/null 2>&1'
 
 NOFLOW="$BOX/no-flow"; mkdir -p "$NOFLOW/scripts"
 cp "$RS" "$NOFLOW/scripts/run-state.sh"
@@ -7395,6 +7401,7 @@ ship_chat_cases() {
   cb_new cb26; : > "$CBL"; cb_no "an empty receipt file" "review not from the reviewer lane (0 receipts for 1 reviews)"
   cb_new cb27; printf '{"event":"end","lane":"impl' >> "$CBL"; cb_no "a cut receipt line" "--chat-built: cannot read every line of"
   cb_new cb28; mkdir "$W/.charles"; : > "$W/.charles/dispatches.jsonl"; cb_no "an empty worktree receipt file" "--chat-built: cannot read every line of"
+  ship_ok "chat-built: an empty file says what to do" grep -qF "$W/.charles/dispatches.jsonl: it has no records or cannot be opened, so review again" <<<"$SHIP_OUT"
   cb_new cb29; cb_log 'del(.head)'; cb_no "a review with no head" "--chat-built: the last review records no commit"
   cb_new cb30; cb_log 'select(.event == "end")'; cb_no "a review with no start record" "--chat-built: the last review records no commit"
 
@@ -7676,6 +7683,24 @@ jq -nc '{event:"start",lane:"review",flow_run_id:"other",run:"rv-3"}' >> "$S/rep
 ship_case "a review that died before, or another run's, does not hold" "MERGE $SHIP_H" 0
 ship_new nv_nl10; printf '#!/usr/bin/env bash\ncase "$*" in %s) exit 2 ;; esac\nexec %s "$@"\n' '*"\$E[\$i]"*' "$(command -v jq)" > "$S/bin/jq"; chmod +x "$S/bin/jq"
 nr_no "a failing read of the last review" "the last review records no commit"
+# a review that passed its lane but was never recorded may have findings; a torn line may be a later review
+ship_new nv_un; nr_commit src/new.txt
+jq -nc --arg r "$RUNID" --arg h "$NRH" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-2",head:$h}, {event:"end",lane:"review",rc:0,flow_run_id:$r,run:"rv-2"}' >> "$S/repo/.charles/dispatches.jsonl"
+nr_no "a later review that nobody recorded" "a review ran that is not recorded: record its result"
+ship_new nv_other; jq -nc '{event:"end",lane:"review",rc:0,flow_run_id:"other",run:"rv-9"}' >> "$S/repo/.charles/dispatches.jsonl"
+ship_case "another run's unrecorded review does not hold" "MERGE $SHIP_H" 0
+ship_new nv_torn; printf '\n{"event":"start","lane":"review","run":"rv-2"\n' >> "$S/repo/.charles/dispatches.jsonl"
+nr_no "a torn row of a later review" "cannot read every line of $S/repo/.charles/dispatches.jsonl: line 5 is broken, so remove it and review again"
+ship_new nv_scalar; sed -i '1i 7' "$S/repo/.charles/dispatches.jsonl"
+nr_no "a line that is no record" "cannot read every line of $S/repo/.charles/dispatches.jsonl: line 1 is broken, so remove it and review again"
+# only the start row of the run that passed, written before its pass, says what was reviewed
+ship_new nv_id; nr_commit src/new.txt
+jq -nc --arg r "$RUNID" --arg h "$NRH" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-1",head:$h}' >> "$S/repo/.charles/dispatches.jsonl"
+nr_no "a start row after the pass under the same id" "src/new.txt changed after the last review"
+ship_new nv_id2; nr_commit src/new.txt
+{ jq -nc --arg h "$NRH" '{event:"start",lane:"review",flow_run_id:"other",run:"rv-1",head:$h}'; } > "$S/row"
+jq -c --slurpfile x "$S/row" 'if .event == "end" and .lane == "review" then $x[0], . else . end' "$S/repo/.charles/dispatches.jsonl" > "$S/d" && mv "$S/d" "$S/repo/.charles/dispatches.jsonl"
+nr_no "another run's start row under the same id" "src/new.txt changed after the last review"
 
 # --- [ship-chat: ship] ship.sh: --chat-built
 ship_chat_cases
@@ -8142,6 +8167,15 @@ nm_new p12; nm_again 1; nm_held "a later review that failed" "${NMC[@]}"
 cm_new p13; cm_file src/app.txt v2; nm_again 1; ship_case "--commander: a later review that failed holds" "HOLD: a later review did not finish: review again" 1 "${CM[@]}"; cm_nomerge "later failed review"
 cm_new p14; cm_file src/app.txt v2; jq -nc --arg r "$RUNID" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-2"}' >> "$S/repo/.charles/dispatches.jsonl"
 ship_case "--commander: a later review still running holds" "HOLD: a later review did not finish: review again" 1 "${CM[@]}"; cm_nomerge "later running review"
+cm_new p15; cm_file src/app.txt v2; CM_LATE=1 nm_again 0
+ship_case "--commander: a later review that nobody recorded holds" "HOLD: a review ran that is not recorded: record its result" 1 "${CM[@]}"; cm_nomerge "unrecorded review"
+cm_new p16; cm_file src/app.txt v2; printf '{"event":"start","lane":"review","run":"rv-2"\n' >> "$S/repo/.charles/dispatches.jsonl"
+ship_case "--commander: a torn receipt line holds" "HOLD: cannot read every line of" 1 "${CM[@]}"; cm_nomerge "torn line"
+# a newline in a folder name shifts the lines read back: a shifted reading never passes
+cm_new p17; cm_file src/app.txt v2; nm_log '/"event":"start"/s|"dir":"[^"]*"|"dir":"a\\nb"|'; nm_again 1
+ship_case "--commander: a folder name with a newline hides no later review" "HOLD: a later review did not finish: review again" 1 "${CM[@]}"; cm_nomerge "newline folder"
+nm_new p18; nm_again 0; nm_held "a later review that nobody recorded" "${NMC[@]}"
+nm_new p19; printf '{"event":"start","lane":"review","run":"rv-2"\n' >> "$S/repo/.charles/dispatches.jsonl"; nm_held "a torn receipt line" "${NMC[@]}"
 nm_new nh5; CM_LATE=1 cm_file src/app.txt v3; nm_held "a commit the review never saw" "${NMC[@]}"
 nm_new nh6; pr_set '.headRefOid="1111111111111111111111111111111111111111"'; nm_held "a head that cannot be fetched" "${NMC[@]}"
 nm_new nh7; nm_log 's/,"head":"[0-9a-f]*"//'; nm_held "a review with no commit on record" "${NMC[@]}"
