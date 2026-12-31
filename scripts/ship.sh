@@ -18,7 +18,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && p
 RSH="$SCRIPT_DIR/run-state.sh"
 . "$SCRIPT_DIR/automerge-cfg.sh"
 
-REPO_DIR=""; PR=""; RUN_ARG=""; TIMEOUT=1800; CHECK=0; HOLD_NOWRITE=0; COMMANDER=""; SKIPS=(); APPROVED=""; PASSED=(); GATE=""; CI_SKIPPED=(); CHAT=0; CMDR=0; SEEN=""
+REPO_DIR=""; PR=""; RUN_ARG=""; TIMEOUT=1800; CHECK=0; HOLD_NOWRITE=0; COMMANDER=""; SKIPS=(); APPROVED=""; PASSED=(); GATE=""; CI_SKIPPED=(); CHAT=0; CMDR=0; SEEN=""; WORKED=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --run) [ $# -ge 2 ] || { echo "ship.sh: --run needs an id" >&2; exit 2; }; RUN_ARG="$2"; shift 2 ;;
@@ -117,33 +117,74 @@ jf() { jq -r "$1" <<<"$J"; }
 folder_of() { git -C "$1" rev-parse --show-toplevel 2>/dev/null || realpath -m -- "$1"; }
 readable_log() { jq -enR '[inputs | select(test("\\S")) | fromjson | type == "object"] | length > 0 and all' "$1" >/dev/null 2>&1; }
 chat_built() {
-  local log="$DIR/.charles/dispatches.jsonl" logs rec dir branch own d pr
+  local log="$DIR/.charles/dispatches.jsonl" logs rec dir branch own f d at admin pr
   [ "$CMDR" -eq 0 ] || hold "--chat-built cannot be used with --commander"
   readable_log "$log" || hold "--chat-built: cannot read every line of $log"
   [ "$(jq -rR --arg r "$RUN" 'fromjson? | select(.event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r) | .run' "$log" | sort -u | wc -l)" \
     -le "$(charles_review_count "$RUNMD")" ] || hold "--chat-built: a review ran that is not recorded: record its result"
   mapfile -t rec < <(jq -rnR --arg r "$RUN" '[inputs | fromjson? | select(type == "object" and .lane == "review")] as $E
     | ([$E[] | select(.event == "end" and .rc == 0 and .flow_run_id == $r)] | last | .run) as $v
-    | [$E[] | select(.event == "start" and .run == $v)] | last | .head // "", .dir // "", .branch // ""' "$log" 2>/dev/null)
+    | ([range($E | length) | select($E[.].event == "start" and $E[.].run == $v)] | last) as $i
+    | [$E[] | select(.event == "end" and .rc == 0) | .run] as $ok
+    | (if $i == null then {} else $E[$i] end | .head // "", .dir // "", .branch // ""),
+      ($i != null and any($E[$i + 1:][]; .event == "start" and .flow_run_id == $r and (.run as $x | any($ok[]; . == $x) | not)))' "$log" 2>/dev/null)
   SEEN="${rec[0]:-}"; dir="${rec[1]:-}"; branch="${rec[2]:-}"
   [ -n "$SEEN" ] || hold "--chat-built: the last review records no commit"
-  # the folder test of charles_has_worktree_implement, and it must be this repo's
-  { if [ -d "$dir" ]; then
-      [ "$(cd "$dir" && pwd -P)" != "$DIR" ] && [ "$(charles_run_root "$dir")" = "$DIR" ] \
-        && [ "$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" != "$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]
-    else [ -n "$dir" ] && [ "$dir" != "$DIR" ]; fi; } || hold "--chat-built: the last review did not run in a linked worktree of this repo"
-  logs=("$log")
-  if [ -e "$dir/.charles/dispatches.jsonl" ]; then
-    readable_log "$dir/.charles/dispatches.jsonl" || hold "--chat-built: cannot read every line of $dir/.charles/dispatches.jsonl"
-    logs+=("$dir/.charles/dispatches.jsonl")
-  fi
+  [ "${rec[3]:-}" = false ] || hold "--chat-built: a later review did not finish"
+  # the folder has to be there: a removed worktree takes its own receipts with it
+  { [ -d "$dir" ] && [ "$(cd "$dir" && pwd -P)" != "$DIR" ] && [ "$(charles_run_root "$dir")" = "$DIR" ] \
+      && [ "$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" != "$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]; } \
+    || hold "--chat-built: the last review did not run in a linked worktree of this repo"
   own="$(folder_of "$dir")"
+  logs=("$log")
+  for f in "$own/.charles/dispatches.jsonl" "$dir/.charles/dispatches.jsonl"; do
+    [ -e "$f" ] || continue
+    readable_log "$f" || hold "--chat-built: cannot read every line of $f"
+    logs+=("$f")
+  done
+  WORKED="$(cat -- "${logs[@]}" | jq -cR 'fromjson? | objects | select(.lane == "implement" or .soldier)')" \
+    || hold "--chat-built: cannot read the builder and sailor receipts"
+  jq -se --arg r "$RUN" 'any(.[]; .flow_run_id == $r and (.dir // "") == "") | not' <<<"$WORKED" >/dev/null \
+    || hold "--chat-built: a builder or sailor receipt of this run names no folder"
+  # `git worktree move` keeps the name git first gave the worktree, so a gone folder of that name is this one
+  admin="$(basename -- "$(git -C "$dir" rev-parse --absolute-git-dir)" | tr -c 'A-Za-z0-9\n' -)"
   while IFS= read -r d; do
-    [ "$(folder_of "$d")" != "$own" ] || hold "--chat-built: a builder or sailor worked in the reviewed folder"
-  done < <(cat -- "${logs[@]}" | jq -rR 'fromjson? | objects | select(.lane == "implement" or .soldier) | .dir // empty' | sort -u)
+    [ -n "$d" ] || continue
+    at="$(folder_of "$d")"
+    [ -d "$d" ] || [[ "$at" != "$own"/* ]] || at="$own"
+    [ "$at" != "$own" ] || hold "--chat-built: a builder or sailor worked in the reviewed folder"
+  done < <(jq -r '.dir // empty' <<<"$WORKED" | sort -u)
   pr="$(jf '.headRefName // ""')"
   [[ "$pr" != s/* ]] || hold "--chat-built: an s/ branch is a sailor's"
   [ -n "$pr" ] && [ "$pr" = "$branch" ] || hold "--chat-built: the PR branch is not the one the last review graded"
+  ! grep -qxF -e "$pr" <<<"$(jq -r '.branch // empty' <<<"$WORKED")" || hold "--chat-built: a builder or sailor worked on this branch"
+  while IFS= read -r d; do
+    [ -z "$d" ] || [ -d "$d" ] || [ "$(printf '%s\n' "${d##*/}" | tr -c 'A-Za-z0-9\n' -)" != "$admin" ] \
+      || hold "--chat-built: the reviewed worktree was a builder's or sailor's"
+  done < <(jq -r '.dir // empty' <<<"$WORKED" | sort -u)
+}
+# a moved or re-checked-out piece keeps its commits: none of this PR's may be on a builder's or sailor's branch
+chat_apart() { # $1 PR head, $2 base
+  local mine refs heads names sha ref h theirs tips=()
+  local no="--chat-built: cannot tell whose this PR's commits are"
+  mine="$(cg rev-list "$1" "^$2")" || hold "$no"
+  [ -n "$mine" ] || return 0
+  refs="$(cg ls-remote --heads origin)" || hold "$no"
+  heads="$(cg for-each-ref --format='%(objectname) %(refname)' refs/heads refs/remotes/origin)" || hold "$no"
+  names="$(jq -r '.branch // empty' <<<"$WORKED")"
+  while read -r sha ref; do
+    [ -n "$sha" ] || continue
+    have_commit "$sha" "$ref" || hold "$no"
+    tips+=("$sha")
+  done < <(N="$names" awk 'BEGIN { n = split(ENVIRON["N"], a, "\n"); for (i = 1; i <= n; i++) w[a[i]] = 1 }
+    { r = $2; if (!sub(/^refs\/heads\//, "", r) && !sub(/^refs\/remotes\/origin\//, "", r)) next; if (r ~ /^s\// || r in w) print $1, $2 }' <<<"$refs"$'\n'"$heads")
+  # a receipt's own commit counts too, for one with no branch left to look at
+  while IFS= read -r h; do
+    [ -z "$h" ] || ! cg cat-file -e "$h^{commit}" 2>/dev/null || tips+=("$h")
+  done < <(jq -r '.head // empty' <<<"$WORKED" | sort -u)
+  [ "${#tips[@]}" -gt 0 ] || return 0
+  theirs="$(cg rev-list "${tips[@]}" "^$2")" || hold "$no"
+  ! grep -qxF -f <(printf '%s\n' "$mine") <<<"$theirs" || hold "--chat-built: a commit of this PR is a builder's or sailor's"
 }
 timed_out() { [ $((SECONDS - T0)) -ge "$TIMEOUT" ]; }
 
@@ -497,7 +538,7 @@ commander_deploy_lines() {
 cheap_checks() {
   BASE="$(jf .baseRefName)"; PASSED=(); GATE=""
   check_scope; check_pr; check_run; check_plan
-  if [ "$CHAT" -eq 1 ]; then local head base; review_covers "$SEEN" "cannot tell what the last review saw: review again"; fi
+  if [ "$CHAT" -eq 1 ]; then local head base; review_covers "$SEEN" "cannot tell what the last review saw: review again"; chat_apart "$head" "$base"; fi
   check_workflows_and_paths
 }
 

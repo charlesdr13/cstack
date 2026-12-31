@@ -25,9 +25,10 @@ SCRIPTS="$(dirname "$(readlink -f "$(command -v codex-run)")")"
 3. **Plan.** `docs/specs/YYYY-MM-DD-<topic>.md`, at most six `- [ ] **R#**`
    requirements, scope, green command. Open the run:
    `"$SCRIPTS/run-state.sh" init "$(pwd)" fast "<goal>" --spec docs/specs/<plan>.md`.
+   For a small job this chat writes itself (step 4), use flow `chat` in place of `fast`.
    No `.chunks.json`; if it needs 2+ chunks, route to `:feature`.
-4. **Implement.** A chat may write a small job itself in a linked worktree: open the run as flow
-   `chat`, commit, review with `--dir "$WT" --base origin/<default>`, and after a clean review merge
+4. **Implement.** A chat may write a small job itself in a linked worktree (flow `chat`): commit,
+   review with `--dir "$WT" --base origin/<default>`, and after a clean review merge
    with `ship.sh ... --chat-built`. Otherwise one implement lane (`cstack:claude-implementer`; `run-state.sh phase review`
    is refused without its worktree receipt) in a worktree (`treehouse get --lease --lease-holder fast-flow`, or
    `git worktree add .claude/worktrees/fast-<ts> HEAD`), via a Bash call with
