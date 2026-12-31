@@ -149,10 +149,11 @@ passed() { # every hold and status passed, once each
 jf() { jq -r "$1" <<<"$J"; }
 
 unread() { # $1 a receipt log readable_log refused: what is wrong with it and what to do
-  local n
-  n="$(jq -nrR 'first(inputs | select(test("\\S")) | select((fromjson? | type == "object") // false | not) | input_line_number)' "$1" 2>/dev/null)"
+  local n # counted here: input_line_number counts newlines, so it misses a cut-off last line
+  n="$(jq -nrR 'first(foreach inputs as $l (0; . + 1; select($l | test("\\S") and ((fromjson? | type == "object") // false | not))))' "$1" 2>/dev/null)"
   if [ -n "$n" ]; then echo "cannot read every line of $1: line $n is broken, so remove it and review again"
-  else echo "cannot read every line of $1: it has no records or cannot be opened, so review again"; fi
+  elif [ -f "$1" ] && [ -r "$1" ]; then echo "cannot read every line of $1: it has no records, so remove the empty file and review again"
+  else echo "cannot read every line of $1: it cannot be opened, so fix that and review again"; fi
 }
 
 # ---- --chat-built: stands in for the builder's receipt; review_covers runs once the plan is known ----

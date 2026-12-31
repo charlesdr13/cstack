@@ -7361,6 +7361,7 @@ ship_chat_cases() {
   cb_new cb22n; mkdir "$W/.charles"; jq -ncj --arg d "$W" '{event:"end",lane:"implement",rc:0,run:"im",dir:$d}' > "$W/.charles/dispatches.jsonl"
   cb_no "a worktree receipt with no final newline" "$cbw"
   cb_new cb22l; mkdir "$W/.charles"; ln -s "$S/nowhere" "$W/.charles/dispatches.jsonl"; cb_no "a worktree log that links nowhere" "--chat-built: cannot read every line of"
+  ship_ok "chat-built: a log that cannot be opened is not called empty" grep -qF "$W/.charles/dispatches.jsonl: it cannot be opened, so fix that and review again" <<<"$SHIP_OUT"
   cb_new cb22d; ln -s "$S/nowhere" "$W/.charles"; cb_no "a worktree .charles that links nowhere" "--chat-built: cannot read every line of"
   cb_new cb23; jq -nc --arg d "${W}2" '{event:"end",lane:"implement",rc:0,run:"im",dir:$d}' >> "$CBL"
   ship_case "chat-built: a builder in a folder that only starts the same is another folder" "MERGE $CBH (chat-built)" 0 --chat-built
@@ -7401,7 +7402,8 @@ ship_chat_cases() {
   cb_new cb26; : > "$CBL"; cb_no "an empty receipt file" "review not from the reviewer lane (0 receipts for 1 reviews)"
   cb_new cb27; printf '{"event":"end","lane":"impl' >> "$CBL"; cb_no "a cut receipt line" "--chat-built: cannot read every line of"
   cb_new cb28; mkdir "$W/.charles"; : > "$W/.charles/dispatches.jsonl"; cb_no "an empty worktree receipt file" "--chat-built: cannot read every line of"
-  ship_ok "chat-built: an empty file says what to do" grep -qF "$W/.charles/dispatches.jsonl: it has no records or cannot be opened, so review again" <<<"$SHIP_OUT"
+  ship_ok "chat-built: an empty file says what to do" grep -qF "$W/.charles/dispatches.jsonl: it has no records, so remove the empty file and review again" <<<"$SHIP_OUT"
+  rm "$W/.charles/dispatches.jsonl"; ship_case "chat-built: with the empty file removed it merges" "MERGE $CBH (chat-built)" 0 --chat-built
   cb_new cb29; cb_log 'del(.head)'; cb_no "a review with no head" "--chat-built: the last review records no commit"
   cb_new cb30; cb_log 'select(.event == "end")'; cb_no "a review with no start record" "--chat-built: the last review records no commit"
 
@@ -7533,6 +7535,11 @@ ship_new r5e; pr_set '.mergeStateStatus="BEHIND"'; jq '.mergeStateStatus="CLEAN"
 ship_case "BEHIND updates the branch once, re-gates the new head, merges it" "MERGE def456" 0
 ship_ok "update-branch called" test -f "$S/update.called"
 ship_ok "merge pins the new head" grep -qF -- "--match-head-commit $SHIP_H2" "$S/merge.called"
+ship_new r5j; cp -R "$SHIP_T/remote.git" "$S/remote.git"; dx_git -C "$S/repo" remote set-url origin "$S/remote.git" # its own origin: main moves
+echo b > "$S/repo/base.txt"; dx_git -C "$S/repo" add base.txt; dx_git -C "$S/repo" commit -qm b; dx_git -C "$S/repo" push -q origin main
+dx_git -C "$S/repo" checkout -q --detach "$SHIP_H"; dx_git -C "$S/repo" merge -q --no-edit main >/dev/null; r5m="$(dx_git -C "$S/repo" rev-parse HEAD)"
+pr_set '.mergeStateStatus="BEHIND"'; jq '.mergeStateStatus="CLEAN"|.headRefOid=$h' --arg h "$r5m" "$S/pr.json" > "$S/after-update.json"
+ship_case "an updated head that brings in the base's own file is still the reviewed code" "MERGE $r5m" 0
 ship_new r5f; pr_set '.mergeStateStatus="BEHIND"'; jq --arg h "$SHIP_H2" '.headRefOid=$h' "$S/pr.json" > "$S/after-update.json"
 ship_case "still behind after the update holds" "HOLD: branch behind base" 1
 ship_new r5g; echo 4 > "$S/behind"; ship_case "behind_by > 0 on a CLEAN PR counts as behind" "HOLD: branch behind base" 1 --check
@@ -7691,6 +7698,9 @@ ship_new nv_other; jq -nc '{event:"end",lane:"review",rc:0,flow_run_id:"other",r
 ship_case "another run's unrecorded review does not hold" "MERGE $SHIP_H" 0
 ship_new nv_torn; printf '\n{"event":"start","lane":"review","run":"rv-2"\n' >> "$S/repo/.charles/dispatches.jsonl"
 nr_no "a torn row of a later review" "cannot read every line of $S/repo/.charles/dispatches.jsonl: line 5 is broken, so remove it and review again"
+# the last line has no newline: it still counts, or the hold names a good record to delete
+ship_new nv_cut; printf '{"event":"start","lane":"rev' >> "$S/repo/.charles/dispatches.jsonl"
+nr_no "a cut-off last line is named by its own number" "cannot read every line of $S/repo/.charles/dispatches.jsonl: line 4 is broken, so remove it and review again"
 ship_new nv_scalar; sed -i '1i 7' "$S/repo/.charles/dispatches.jsonl"
 nr_no "a line that is no record" "cannot read every line of $S/repo/.charles/dispatches.jsonl: line 1 is broken, so remove it and review again"
 # only the start row of the run that passed, written before its pass, says what was reviewed
