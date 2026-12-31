@@ -10505,6 +10505,63 @@ ho_msg ho_bad_rec; [ "$(cat "$HO/bin/msg")" = "$ho_plain" ] && [[ "$ho_out" == *
 ho_bad_json() { printf '{"run":\n\377\n[1]\n' > "$ho_wh/proj/ann/reflections.jsonl"; }
 ho_msg ho_bad_json; [ "$(cat "$HO/bin/msg")" = "$ho_plain" ] && [[ "$ho_out" == *"STARTED proj/one"* ]]; ho_t "handout: a broken record still starts the piece" $?
 
+# --- [queue-row: queue] shipyard queue, show: the work-log row of a job ----------------------------------------------
+ho_new; ho_before="$(ho_snap)"; ho_bad=""
+for ho_x in '""' '"  "' '"a\nb"' '"a\n"' '"a\u2028b"' 5 null true '[]'; do
+  ho_out="$(ho_piece one app/one | jq -c --argjson v "$ho_x" '[. + {row: $v}]' | ho_w queue "$ho_p" --file -)"
+  [ "$ho_out" = "REFUSED: one: row must be one line" ] || ho_bad="$ho_bad $ho_x=$ho_out"
+done
+ho_out="$ho_bad"; [ -z "$ho_bad" ] && [ "$(ho_snap)" = "$ho_before" ]; ho_t "queue refuses a row that is not one line of text" $?
+ho_row=' Zeile é \ "q"  7 '; ho_log="$ho_p/.charles/dispatches.jsonl"; mkdir -p "$ho_p/.charles/runs"
+ho_job() { # ho_job RUN TS SAILOR BRANCH [SAILOR BRANCH...]: one review grades these sailors' turns; TS "now" or a day
+  local r="$1" t="$2" i=0; shift 2; [ "$t" != now ] || t="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  while [ "$#" -gt 1 ]; do i=$((i+1))
+    jq -nc --arg r "$r" --arg t "$t" --arg s "$1" --arg b "$2" --arg d "/ho/$r$i" '({event:"start",lane:"implement"},{event:"end",lane:"implement"},{event:"end",lane:"review",rc:0})
+      | . + {ts:$t,run:($r+$s),soldier:$s,branch:$b,dir:$d,flow_run_id:$r}' >> "$ho_log"; shift 2; done
+  mkdir -p "$ho_p/.charles/runs/$r"; printf '# Run %s\n\n- goal: g\n- started: %s\n' "$r" "$t" > "$ho_p/.charles/runs/$r/RUN.md"; }
+ho_show() { ho_out="$(ho_w show proj --json)"; }
+ho_rows() { jq -c '[.projects[0].soldiers[] | .name as $n | .missions[] | [$n, .run, .row]] | sort' <<<"$ho_out"; }
+ho_is() { ho_show; [ "$(ho_rows)" = "$(jq -c sort <<<"$1")" ] && jq -e '.problems == []' <<<"$ho_out" >/dev/null; }
+ho_add "$(ho_piece one app/one | jq -c --arg r "$ho_row" '. + {row:$r}')"; ho_job j now ann s/ann-one
+ho_want="$(jq -nc --arg r "$ho_row" '[["ann","j",$r]]')"
+ho_is "$ho_want"; ho_t "show: a mission under review has the row of its piece, character for character" $?
+printf '\n## Outcome\n\nclosed: 2099-01-01T00:00:00Z\n' >> "$ho_p/.charles/runs/j/RUN.md"
+ho_is "$ho_want"; ho_t "show: and after the close" $?
+sl_git -C "$ho_p" commit -q --allow-empty -m 'one (#7)'; sl_git -C "$ho_p" push -q origin HEAD:main
+jq -nc --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{event:"warcamp",action:"pushed",ts:$t,branch:"s/ann-one",pr:"https://x/pull/7"}' >> "$ho_log"
+ho_w handout >/dev/null; ho_is "$ho_want" && jq -e '.projects[0].soldiers[0].missions[0].merged' <<<"$ho_out" >/dev/null; ho_t "show: and after the merge" $?
+ho_w queue "$ho_p" --drop one >/dev/null; ho_wait; ho_is "$ho_want"; ho_t "show: and after the piece has left the list" $?
+
+# pieces and turns by hand
+ho_new; mkdir -p "$ho_p/.charles/runs"; for n in ann-2 bob cy; do mkdir -p "$ho_wh/proj/$n"; echo 'Field: x' > "$ho_wh/proj/$n/agent.md"; done
+ho_rec_piece() { jq -nc --arg i "$1" --argjson r "${2:-null}" '{event:"piece",id:$i,files:["app/a"]} + (if $r == null then {} else {row:$r} end)' >> "$ho_q"; }
+ho_rec_start() { jq -nc --arg i "$1" --arg s "$2" --arg d "${3:-02}" '{event:"start",id:$i,sailor:$s,branch:("s/"+$s+"-"+$i),at:("2026-01-"+$d+"T00:00:00Z")}' >> "$ho_q"; }
+: > "$ho_q"
+ho_rec_piece a '"RA"'; ho_rec_start a ann; ho_rec_piece b '"RB"'; ho_rec_start b bob; ho_rec_piece n; ho_rec_start n bob; ho_rec_piece d '"RD"'; ho_rec_start d ann
+ho_rec_piece 2-x '"R-ann"'; ho_rec_start 2-x ann; ho_rec_piece x '"R-two"'; ho_rec_start x ann-2
+ho_rec_start a ann 09   # a resumed start is written again, later: the first one counts
+ho_rec_piece five 5; ho_rec_start five ann; ho_rec_piece empty '""'; ho_rec_start empty ann
+ho_rec_piece late '"RL"'; echo '{"event":"start","id":"late","sailor":"ann","branch":"s/ann-late"}' >> "$ho_q"   # no time
+ho_t3() { ho_job "$1" 2026-01-03T00:00:00Z "${@:2}"; }
+ho_t3 plain ann s/ann-a; ho_job before 2026-01-01T00:00:00Z ann s/ann-a; ho_job same 2026-01-02T00:00:00Z ann s/ann-a; ho_t3 other ann s/ann-a2; ho_t3 rowless bob s/bob-n
+ho_t3 c1 ann s/ann-2-x; ho_t3 c2 ann-2 s/ann-2-x
+ho_t3 pair ann s/ann-a bob s/bob-b; ho_t3 half ann s/ann-a bob s/bob-n; ho_t3 helped ann s/ann-a cy s/ann-a; ho_t3 two ann s/ann-a ann s/ann-d
+ho_t3 five ann s/ann-five; ho_t3 empty ann s/ann-empty; ho_t3 late ann s/ann-late
+ho_want='[["ann","plain","RA"],["ann","before",null],["ann","same","RA"],["ann","other",null],["bob","rowless",null],["ann","c1","R-ann"],["ann-2","c2","R-two"],
+  ["ann","pair","RA"],["bob","pair","RB"],["ann","half","RA"],["bob","half",null],["ann","helped","RA"],["cy","helped","RA"],["ann","two",null],
+  ["ann","five",null],["ann","empty",null],["ann","late",null]]'
+ho_is "$ho_want"; ho_t "show: each job has the row of its own piece, else null or none" $?
+ho_x="$(jq -c . <<<"$ho_out")"; cp "$ho_q" "$HO/q"
+jq -c 'del(.row)' "$HO/q" > "$ho_q"; ho_show
+[ "$(jq -c . <<<"$ho_out")" = "$(jq -c 'del(.projects[].soldiers[].missions[].row)' <<<"$ho_x")" ] && [ "$ho_out" != "" ]; ho_t "show: rows change nothing else" $?
+ho_none="$(jq -c 'map(.[2] = null)' <<<"$ho_want")"
+{ printf 'junk\n[1]\n\377\n{"event":"piece","id":["u"],"row":"Z"}\n{"event":"start","id":["u"]}\n{"event":"start","id":"gone","sailor":"ann","branch":"s/ann-a","at":"2000"}\n'; cat "$HO/q"; printf '{"event":"piece","id":"a","ro'; } > "$ho_q"
+ho_is "$ho_want"; ho_t "show: broken lines of the queue are passed over" $?
+: > "$ho_q"; ho_is "$ho_none"; ho_t "show: an empty queue file gives no row" $?
+rm "$ho_q"; ho_is "$ho_none"; ho_t "show: a missing queue file gives no row" $?
+mkdir "$ho_q"; ho_is "$ho_none"; ho_t "show: a queue file that cannot be read gives no row and no error" $?
+rmdir "$ho_q"
+
 # --- [idle-start: queue] handout: a sailor that comes up without tools
 # a sailor that comes up without tools after a hand-out is listed, not lost
 printf '#!/usr/bin/env bash\nexit 0\n' > "$HO/bin/socat"; cp "$HO/bin/socat" "$HO/bin/bwrap"

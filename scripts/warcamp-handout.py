@@ -31,7 +31,7 @@ clean, maybe, Refused = roster.printable, roster.maybe, roster.Refused
 J5 = os.environ.get("WARCAMP_J5") or os.path.expanduser("~/.local/bin/j5")
 MODEL = "claude-sonnet-5-6"
 ID = re.compile(r"[a-z][a-z0-9-]{0,39}")
-KEYS = {"id", "goal", "files", "prove", "brief", "after", "sailor", "field", "heavy", "aim"}
+KEYS = {"id", "goal", "files", "prove", "brief", "after", "sailor", "field", "heavy", "aim", "row"}
 SMALL = re.compile(r"small( *: *\S.*)?", re.I)
 HEADER = re.compile(r"^(\(detached \w+\)|\S+)  (\S+)  (.+?)  \(review rounds: [^)]*\)$")
 # states of `shipyard next` in which a piece waits for the captain
@@ -181,6 +181,8 @@ def check(new, known, sailors):
         else:
             need(one_line(p.get("field")), "without a sailor, field must say in one line what a new one is for")
         need("field" not in p or one_line(p["field"]), "field must be one line")
+        # a line break at the end passes one_line; the id must come back character for character
+        need("row" not in p or one_line(p["row"]) and p["row"].splitlines() == [p["row"]], "row must be one line")
         need(isinstance(p.get("brief", ""), str), "brief must be text")
         need(isinstance(p.get("heavy", False), bool), "heavy must be true or false")
         need(isinstance(p.get("after", []), list) and all(isinstance(a, str) for a in p.get("after", [])),
