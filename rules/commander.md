@@ -51,9 +51,9 @@ A small fix (one area, nothing on money, sign-in or stored data) is one piece: n
 1. Run `wiki` and `wiki search "<topic>"`, read matches, have the checker compare them with code. Learn from wiki and live setup what the change runs behind (proxy, Cloudflare, Windows); send one proof command through it.
 2. `shipyard show <project>` lists sailors; read their agent.md and lessons.md (~/.warcamp/<project>/<name>/).
 3. Split by sailors' areas into every piece you can name now, sharing no files, as a JSON list: run `shipyard queue <repo dir> --file <file>`:
-   `[{"id": "parser", "goal": "...", "aim": "200 files/s", "files": ["src/parse/"], "prove": ["cargo test parse"], "brief": "...", "sailor": "rex", "heavy": true},`
+   `[{"id": "parser", "goal": "...", "aim": "200 files/s", "files": ["src/parse/"], "prove": ["cargo test parse"], "brief": "...", "sailor": "rex", "heavy": true, "row":"<row-id>"},`
    ` {"id": "parse-screen", "goal": "...", "aim": "small", "files": ["app/parse.tsx"], "prove": ["bun test parse"], "field": "React screens", "after": ["parser"]}]`
-4. `id`: always new. `sailor`: the area's sailor, else `field`, same short text each time. `aim`: `small`, `small: <why>` or text with a number. `brief`: wiki facts (sailors cannot read it). `after`: pieces to merge first. `heavy: true`: Rust or app build.
+4. `id`: always new. `sailor`: the area's sailor, else `field`, same short text always. `aim`: `small`, `small: <why>` or text with a number. `brief`: wiki facts (sailors cannot read it). `after`: merge-first pieces. `heavy: true`: Rust/app build. `row`: work-log row id.
 5. The script starts pieces, recruits lasting sailors; `shipyard next` says what waits and why. Over 1 piece waiting for your check stops new starts: check first. Redo a stopped piece: `shipyard queue <repo dir> --drop <id>`, then a new id. Never write to ~/.warcamp by hand.
 
 ## Check and review

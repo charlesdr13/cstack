@@ -248,8 +248,31 @@ def reviewing(repo):
             and r["ts"] >= since]
 
 
-def missions_of(repo):
-    """[(soldier names, mission)] for every run whose review was the first to grade a soldier's turn."""
+def queued_rows(project):
+    """(sailor, branch) -> (when a piece was first handed out there, its work-log row or None), from the queue,
+    which only grows. A branch name alone can belong to two pieces: s/ann-2-x is ann's 2-x and ann-2's x."""
+    rows, found = {}, {}
+    try:
+        lines = read(os.path.join(HOME, project, "queue.jsonl")).split("\n")
+    except OSError:
+        return {}
+    for line in lines:
+        try:
+            r = json.loads(line)
+            event, key = r.get("event"), r.get("id")
+            if event == "piece":
+                row = r.get("row")
+                rows[key] = row if isinstance(row, str) else None
+            elif event == "start" and key in rows:
+                found.setdefault((text(r, "sailor"), text(r, "branch")), (text(r, "at"), rows[key]))
+        except (ValueError, RecursionError, AttributeError, TypeError):
+            continue
+    return found
+
+
+def missions_of(repo, queued=None):
+    """[(soldier names, mission)] for every run whose review was the first to grade a soldier's turn.
+    With queued_rows(), a mission also has `row`; sailors of one run with different rows each get their own."""
     records = records_of(repo)
     turns, graded, greens, pushes, reviews, ended = {}, {}, {}, [], {}, {}
     for r in records:
@@ -319,13 +342,23 @@ def missions_of(repo):
             rules += [(-3, "reopened")] * run["reopened"]
             points = sum(n for n, _ in rules)
             why = ["%+d %s" % rule for rule in rules]
-        found.append((sorted({text(r, "soldier") for r in lanes}), {
+        mission = {
             "run": run_id, "goal": run["goal"], "branch": branches[0] if branches else None,
             "at": run["closed"] or run["started"] or None, "state": run["state"], "reviews": len(run["reviews"]),
             "proven": proven[-1] if proven else None,
             "first_clean": False if proven and proven[0] else True if proven[:1] == [0] and clean[0] else None,
             "points": points, "why": why, "pr": pr,
-            "merged": bool(commits), "refused": sum(text(p, "action") == "refused" for p in mine)}))
+            "merged": bool(commits), "refused": sum(text(p, "action") == "refused" for p in mine)}
+        own = {}  # sailor -> rows of the pieces this run's turns were handed out for
+        for r in lanes:
+            at, row = (queued or {}).get((text(r, "soldier"), text(r, "branch")), ("", None))
+            # a turn that is not this piece's counts as no row: an earlier one on the branch is not its
+            own.setdefault(text(r, "soldier"), set()).add(row if at and text(r, "ts") >= at else None)
+        who = {}
+        for name in sorted({text(r, "soldier") for r in lanes}):
+            got = own[name]  # never another sailor's: no row is better than a wrong one
+            who.setdefault(next(iter(got)) if len(got) == 1 else None, []).append(name)
+        found += [(names, dict(mission, row=row) if row else mission) for row, names in who.items()]
     found.sort(key=lambda m: (m[1]["at"] or "", m[1]["run"]), reverse=True)
     return found
 
@@ -368,7 +401,7 @@ def collect(only):
                 if not os.path.isdir(path):
                     raise OSError("no folder at %s" % path)
                 running = reviewing(path)
-                missions = missions_of(path)
+                missions = missions_of(path, queued_rows(project))
         except Exception as e:  # one bad project must not hide the others
             problems.append("%s: cannot read its records (%s)" % (project, e))
         entry = {"project": project, "path": path, "soldiers": []}
