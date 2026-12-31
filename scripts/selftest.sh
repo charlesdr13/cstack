@@ -2,6 +2,43 @@
 # selftest.sh — asserts the plugin's scripts and hooks behave as specified.
 # ponytail: one runnable check for the only non-trivial branch logic in the plugin.
 set -uo pipefail
+
+# Every part starts at a mark: "# --- [name] title", or "# --- [name: other] title" when it also needs part `other`.
+# --list prints them. --only runs [setup], the named parts, the parts those need, and [end].
+only=
+if [ "$#" -gt 0 ]; then
+  st_parts() { # st_parts list|run [PART...]; `run` blanks the lines it leaves out, so line numbers stay true
+    awk -v mode="$1" -v ask="${*:2}" '
+      /^# --- \[/ { h = substr($0, 8); sub(/\].*/, "", h); k = split(h, w, /[: ]+/); name[++n] = w[1]; at[n] = NR
+                    for (i = 2; i <= k; i++) need[n] = need[n] " " w[i] }
+      { line[NR] = $0 }
+      END {
+        at[n + 1] = NR + 1
+        if (mode == "list") {
+          for (i = 2; i < n; i++) printf "%-22s %5d-%d%s\n", name[i], at[i], at[i + 1] - 1, need[i] ? "  needs" need[i] : ""
+          exit
+        }
+        want = " " ask " "
+        for (i = n; i; i--) if (i == 1 || i == n || index(want, " " name[i] " ")) { on[i] = 1; want = want need[i] " " }
+        for (i = 2; i < n; i++) if (on[i]) ran = ran " " name[i]
+        for (l = 1; l <= NR; l++) { while (l >= at[p + 1]) p++; print on[p] ? line[l] : l == at[1] - 1 ? "only=\"" substr(ran, 2) "\"" : "" }
+      }' "$0"
+  }
+  st_list="$(st_parts list)"
+  if [ "$*" = --list ]; then printf '%s\n' "$st_list"; exit 0; fi
+  st_bad=""; [ "$1" = --only ] && [ "$#" -gt 1 ] || st_bad="usage: bash scripts/selftest.sh [--list | --only <part> [<part> ...]]"
+  shift
+  for st_part in "$@"; do
+    awk -v p="$st_part" '$1 == p { f = 1 } END { exit !f }' <<<"$st_list" || st_bad="${st_bad:-no such part: $st_part}"
+  done
+  if [ -n "$st_bad" ]; then printf '%s\nParts:\n%s\n' "$st_bad" "$st_list" >&2; exit 2; fi
+  st_code="$(st_parts run "$@")"
+  # a helper from a part that is not named as needed: its tests would not run, so stop
+  command_not_found_handle() { echo "  FAIL  $1: command not found; name the part that has it in this part's mark" >&2; kill -TERM $$; }
+  set --; eval "$(tail -n "+$LINENO" <<<"$st_code")"; exit  # eval counts on from this line
+fi
+
+# --- [setup] shared by every part; no tests here ------------------------------
 # The stubs below exercise the codex/grok lanes; the claude default is tested explicitly.
 export CHARLES_DEFAULT_ENGINE=
 # pin the orchestrator so tests behave the same when run from Codex or Grok
@@ -22,7 +59,54 @@ mkdir -p "$BOX/plain"
 mkdir -p "$BOX/stub-bin"; printf '#!/usr/bin/env bash\nexit 1\n' > "$BOX/stub-bin/grok"; chmod +x "$BOX/stub-bin/grok"
 PATH="$BOX/stub-bin:$PATH"
 
-# --- scripts reached through a PATH symlink must still find run-common.sh -----
+# Paths and helpers more than one part uses.
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+GREEN="$(cd "$(dirname "$0")/.." && pwd)/scripts/green.sh"
+PARALLEL="$(cd "$(dirname "$0")/.." && pwd)/scripts/parallel-chunks.sh"
+RS="$(cd "$(dirname "$0")/.." && pwd)/scripts/run-state.sh"
+RUN_SH="$(cd "$(dirname "$0")/.." && pwd)/scripts/codex-run.sh"
+WARN="$(cd "$(dirname "$0")/.." && pwd)/hooks/warn-open-runs.sh"
+LINK="$(cd "$(dirname "$0")/.." && pwd)/hooks/link-dispatcher.sh"
+VR="$(cd "$(dirname "$0")/.." && pwd)/scripts/verify-receipt.sh"
+LS="$(cd "$(dirname "$0")/.." && pwd)/scripts/lane-status.sh"
+FS="$(cd "$(dirname "$0")/.." && pwd)/scripts/flow-status.sh"
+SWEEP="$(cd "$(dirname "$0")/.." && pwd)/scripts/runs-sweep.sh"
+DOCTOR="$(cd "$(dirname "$0")/.." && pwd)/scripts/doctor.sh"
+US="$(cd "$(dirname "$0")/.." && pwd)/scripts/unsourced.sh"
+RECEIPT="$(cd "$(dirname "$0")/.." && pwd)/hooks/claude-lane-receipt.sh"
+MS="$(cd "$(dirname "$0")/.." && pwd)/scripts/mission.sh"
+WCS="$(cd "$(dirname "$0")/.." && pwd)/scripts/warcamp.sh"
+WN_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+FLOW_JSON="$REPO_ROOT/scripts/flow.json"
+mr_git() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -C "$@"; }
+dx_git() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -c user.name=t -c user.email=t@example.invalid "$@"; }
+sl_git() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -c user.name=t -c user.email=t@example.invalid "$@"; }
+dr_run() { (cd "$S/repo" && XDG_CONFIG_HOME="$S/cfg" bash "$DOCTOR" 2>&1 | grep 'automerge:'); }
+make_unsourced_repo() {
+  local dir="$1"
+  mkdir -p "$dir/.charles"
+  ( cd "$dir" && git init -q && git config user.name tester && git config user.email tester@example.invalid &&
+    printf 'base\n' > tracked && git add tracked && git commit -qm init ) >/dev/null 2>&1
+}
+parallel_fixture() { # parallel_fixture REPO WORKTREE GREEN-COMMAND [TRACKED-OUTSIDE]
+  local repo="$1" worktree="$2" green_command="$3" tracked_outside="${4:-}" shared_file="${5:-}"
+  mkdir -p "$repo" "$(dirname "$worktree")"
+  (
+    cd "$repo" && git init -q && git config user.name tester \
+      && git config user.email tester@example.invalid \
+      && printf 'green = "%s"\n' "$green_command" > .charles.toml \
+      && printf 'base\n' > alpha && printf 'base\n' > beta \
+      && { [ "$tracked_outside" != tracked ] || printf 'base\n' > outside; } \
+      && { [ -z "$shared_file" ] || printf 'base\nbase\nbase\n' > "$shared_file"; } \
+      && git add . && git commit -qm init
+  )
+  git -C "$repo" worktree add -q "$worktree" HEAD
+}
+wn_rest() { # wn_rest STATE HEAD [MERGE-SHA]: the REST reply for HEAD's commit; "merged" is closed with merged_at
+  jq -nc --arg s "$1" --arg h "$2" --arg m "${3:-}" '[{number:7,state:(if $s == "open" then "open" else "closed" end),merged_at:(if $s == "merged" then "2026-01-01T00:00:00Z" else null end),merge_commit_sha:$m,head:{sha:$h}}]' > "$W/pulls"
+}
+
+# --- [symlinks] scripts reached through a PATH symlink must still find run-common.sh -----
 # v2.30.0 sourced "$SCRIPT_DIR/run-common.sh" with SCRIPT_DIR taken from an
 # UNRESOLVED $BASH_SOURCE, so every dispatch through the ~/.local/bin symlink
 # died with "No such file or directory". A max-effort review had just passed the
@@ -44,11 +128,10 @@ else
   echo "  FAIL  symlinked invocation cannot find run-common.sh:$sym_bad"; fail=$((fail+1))
 fi
 
-# --- every script must start with a real shebang ------------------------------
+# --- [shebangs] every script must start with a real shebang ------------------------------
 # codex-run.sh carried a blank line 1 for months: the kernel saw no shebang, so
 # exec'ing it directly (timeout codex-run, cron, any non-bash caller) fell back
 # to sh and died on `set -o pipefail`. Invoking it as `bash codex-run.sh` hid it.
-REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 shebang_bad=""
 for f in "$REPO_ROOT"/scripts/*.sh "$REPO_ROOT"/hooks/*.sh; do
   [ -f "$f" ] || continue
@@ -70,8 +153,7 @@ else
   echo "  FAIL  hooks matcher must contain both Agent and Task"; fail=$((fail+1))
 fi
 
-# --- script hardening ---------------------------------------------------------
-GREEN="$(cd "$(dirname "$0")/.." && pwd)/scripts/green.sh"
+# --- [hardening] script hardening ---------------------------------------------------------
 GD="$BOX/green"; mkdir -p "$GD"
 printf 'green = "exit 124"\ngreen_timeout = 7\n' > "$GD/.charles.toml"
 green_out="$(bash "$GREEN" "$GD" 2>&1)"; green_rc=$?
@@ -101,23 +183,7 @@ else
   echo "  FAIL  green must reject a non-integer timeout with a warning (rc=$green_rc)"; fail=$((fail+1))
 fi
 
-PARALLEL="$(cd "$(dirname "$0")/.." && pwd)/scripts/parallel-chunks.sh"
 PD="$BOX/parallel"; mkdir -p "$PD/bin"
-
-parallel_fixture() { # parallel_fixture REPO WORKTREE GREEN-COMMAND [TRACKED-OUTSIDE]
-  local repo="$1" worktree="$2" green_command="$3" tracked_outside="${4:-}" shared_file="${5:-}"
-  mkdir -p "$repo" "$(dirname "$worktree")"
-  (
-    cd "$repo" && git init -q && git config user.name tester \
-      && git config user.email tester@example.invalid \
-      && printf 'green = "%s"\n' "$green_command" > .charles.toml \
-      && printf 'base\n' > alpha && printf 'base\n' > beta \
-      && { [ "$tracked_outside" != tracked ] || printf 'base\n' > outside; } \
-      && { [ -z "$shared_file" ] || printf 'base\nbase\nbase\n' > "$shared_file"; } \
-      && git add . && git commit -qm init
-  )
-  git -C "$repo" worktree add -q "$worktree" HEAD
-}
 
 parallel_swap_fixture() { # parallel_swap_fixture REPO WORKTREE
   local repo="$1" worktree="$2"
@@ -727,12 +793,7 @@ else
   echo "  FAIL  target HEAD move must refuse before merge (rc=$head_moved_rc)"; fail=$((fail+1))
 fi
 
-# --- run state lifecycle ------------------------------------------------------
-RS="$(cd "$(dirname "$0")/.." && pwd)/scripts/run-state.sh"
-RUN_SH="$(cd "$(dirname "$0")/.." && pwd)/scripts/codex-run.sh"
-WARN="$(cd "$(dirname "$0")/.." && pwd)/hooks/warn-open-runs.sh"
-
-# --- main-tree guard ----------------------------------------------------------
+# --- [main-tree-guard] main-tree guard ----------------------------------------------------------
 GUARD_ROOT="$BOX/main-tree-guard"
 mkdir -p "$GUARD_ROOT/bin" "$GUARD_ROOT/primary" "$GUARD_ROOT/not-git"
 (
@@ -934,7 +995,7 @@ fi
 
 rcheck "outcome promoted to committed plan" "Run outcome" cat "$RT/docs/specs/p.md"
 
-# --- R11 run selection and spec agreement ------------------------------------
+# --- [run-selection] R11 run selection and spec agreement ------------------------------------
 R11="$BOX/r11-runstate"; mkdir -p "$R11/docs/specs"
 for plan in alpha beta third legacy first second; do
   printf '# Plan\n\n## Grill verdict\n\n- Rounds: 1\n\n## Sign-off\n\n- [x] %s\n' "$plan" \
@@ -1186,7 +1247,7 @@ else
   echo "  FAIL  close must report shipped requirements and deferred items (rc=$defer_close_rc)"; fail=$((fail+1))
 fi
 
-# --- concurrent-writer lock ---------------------------------------------------
+# --- [writer-lock] concurrent-writer lock ---------------------------------------------------
 # A fake `codex` on PATH lets us produce a process whose cmdline matches what the
 # lock greps for, without dispatching anything real.
 if grep -qE '^TIMEOUT=2700([[:space:]]|$)' "$RUN_SH"; then
@@ -1258,7 +1319,7 @@ else
   echo "  FAIL  new end identity fields are incomplete"; fail=$((fail+1))
 fi
 
-# --- requirement-scoped implement dispatches ----------------------------------
+# --- [req-scope] requirement-scoped implement dispatches ----------------------------------
 REQDIR="$BOX/req-scope"; mkdir -p "$REQDIR/bin" "$REQDIR/docs/specs" "$REQDIR/.charles/runs/open-run"
 printf '#!/usr/bin/env bash\n[ -z "${CHARLES_LANE_MARKER:-}" ] || : > "$CHARLES_LANE_MARKER"\nexit 0\n' \
   > "$REQDIR/bin/codex"; chmod +x "$REQDIR/bin/codex"
@@ -1760,11 +1821,10 @@ else
   echo "  FAIL  unreadable run state must refuse dispatch (rc=$req_unread_rc)"; fail=$((fail+1))
 fi
 
-# --- dispatcher symlink hook --------------------------------------------------
+# --- [link-dispatcher] dispatcher symlink hook --------------------------------------------------
 # Agents cannot rely on ${CLAUDE_PLUGIN_ROOT} expanding in their shell; when it
 # did not, they hunted the filesystem and executed a live working copy. The hook
 # gives them a stable `codex-run` instead.
-LINK="$(cd "$(dirname "$0")/.." && pwd)/hooks/link-dispatcher.sh"
 DISPATCH_ROOT="$BOX/dispatcher-worktree"; mkdir -p "$DISPATCH_ROOT/scripts" "$DISPATCH_ROOT/.claude-plugin"
 env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git init -q "$DISPATCH_ROOT"
 printf '{"version":"2.34.0"}\n' > "$DISPATCH_ROOT/.claude-plugin/plugin.json"
@@ -1928,10 +1988,9 @@ else
 fi
 export HOME="$HOME_ORIG"
 
-# --- receipt verification -----------------------------------------------------
+# --- [receipts] receipt verification -----------------------------------------------------
 # "A report without a receipt is discarded" was documented and enforced by
 # nothing. This checks the dispatch log an agent cannot forge.
-VR="$(cd "$(dirname "$0")/.." && pwd)/scripts/verify-receipt.sh"
 VD="$BOX/receipts"; mkdir -p "$VD/.charles"
 
 bash "$VR" "$VD" >/dev/null 2>&1
@@ -2001,10 +2060,9 @@ else
   echo "  FAIL  legacy no-event receipt should remain valid (rc=$identity_rc)"; fail=$((fail+1))
 fi
 
-# --- lane liveness ------------------------------------------------------------
+# --- [lane-status] lane liveness ------------------------------------------------------------
 # Waiting on .last cannot distinguish "not finished yet" from "killed"; agents
 # sat stuck 27 minutes on dead engines. lane-status asks the watchdog artifacts.
-LS="$(cd "$(dirname "$0")/.." && pwd)/scripts/lane-status.sh"
 LD="$BOX/lanes"; mkdir -p "$LD"
 
 missing_dir_out="$(timeout 2 bash "$LS" --dir 2>&1)"; missing_dir_rc=$?
@@ -2084,10 +2142,9 @@ fi
 touch "$PENDING/release"
 wait "$pending_pid" 2>/dev/null
 
-# --- flow completeness --------------------------------------------------------
+# --- [flow-status] flow completeness --------------------------------------------------------
 # A dispatch succeeding is not a flow finishing. The audit that motivated this
 # found 19% review coverage and 1 grill verdict across 13 plans.
-FS="$(cd "$(dirname "$0")/.." && pwd)/scripts/flow-status.sh"
 
 # R4: a live start with no end is RUNNING, not an orphan. The PID is this
 # selftest process; no Codex lane is launched for this synthetic artifact check.
@@ -2172,7 +2229,7 @@ else
   echo "  FAIL  soldier turn grading:$st_bad"; fail=$((fail+1))
 fi
 
-# --- close-time flow scoping -------------------------------------------------
+# --- [close-scope] close-time flow scoping -------------------------------------------------
 CS="$BOX/close-scope"; CS_STATE="$CS/state"
 mkdir -p "$CS/.charles/runs/close-run" "$CS/.charles/runs/stale-run" "$CS/docs/specs" "$CS_STATE"
 printf 'green = "true"\n' > "$CS/.charles.toml"
@@ -2385,7 +2442,7 @@ else
   echo "  FAIL  degraded attribution must block the non-canonical close (rc=$no_realpath_rc)"; fail=$((fail+1))
 fi
 
-# --- flow graph lookup -------------------------------------------------------
+# --- [flow-graph] flow graph lookup -------------------------------------------------------
 FG="$BOX/flow-graph"; mkdir -p "$FG"
 bash "$RS" init "$FG" feature "prefix mapping" >/dev/null 2>&1
 bash "$RS" phase "$FG" "implement-chunk-A" >/dev/null 2>"$FG/prefix.err"
@@ -2515,8 +2572,7 @@ else
   echo "  FAIL  absent flow graph should warn only on stderr"; fail=$((fail+1))
 fi
 
-# --- read-only cross-repo run sweep -------------------------------------------
-SWEEP="$(cd "$(dirname "$0")/.." && pwd)/scripts/runs-sweep.sh"
+# --- [runs-sweep] read-only cross-repo run sweep -------------------------------------------
 SW="$BOX/sweep"; mkdir -p "$SW/root/fixture-repo/.charles/runs/mapped-run" \
   "$SW/root/fixture-repo/.charles/runs/fallback-run" \
   "$SW/root/fixture-repo/.charles/runs/closed-run" \
@@ -2584,7 +2640,7 @@ else
   echo "  FAIL  sweep must scan colon-separated env roots"; fail=$((fail+1))
 fi
 
-# --- R8 reopen and abandon ----------------------------------------------------
+# --- [reopen-abandon] R8 reopen and abandon ----------------------------------------------------
 # These are real run-state fixtures; no Codex lane is invoked.
 R8="$BOX/r8-reopen-abandon"; mkdir -p "$R8/reopen/docs/specs" "$R8/status/docs/specs"
 printf 'green = "true"\n' > "$R8/reopen/.charles.toml"
@@ -2783,8 +2839,7 @@ else
   echo "  FAIL  Stop hook freshness gate is wrong (fresh: $r3_fresh | old: $r3_old)"; fail=$((fail+1))
 fi
 
-# --- doctor drift classes -----------------------------------------------------
-DOCTOR="$(cd "$(dirname "$0")/.." && pwd)/scripts/doctor.sh"
+# --- [doctor-drift] doctor drift classes -----------------------------------------------------
 DD="$BOX/doctor-drift"; mkdir -p "$DD/bin" "$DD/repo/scripts" "$DD/repo/docs/specs" \
   "$DD/repo/.claude-plugin" "$DD/home/.codex" "$DD/home/.config/lg-cc-deepseek" \
   "$DD/home/.claude/skills/codex-deepseek/scripts"
@@ -2869,7 +2924,7 @@ for dd_n in shipyard warcamp; do
   ln -s "$DRIFT_CACHE/scripts/warcamp.sh" "$DD/bin/$dd_n"
 done
 
-# --- simplicity ladder --------------------------------------------------------
+# --- [simplicity] simplicity ladder --------------------------------------------------------
 # codex cannot load Claude Code skills, so ponytail's constraint has to travel in
 # the prompt or the implementer has none at all.
 LB="$BOX/ladder"; mkdir -p "$LB/bin"
@@ -2896,10 +2951,9 @@ else
   echo "  PASS  explore correctly omits the ladder"; pass=$((pass+1))
 fi
 
-# --- unsourced changes --------------------------------------------------------
+# --- [unsourced] unsourced changes --------------------------------------------------------
 # An implementer reported FAILED while having edited two files, against an empty
 # dispatch log. Prose forbade it; prose is what the agent contradicted.
-US="$(cd "$(dirname "$0")/.." && pwd)/scripts/unsourced.sh"
 UD="$BOX/unsourced"; mkdir -p "$UD"
 ( cd "$UD" && git init -q && git config user.name tester && git config user.email tester@example.invalid
   echo orig > a.ts && git add -A && git commit -qm init ) >/dev/null 2>&1
@@ -2926,12 +2980,6 @@ bash "$US" "$UD" >/dev/null 2>&1
 [ $? -eq 2 ] && { echo "  PASS  a failed dispatch does not launder edits (2, not 0)"; pass=$((pass+1)); } \
              || { echo "  FAIL  rc!=0 must not account for edits"; fail=$((fail+1)); }
 
-make_unsourced_repo() {
-  local dir="$1"
-  mkdir -p "$dir/.charles"
-  ( cd "$dir" && git init -q && git config user.name tester && git config user.email tester@example.invalid &&
-    printf 'base\n' > tracked && git add tracked && git commit -qm init ) >/dev/null 2>&1
-}
 
 US_CLEAN="$BOX/unsourced-clean-dead"; make_unsourced_repo "$US_CLEAN"
 US_OLD="$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)"
@@ -3025,7 +3073,7 @@ else
   echo "  FAIL  clean dead orphan must not create a closing ISSUE (rc=$flow_clean_rc)"; fail=$((fail+1))
 fi
 
-# --- engine routing -----------------------------------------------------------
+# --- [engine-routing] engine routing -----------------------------------------------------------
 # terra is the capability escalation; deepseek is the availability fallback.
 ED="$BOX/engines"; mkdir -p "$ED/bin"
 printf '#!/usr/bin/env bash\necho "$@" > %s/args.txt\n' "$ED" > "$ED/bin/codex"
@@ -3166,7 +3214,7 @@ else
 fi
 rm -rf "$ED/global-state"
 
-# --- claude lane contracts (engine=claude hands off to a plugin subagent) -----
+# --- [claude-lane] claude lane contracts (engine=claude hands off to a plugin subagent) -----
 CL="$BOX/claude-lane"; mkdir -p "$CL/bin" "$CL/state"
 make_unsourced_repo "$CL/repo"
 touch "$CL/repo/.charles.toml"
@@ -3242,7 +3290,7 @@ else
   echo "  FAIL  claude review box contract is wrong (rc=$cl_rc)"; echo "        $cl_out"; fail=$((fail+1))
 fi
 
-# --- review-box hook: claude-reviewer is confined to $cl_box; no one else is --
+# --- [review-box-hook: claude-lane] review-box hook: claude-reviewer is confined to $cl_box; no one else is --
 REVIEWBOX="$(cd "$(dirname "$0")/.." && pwd)/hooks/claude-review-box.sh"
 rb_check() { # rb_check NAME EXPECT TOOL TOOL_INPUT_JSON AGENT_TYPE
   local name="$1" expect="$2" out decision
@@ -3286,7 +3334,7 @@ else
 fi
 rm -f "$CL/repo/.charles-review-box"
 
-# --- captain block (cb_): the hook itself, a made-up C13 chat database, temp WARCAMP_HOME ------------
+# --- [captain-block] captain block (cb_): the hook itself, a made-up C13 chat database, temp WARCAMP_HOME ------------
 cb_root="$(cd "$(dirname "$0")/.." && pwd)"; CB="$BOX/cb"; CBR="$CB/repo"; CBH="$CB/home"
 mkdir -p "$CBR/docs/specs" "$CBR/src" "$CB/other" "$CBH/proj"
 git -C "$CBR" init -q; printf '%s\n' "$CBR" > "$CBH/proj/path"
@@ -3347,6 +3395,7 @@ cb_silent "no chat id" "" Bash "$(cb_cmd 'sleep 1')"
 cb_out="$(cd "$CB" && env -u T3CODE_THREAD_ID bash -u "$cb_root/hooks/captain-block.sh" </dev/null 2>&1)" && [ -z "$cb_out" ]; cb_t "chat id unset under set -u" $?
 [ ! -e "$CB/no-db" ]; cb_t "a missing database is not created" $?
 
+# --- [captain-block-commands: captain-block] captain block: each kind of command
 # 1 waiting
 cb_no "$CB_BG" 'echo a && sleep 30'
 cb_no "$CB_BG" 'gh pr checks 1 --watch'
@@ -3514,7 +3563,7 @@ done
 cb_silent "switched off again" cap Bash "$(cb_cmd 'sleep 1')"
 cb_out="$(cb_w show)" && ! grep -q 'captain block' <<<"$cb_out"; cb_t "show is quiet when off" $?
 
-# --- captain start (cs_): jobs and open asks after a compaction --------------------------------------
+# --- [captain-start] captain start (cs_): jobs and open asks after a compaction --------------------------------------
 cs_root="$(cd "$(dirname "$0")/.." && pwd)"; CS="$BOX/cs"; CSR="$CS/repo"; CSH="$CS/home"
 mkdir -p "$CSR" "$CS/plain" "$CSH/repo" "$CS/bin"
 cs_git() { git -C "$CSR" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
@@ -3623,8 +3672,7 @@ jq -e '.hooks.SessionStart | length == 2 and (.[0] | has("matcher") | not) and (
   and .[1].matcher == "compact" and .[1].hooks[0].timeout == 60 and (.[1].hooks[0].command | endswith("/hooks/captain-start.sh"))' \
   "$cs_root/hooks/hooks.json" >/dev/null && [ -x "$cs_root/hooks/captain-start.sh" ]; cs_t "hooks.json wires it" $?
 
-# --- receipt hook: PostToolUse writes the end event a spawn cannot write itself
-RECEIPT="$(cd "$(dirname "$0")/.." && pwd)/hooks/claude-lane-receipt.sh"
+# --- [receipt-hook: claude-lane] receipt hook: PostToolUse writes the end event a spawn cannot write itself
 cl_review_prompt="charles-run: $cl_review_run
 charles-dir: $CL/repo
 charles-box: $cl_box
@@ -3684,7 +3732,7 @@ else
 fi
 
 
-# --- mission record, capture half (R1, R2, R4, R5)
+# --- [mission-capture: claude-lane] mission record, capture half (R1, R2, R4, R5)
 # R1: the lane headers survive a torn transcript line and a transcript that lost its
 # first lines (the prompt then lives only inside an api-request-blob record).
 MR="$BOX/mr"; mkdir -p "$MR/.charles"
@@ -3789,7 +3837,6 @@ fi
 
 # R2: the start event names the commit and branch the lane began on; either is omitted
 # when it does not exist, and the dispatch still works.
-mr_git() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -C "$@"; }
 mr_explore() { # mr_explore DIR -> the start record it logged
   CHARLES_STATE_DIR="$BOX/mr-state" bash "$RUN_SH" --dir "$1" --lane explore --engine claude --timeout 10 "t" >/dev/null 2>&1
   jq -c 'select(.event == "start")' "$1/.charles/dispatches.jsonl" | tail -1
@@ -4011,7 +4058,7 @@ for cl_source in project environment global; do
   rm -rf "$cl_pref_box"
 done
 
-# --- resume is refused before any hand-off happens -----------------------------
+# --- [resume-refused: claude-lane] resume is refused before any hand-off happens -----------------------------
 rm -f "$CL/codex.json"
 cl_out="$(claude_run --lane explore --engine claude --resume 2>&1)"; cl_rc=$?
 if [ "$cl_rc" -eq 2 ] && [[ "$cl_out" == *"--resume"* ]] && [ ! -e "$CL/codex.json" ]; then
@@ -4020,7 +4067,7 @@ else
   echo "  FAIL  claude --resume must be refused (rc=$cl_rc)"; fail=$((fail+1))
 fi
 
-# --- engine precedence: flag > environment > project file > global file -------
+# --- [engine-precedence: claude-lane] engine precedence: flag > environment > project file > global file -------
 printf 'terra\n' > "$CL/state/engine"
 printf 'claude\n' > "$CL/repo/.charles/engine"
 for cl_source in flag environment project worktree; do
@@ -4053,7 +4100,7 @@ for cl_source in flag environment project worktree; do
   fi
 done
 
-# --- doctor: engine=claude needs no CLI; it checks the three agent files (R6) -
+# --- [doctor-claude] doctor: engine=claude needs no CLI; it checks the three agent files (R6) -
 CD="$BOX/claude-doctor"; mkdir -p "$CD/bin" "$CD/repo/scripts" "$CD/repo/agents" "$CD/repo/.claude-plugin" "$CD/home/.codex"
 cp "$DOCTOR" "$REPO_ROOT/scripts/run-common.sh" "$CD/repo/scripts/"
 printf '{"version":"fixture"}\n' > "$CD/repo/.claude-plugin/plugin.json"
@@ -4092,7 +4139,7 @@ else
   echo "  FAIL  non-claude luna check must still FAIL (rc=$cd_luna_rc)"; fail=$((fail+1))
 fi
 
-# --- doctor: omp missing is WARN normally, FAIL when engine=omp, and softens
+# --- [doctor-omp] doctor: omp missing is WARN normally, FAIL when engine=omp, and softens
 # codex/luna to WARN under engine=omp the same way engine=claude does (R4) ---
 OD="$BOX/omp-doctor"; mkdir -p "$OD/bin" "$OD/repo/scripts" "$OD/repo/.claude-plugin" "$OD/home/.codex"
 cp "$DOCTOR" "$REPO_ROOT/scripts/run-common.sh" "$OD/repo/scripts/"
@@ -4143,7 +4190,7 @@ else
   echo "  FAIL  doctor must warn (not fail) on missing omp under a non-omp engine"; fail=$((fail+1))
 fi
 
-# --- release.sh omp refresh (R4) -----------------------------------------------
+# --- [release-omp: claude-lane] release.sh omp refresh (R4) -----------------------------------------------
 # release.sh has no seam to unit-test the omp block in isolation, so this runs
 # the real script against a throwaway git snapshot of the current worktree
 # (a plain `git clone` would only see the last commit, missing this chunk's
@@ -4334,7 +4381,7 @@ else
   echo "  FAIL  /engine must refuse an empty omp: (rc=$cl_rc)"; fail=$((fail+1))
 fi
 
-# --- claude lane dispatch hook (R1/R2/R3): one Agent call is the dispatch -----
+# --- [claude-dispatch-hook: claude-lane] claude lane dispatch hook (R1/R2/R3): one Agent call is the dispatch -----
 DISPATCH="$(cd "$(dirname "$0")/.." && pwd)/hooks/claude-lane-dispatch.sh"
 cd_dispatch() { # cd_dispatch SUBAGENT PROMPT CWD
   jq -nc --arg s "$1" --arg p "$2" --arg c "$3" \
@@ -4509,7 +4556,7 @@ else
   echo "  FAIL  a hyphenated unknown header must be denied, not passed on as task text"; echo "        $cd_hy_out"; fail=$((fail+1))
 fi
 
-# --- grok lane contracts -------------------------------------------------------
+# --- [grok-lane] grok lane contracts -------------------------------------------------------
 GL="$BOX/grok-lane"; mkdir -p "$GL/bin" "$GL/state"
 make_unsourced_repo "$GL/repo"
 touch "$GL/repo/.charles.toml"
@@ -4783,7 +4830,7 @@ else
 fi
 rm -f "$R16G/r16-change.txt"
 
-# --- omp lane contracts ---------------------------------------------------------
+# --- [omp-lane] omp lane contracts ---------------------------------------------------------
 OL="$BOX/omp-lane"; mkdir -p "$OL/bin" "$OL/state"
 make_unsourced_repo "$OL/repo"
 touch "$OL/repo/.charles.toml"
@@ -5043,6 +5090,7 @@ else
   echo "  FAIL  omp must require omp on PATH (rc=$r16cx_rc)"; fail=$((fail+1))
 fi
 
+# --- [lane-kill: omp-lane] timeouts, killed wrappers, late receipts, watchdogs
 # R1: a real timeout is not rescued, but an engine that merely returns 124 is.
 R1="$BOX/r1-fallback"; mkdir -p "$R1/bin" "$R1/home/.claude/skills/codex-deepseek/scripts"
 printf '#!/usr/bin/env bash\ncase "${CHARLES_R1_MODE:-}" in\n  deadline) sleep 2 ;;\n  early124) exit 124 ;;\n  failure) exit 1 ;;\nesac\n' > "$R1/bin/codex"
@@ -5434,11 +5482,7 @@ r2_clean_ends="$(jq -r --arg r "$r2_clean_run" 'select(.event == "end" and .run 
   "$R2C/repo/.charles/dispatches.jsonl" 2>/dev/null | wc -l)"
 r2_clean_survivor=0
 for _ in $(seq 1 30); do
-  for r2_proc in /proc/[0-9]*; do
-    r2_pid="${r2_proc##*/}"
-    r2_env="$(tr '\0' '\n' < "$r2_proc/environ" 2>/dev/null || true)"
-    if grep -qF "CHARLES_WATCHDOG_RUN=$r2_clean_run" <<<"$r2_env"; then r2_clean_survivor=1; break 2; fi
-  done
+  if grep -qsF "CHARLES_WATCHDOG_RUN=$r2_clean_run" /proc/[0-9]*/environ; then r2_clean_survivor=1; break; fi
   sleep 0.05
 done
 if [ "$r2_clean_rc" -eq 0 ] && [ "$r2_clean_ends" -eq 1 ] \
@@ -5465,11 +5509,7 @@ r2_fallback_deepseek_ends="$(jq -r --arg r "$r2_fallback_run" 'select(.event == 
   "$R2F/repo/.charles/dispatches.jsonl" 2>/dev/null | wc -l)"
 r2_fallback_survivor=0
 for _ in $(seq 1 30); do
-  for r2_proc in /proc/[0-9]*; do
-    r2_pid="${r2_proc##*/}"
-    r2_env="$(tr '\0' '\n' < "$r2_proc/environ" 2>/dev/null || true)"
-    if grep -qF "CHARLES_WATCHDOG_RUN=$r2_fallback_run" <<<"$r2_env"; then r2_fallback_survivor=1; break 2; fi
-  done
+  if grep -qsF "CHARLES_WATCHDOG_RUN=$r2_fallback_run" /proc/[0-9]*/environ; then r2_fallback_survivor=1; break; fi
   sleep 0.05
 done
 r2_fallback_ends=$((r2_fallback_luna_ends + r2_fallback_deepseek_ends))
@@ -5481,6 +5521,7 @@ else
   echo "  FAIL  clean fallback must log two ends and reap its watchdog (rc=$r2_fallback_rc, luna=$r2_fallback_luna_ends, deepseek=$r2_fallback_deepseek_ends, survivor=$r2_fallback_survivor)"; fail=$((fail+1))
 fi
 
+# --- [lane-fallback: omp-lane] start-event writes, fallbacks, orchestrator defaults
 # A missing start-event write is fatal for implement, but read-only lanes warn
 # and continue so their investigation result is still available.
 STARTFAIL="$BOX/start-write-fail"; mkdir -p "$STARTFAIL/bin" "$STARTFAIL/.charles"
@@ -5655,7 +5696,7 @@ else
   echo "  FAIL  worktree receipt mirroring is wrong: $(cat "$WM/main/.charles/dispatches.jsonl" 2>/dev/null)"; fail=$((fail+1))
 fi
 
-# --- omp bridge (hooks/pre/charles.ts): task tool, lane models, review box, receipts
+# --- [omp-bridge] omp bridge (hooks/pre/charles.ts): task tool, lane models, review box, receipts
 # Runs the real module under omp's own Bun (BUN_BE_BUN=1) against a fake pi
 # that records handlers; the shell hooks and codex-run.sh underneath are real.
 OMP_BIN="$(command -v omp 2>/dev/null || true)"
@@ -5811,7 +5852,7 @@ else
 fi
 fi
 
-# --- relative paths must not hang the parent walk -----------------------------
+# --- [parent-walk] relative paths must not hang the parent walk -----------------------------
 # dirname "." is "." forever. Both hooks span-locked at rc 124 when a payload
 # carried a relative path from a directory with no .charles.toml above it.
 NC="$BOX/nocharles"; mkdir -p "$NC"
@@ -5820,7 +5861,7 @@ NC="$BOX/nocharles"; mkdir -p "$NC"
 [ $? -ne 124 ] && { echo "  PASS  stop hook does not hang outside an opted-in repo"; pass=$((pass+1)); } \
                || { echo "  FAIL  stop hook hung"; fail=$((fail+1)); }
 
-# --- partial work is not fabricated work --------------------------------------
+# --- [partial-work] partial work is not fabricated work --------------------------------------
 # A lane cut short at its timeout may have written correct code before the clock
 # stopped it. Discarding that is as wrong as accepting work no lane produced.
 PW="$BOX/partial"; mkdir -p "$PW/.charles"
@@ -5949,7 +5990,7 @@ else
   echo "  FAIL  unreadable dispatch log should return orphan code 3 (rc=$census_rc)"; fail=$((fail+1))
 fi
 
-# --- review engine selection --------------------------------------------------
+# --- [review-engine] review engine selection --------------------------------------------------
 # Two models reviewing the same code overlapped on 1 finding out of 13, and
 # review is the cheapest lane, so a second opinion is close to free.
 RD="$BOX/reviewengine"; mkdir -p "$RD/bin" "$RD/docs"
@@ -6023,7 +6064,7 @@ else
   echo "  FAIL  --base outside review should exit 2 (rc=$nonreview_rc)"; fail=$((fail+1))
 fi
 
-# --- review diff boundaries and fail-closed assembly --------------------------
+# --- [review-diff: review-engine] review diff boundaries and fail-closed assembly --------------------------
 RDIFF="$BOX/reviewdiff"; RDIFFBIN="$BOX/reviewdiff-bin"; mkdir -p "$RDIFF/docs" "$RDIFF/.charles" "$RDIFFBIN"
 RDIFF_STATE="$BOX/reviewdiff-state"
 printf '#!/usr/bin/env bash\n: > %s/review-dispatched\ncp changes.diff %s/reviewdiff-captured.diff\n' \
@@ -6204,7 +6245,7 @@ else
   echo "  FAIL  explore on terra must pass -m gpt-6-astra and report it"; fail=$((fail+1))
 fi
 
-# --- global engine switch -----------------------------------------------------
+# --- [engine-switch: engine-routing review-engine] global engine switch -----------------------------------------------------
 # Codex quota runs out; the lanes should move to another engine without a
 # restart or a reinstall. The file is read at dispatch time, so they do.
 printf 'deepseek\n' > "$RD/engine"
@@ -6270,7 +6311,7 @@ else
 fi
 rm -f "$RD/engine" "$ED/engine"
 
-# --- sign-off gate ------------------------------------------------------------
+# --- [sign-off] sign-off gate ------------------------------------------------------------
 SG="$BOX/signoff"; mkdir -p "$SG/docs/specs"
 printf '# Plan\n\n## Grill verdict\n\n- Rounds: 2\n' > "$SG/docs/specs/no-section.md"
 sg_run="$(bash "$RS" init "$SG" feature "sign-off gate" 2>/dev/null)"
@@ -6433,7 +6474,7 @@ else
   echo "  FAIL  ordinary in-repo --spec close should succeed"; fail=$((fail+1))
 fi
 
-# --- documentation contracts: background dispatch and UI router ---------------
+# --- [docs-contracts] documentation contracts: background dispatch and UI router ---------------
 # Keep this list documentation-only: executable `&` in dispatcher scripts is
 # legitimate and is intentionally outside this assertion.
 DOCS=(
@@ -6543,7 +6584,7 @@ else
   echo "  FAIL  debug short path is missing, out of order or incomplete"; fail=$((fail+1))
 fi
 
-# --- R5 grill gate ------------------------------------------------------------
+# --- [grill-gate: hardening req-scope] R5 grill gate ------------------------------------------------------------
 R5DIR="$BOX/r5-grill"; mkdir -p "$R5DIR/bin" "$R5DIR/docs/specs" "$R5DIR/.charles/runs/open-run"
 cp "$REQDIR/bin/codex" "$R5DIR/bin/codex"
 r5_run_md="$R5DIR/.charles/runs/open-run/RUN.md"
@@ -6626,7 +6667,7 @@ else
   echo "  FAIL  parallel-chunks must not refuse an ungrilled spec (rc=$r5_parallel_rc): $r5_parallel_out"; fail=$((fail+1))
 fi
 
-# --- R6 review coverage -------------------------------------------------------
+# --- [review-coverage: req-scope] R6 review coverage -------------------------------------------------------
 # Use the real dispatcher and status scripts with the existing fake codex lane;
 # reviews are receipt fixtures, never live model calls.
 R6DIR="$BOX/r6-review-scope"; mkdir -p "$R6DIR/bin" "$R6DIR/docs/specs" "$R6DIR/.charles/runs/run-a"
@@ -6699,8 +6740,7 @@ else
   echo "  FAIL  R6 old-format records must match the prior global result (rc=$r6_old_rc): $r6_old_out"; fail=$((fail+1))
 fi
 
-# --- release flow coverage ----------------------------------------------------
-FLOW_JSON="$REPO_ROOT/scripts/flow.json"
+# --- [release-flow] release flow coverage ----------------------------------------------------
 if jq -e '
   def strings: type == "array" and all(.[]; type == "string");
   . as $root |
@@ -6755,7 +6795,7 @@ else
   echo "  FAIL  release run must use init, phase, and normal close (init rc=$release_init_rc, phase rc=$release_phase_rc, close rc=$release_close_rc): $release_close_out"; fail=$((fail+1))
 fi
 
-# --- ops flow coverage --------------------------------------------------------
+# --- [ops-flow] ops flow coverage --------------------------------------------------------
 if jq -e '
   def strings: type == "array" and all(.[]; type == "string");
   . as $root |
@@ -6837,7 +6877,7 @@ else
   echo "  FAIL  ops docs must require explicit human confirmation before cross-repo recovery"; fail=$((fail+1))
 fi
 
-# --- A3 resolve and A4 run selection -------------------------------------------
+# --- [resolve-select] A3 resolve and A4 run selection -------------------------------------------
 A3="$BOX/a3-resolve"; A3_RUN="$A3/.charles/runs/a3-run"; mkdir -p "$A3_RUN"
 printf '# Run a3-run\n\n- flow: feature\n\n## Phases\n\n## Open items\n\n- [ ] **PENDING-DECISION** — unique alpha\n- [ ] **DEFERRED** — duplicate alpha\n- [ ] **FAILED** — duplicate alpha\n\n## Rollback\n\n' \
   > "$A3_RUN/RUN.md"
@@ -6897,7 +6937,7 @@ else
   echo "  FAIL  one open run must still accept the mutating verb (rc=$a4_single_rc): $a4_single_out"; fail=$((fail+1))
 fi
 
-# --- A5 recorded-spec close gates ----------------------------------------------
+# --- [spec-gates] A5 recorded-spec close gates ----------------------------------------------
 A5_UNTICKED="$BOX/a5-unticked"; mkdir -p "$A5_UNTICKED/docs/specs" "$A5_UNTICKED/.charles/runs/unticked"
 printf '# Unticked plan\n\n## Grill verdict\n\n- Rounds: 1\n\n## Sign-off\n\n- [x] shipped\n- [ ] pending\n' \
   > "$A5_UNTICKED/docs/specs/plan.md"
@@ -6960,7 +7000,7 @@ else
   echo "  FAIL  close of a shipped run must not append to the plan"; fail=$((fail+1))
 fi
 
-# --- A1 close attribution ------------------------------------------------------
+# --- [close-attribution] A1 close attribution ------------------------------------------------------
 # One close-time fixture covers foreign, closing-run, legacy, and watchdog end
 # records together; no real lane is needed for the receipt census.
 A1="$BOX/a1-close-attribution"; A1_STATE="$A1/state"; A1_SPEC="$A1/docs/specs/plan.md"
@@ -7007,7 +7047,7 @@ else
   echo "  FAIL  A1 watchdog end must keep identity and the blocking exit (rc=$a1_status_rc)"; fail=$((fail+1))
 fi
 
-# --- A6 requirement dispatch needs a run or plan ------------------------------
+# --- [req-dispatch: req-scope] A6 requirement dispatch needs a run or plan ------------------------------
 A6="$BOX/a6-req-validation"; mkdir -p "$A6/bin" "$A6/docs/specs"
 cp "$REQDIR/bin/codex" "$A6/bin/codex"
 printf '# Plan\n\n## Grill verdict\n\n- Rounds: 1\n\n- [ ] **R1. requirement**\n' \
@@ -7053,7 +7093,7 @@ else
   echo "  FAIL  --req must still succeed with an explicit --run (rc=$a6_selected_rc): $a6_selected_out"; fail=$((fail+1))
 fi
 
-# --- A7 metadata-aware untracked review additions -----------------------------
+# --- [untracked-review] A7 metadata-aware untracked review additions -----------------------------
 A7="$BOX/a7-untracked"; A7BIN="$BOX/a7-bin"; A7_CAPTURE="$BOX/a7-captured.diff"
 A7_TARGET="$BOX/a7-symlink-target.txt"; mkdir -p "$A7/docs/specs" "$A7BIN"
 ( cd "$A7" && git init -q && git config user.name tester && git config user.email tester@example.invalid
@@ -7112,7 +7152,7 @@ else
   echo "  FAIL  closing a worktree run must count its existing spec, and only that"; fail=$((fail+1))
 fi
 
-# --- ship.sh: merge gate (stubbed gh with real JSON shapes) --------------------
+# --- [ship] ship.sh: merge gate (stubbed gh with real JSON shapes) --------------------
 SHIP="$REPO_ROOT/scripts/ship.sh"
 cat > "$BOX/ship-gh" <<'STUB'
 #!/usr/bin/env bash
@@ -7204,7 +7244,8 @@ ship_review_cases() {
   ship_case "a soldier turn that only guessed this run holds" "HOLD: no implement-lane receipt from a worktree" 1
   sh_seat solp; sh_log 'if .lane=="implement" then del(.soldier) | .flow_run_id="other" else . end'
   ship_case "a plain lane of another run holds" "HOLD: no implement-lane receipt from a worktree" 1
-
+}
+ship_chat_cases() {
   # --chat-built: one chat wrote the job itself in a linked worktree; only the review left a receipt
   cb_g() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -c user.name=t -c user.email=t@example.invalid "$@"; }
   cb_rev() { # cb_rev DIR BRANCH HEAD RUN-ID: the two records of one review lane
@@ -7352,6 +7393,7 @@ ship_new settle; echo 4 > "$S/fail_from"
 ship_case "settle re-read catches a late failing check" "HOLD: CI failed: late" 1
 ship_ok "settle: no merge call" test ! -f "$S/merge.called"
 
+# --- [ship-merge: ship] ship.sh: merge methods, the queue, a re-run
 # R10 merge methods
 ship_new m1; echo '{"defaultBranchRef":{"name":"main"},"squashMergeAllowed":false,"mergeCommitAllowed":true,"rebaseMergeAllowed":true}' > "$S/repo.json"
 ship_case "merge method falls back to merge" "MERGE abc123" 0
@@ -7379,6 +7421,7 @@ ship_ok "still one open hold item" test "$(grep -c '^- \[ \] .*held:' "$RUNMD")"
 pr_set '.statusCheckRollup[0].conclusion="SUCCESS"'
 ship_case "re-run after a hold is not blocked by its own item" "MERGE abc123" 0
 
+# --- [ship-states: ship] ship.sh: --check, off switch, PR state, CI, merge state
 # R1 --check: no merge, no update-branch, writes nothing
 ship_new chk; ship_case "--check reads one snapshot" "WOULD MERGE abc123" 0 --check
 ship_ok "--check made no merge call" test ! -f "$S/merge.called"
@@ -7442,6 +7485,7 @@ ship_new r5i; touch "$S/update.fail"; ( flock 8; sleep 1.5; echo 1 > "$S/behind"
 sleep 0.3; ship_case "waits for another merge in the repo, then sees the base moved" "HOLD: update-branch failed" 1; wait $!
 ship_ok "and does not merge the untested combination" test ! -f "$S/merge.called"
 
+# --- [ship-risky: ship] ship.sh: risky paths
 # R6 risky paths
 ship_new r6a; echo '[{"filename":"docs/specs/p.md"},{"filename":"src/auth/login.ts"}]' > "$S/files.json"; ship_case "auth path holds" "HOLD: risky path: src/auth/login.ts" 1
 ship_new r6b; echo '[{"filename":"docs/specs/p.md"},{"filename":"db/migrations/001.sql"}]' > "$S/files.json"; ship_case "migration holds" "HOLD: risky path: db/migrations/001.sql" 1
@@ -7496,6 +7540,7 @@ ship_new t8; tomlp $'@@ -1 +1,2 @@\n green_timeout = 60\n+x_timeout = """'; ship
 ship_new t9; printf 'enabled = true\nallow = ["example-org/*"]\nrisky_paths = ["charles"]\n' > "$S/cfg/cstack/automerge.toml"; tomlp $'@@ -1 +1,2 @@\n green_timeout = 60\n+# note'; ship_case "operator risky_paths still holds a timeout-only .charles.toml" "HOLD: risky path: .charles.toml" 1
 ship_new t10; printf 'enabled = true\nallow = ["example-org/*"]\nrisky_paths = ["-?charles"]\n' > "$S/cfg/cstack/automerge.toml"; tomlp $'@@ -1 +1,2 @@\n-green_timeout = 60\n+green_timeout = 120'; ship_case "a risky_paths entry starting with a dash still holds a timeout-only .charles.toml" "HOLD: risky path: .charles.toml" 1
 
+# --- [ship-deploys: ship] ship.sh: deploy on merge
 # R7 deploy on merge
 ship_new r7a; ship_put_dir .github/workflows deploy.yml; ship_put .github/workflows/deploy.yml $'on: push\njobs:\n  d:\n    steps:\n      - run: npx wrangler deploy'
 ship_case "a deploying workflow holds" "HOLD: merging deploys (.github/workflows/deploy.yml)" 1
@@ -7527,6 +7572,7 @@ ship_dp dp9 'green = "true"' '{"filename":"ui/app.tsx"}'
 jq -n --arg c "$(printf '%s\n' "$DP" | base64 -w0)" '{type:"file",encoding:"base64",content:$c}' > "$S/contents/.charles.toml@head"
 ship_case "the PR's own deploy_paths is not read" "HOLD: merging deploys (.github/workflows/deploy.yml)" 1
 
+# --- [ship-run: ship] ship.sh: run state, review receipts
 # R8 run state
 ship_new r8a; git -C "$S/repo" init -q; git -C "$S/repo" remote add no-mistakes /nowhere; ship_case "no-mistakes repo holds" "HOLD: no-mistakes repo" 1
 ship_new r8b; sed -i 's/^- flow: feature/- flow: release/' "$RUNMD"; ship_case "release flow holds" "HOLD: flow is release" 1
@@ -7542,6 +7588,11 @@ ship_case "--run picks the run" "MERGE abc123" 0 --run "$RUNID"
 ship_new r8k; bash "$RS" close "$S/repo" done --force >/dev/null 2>&1; ship_case "no open run holds" "HOLD: no cstack run" 1
 
 ship_review_cases
+
+# --- [ship-chat: ship] ship.sh: --chat-built
+ship_chat_cases
+
+# --- [ship-plan: ship] ship.sh: CI files, plan binding, doctor line
 ship_new r6g; echo '[{"filename":"docs/specs/p.md"},{"filename":"scripts/build.sh"}]' > "$S/files.json"
 ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'name: ci\njobs:\n  t:\n    steps:\n      - run: bash scripts/build.sh'; ship_put scripts/build.sh 'echo build'; touch "$S/contents/scripts_build.sh@head404"
 ship_case "a CI-invoked file removed by the PR holds" "HOLD: risky path: scripts/build.sh (CI runs it; removed or renamed)" 1
@@ -7573,12 +7624,11 @@ ship_ok "no committed allow list names anything but example-org" test -z "$ship_
 
 # R13 doctor prints one automerge line and survives a missing config
 ship_new dr; DR="$REPO_ROOT/scripts/doctor.sh"
-dr_run() { (cd "$S/repo" && XDG_CONFIG_HOME="$S/cfg" bash "$DR" 2>&1 | grep 'automerge:'); }
 ship_ok "doctor: automerge on with 1 allow glob" grep -qF 'automerge: on, 1 allow glob(s)' <<<"$(dr_run)"
 printf 'enabled = false\n' > "$S/cfg/cstack/automerge.toml"; ship_ok "doctor: automerge off" grep -qF 'automerge: off' <<<"$(dr_run)"
 rm "$S/cfg/cstack/automerge.toml"; ship_ok "doctor: no config" grep -qF 'automerge: no config' <<<"$(dr_run)"
 
-# --- ship.sh fix slice ---------------------------------------------------------
+# --- [ship-fix: ship] ship.sh fix slice ---------------------------------------------------------
 ship_new f1; ship_put_dir .github/workflows ci.yml; echo '{"message":"boom"}' > "$S/contents/.github_workflows"
 ship_case "a non-array workflow listing holds instead of merging" "HOLD: cannot read base .github/workflows" 1
 ship_ok "listing hold: no merge call" test ! -f "$S/merge.called"
@@ -7620,7 +7670,7 @@ cp "$S/merged.json" "$S/pr.json"; ship_case "a re-run on a merged PR does not pr
 ship_new f8b; echo 1 > "$S/head_flip"; T_START=$SECONDS; ship_case "a head that keeps changing still times out" "HOLD: CI pending" 1 --timeout 1
 ship_new f8c; echo '[{"filename":"other/docs/specs/p.md"}]' > "$S/files.json"; ship_case "spec binding is the exact path, not a suffix" "HOLD: PR is not this run's: its plan docs/specs/p.md is not in the PR" 1
 
-# --- ship.sh fix slice 2 -------------------------------------------------------
+# --- [ship-fix-2: ship] ship.sh fix slice 2 -------------------------------------------------------
 cfg_case() { # label, config text, expected hold
   ship_new "$1"; printf "$2" > "$S/cfg/cstack/automerge.toml"; ship_case "$1" "$3" 1
 }
@@ -7650,7 +7700,7 @@ ship_new g6; echo 1 > "$S/head_flip"; ship_case "--check holds when the head mov
 ship_new g7; CHARLES_NO_TASKS=1 bash "$RS" item "$S/repo" --run "$RUNID" BLOCKED-HUMAN "need a key" >/dev/null 2>&1; ship_case "open BLOCKED-HUMAN item holds" "HOLD: open item: BLOCKED-HUMAN" 1
 ship_new g8; sed -i 's/^- flow: feature/- flow: ops/' "$RUNMD"; ship_case "ops flow holds" "HOLD: flow is ops" 1
 
-# --- destructive.sh: does SQL or a diff destroy data (R1, R2) -----------------------------------
+# --- [destructive] destructive.sh: does SQL or a diff destroy data (R1, R2) -----------------------------------
 DX="$REPO_ROOT/scripts/destructive.sh"; DXB="$BOX/dx"; mkdir -p "$DXB"
 dx_t() { if [ "$2" -eq 0 ]; then echo "  PASS  destructive: $1"; pass=$((pass+1)); else echo "  FAIL  destructive: $1 (rc=$dx_rc): $dx_out"; fail=$((fail+1)); fi; }
 dx_sql() { printf '%b\n' "$1" > "$DXB/q.sql"; dx_out="$(bash "$DX" sql "$DXB/q.sql" 2>&1)"; dx_rc=$?; }
@@ -7789,7 +7839,6 @@ dx_t "one line per statement, with its line" "$([[ "$dx_out" == "$DXB/q.sql:3: D
 dx_out="$(bash "$DX" sql "$DXB/none.sql" 2>&1)"; dx_rc=$?; dx_t "an unreadable file is 2" "$([ "$dx_rc" -eq 2 ]; echo $?)"
 printf 'D\0R\0O\0P\0' > "$DXB/u.sql"; dx_out="$(bash "$DX" sql "$DXB/u.sql" 2>&1)"; dx_rc=$?; dx_t "a UTF-16 file is 2" "$([ "$dx_rc" -eq 2 ]; echo $?)"
 
-dx_git() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -c user.name=t -c user.email=t@example.invalid "$@"; }
 DXR="$DXB/r"; dx_git init -q -b main "$DXR"; echo 'DROP TABLE old;' > "$DXR/old.sql"; echo 'SELECT 1;' > "$DXR/m.sql"
 dx_git -C "$DXR" add -A; dx_git -C "$DXR" commit -qm base; DXBASE="$(dx_git -C "$DXR" rev-parse HEAD)"
 dx_diff() { # dx_diff LABEL RC TEXT: commit what is in the tree on a fresh branch off base, then diff
@@ -7829,7 +7878,7 @@ echo 'TRUNCATE b;' > "$DXR/m.sql"; dx_diff "another table" 1 "key: "; dx_t "diff
 ln -s old.sql "$DXR/link.sql"; dx_diff "a .sql symlink is 2" 2 ""
 dx_out="$(bash "$DX" diff "$DXR" "$DXBASE" 0000000000000000000000000000000000000001 2>&1)"; dx_rc=$?; dx_t "diff: an unreadable commit is 2" "$([ "$dx_rc" -eq 2 ]; echo $?)"
 
-# --- ship.sh --commander (R3, R4, R5) -------------------------------------------------------------
+# --- [ship-commander: ship] ship.sh --commander (R3, R4, R5) -------------------------------------------------------------
 cm_new() { # cm_new NAME: ship_new with a real repo, a bare origin and a soldier lane in the reviewed folder
   ship_new "$1"; dx_git init -q --bare -b main "$S/remote.git"; dx_git init -q -b main "$S/repo"; dx_git -C "$S/repo" remote add origin "$S/remote.git"
   printf '.charles/\n' > "$S/repo/.gitignore"; mkdir -p "$S/repo/src"; echo v1 > "$S/repo/src/app.txt"
@@ -7857,6 +7906,7 @@ ship_case "--commander passes a harmless migration" "PASSED: risky path: db/001.
 ship_ok "commander: merged the exact head" grep -qF -- "--match-head-commit $CMH" "$S/merge.called"
 ship_ok "commander: the ship phase keeps reason and pass after what mission.sh reads" \
   bash -c "grep -A8 '\] ship' '$RUNMD' | tr '\n' '|' | grep -qE 'pr: .*\|head: .*\|merge commit: mc999\|revert: .*\|commander: Charles: merge it\|passed: risky path: db/001.sql\|'"
+# --- [commander-holds: ship-commander] ship.sh --commander: migrations and new workflows
 cm_new c1b; cm_file db/001.sql 'SELECT 1;'
 ship_case "--commander --check prints the pass" "PASSED: risky path: db/001.sql"$'\n' 0 "${CM[@]}" --check
 ship_ok "commander --check: WOULD MERGE follows" grep -qF "WOULD MERGE $CMH" <<<"$SHIP_OUT"
@@ -7884,6 +7934,7 @@ ship_case "a new script that publishes, run by a changed workflow, still holds" 
 cm_new c9b; cm_file .github/workflows/ci.yml 'run: bash a.sh'; cm_head .github/workflows/ci.yml 'run: bash a.sh'
 cm_file a.sh 'bash b.sh'; cm_head a.sh 'bash b.sh'; cm_file b.sh 'npm publish'; cm_head b.sh 'npm publish'
 ship_case "a publish line two scripts deep still holds" "HOLD: risky path: b.sh (CI runs it; deploy step)" 1 "${CM[@]}"; cm_nomerge "two deep"
+# --- [commander-review: ship-commander] ship.sh --commander: what the review saw, his yes
 cm_new l1; cm_file src/app.txt v2; CM_LATE=1 cm_file src/app.txt v3
 ship_case "a commit the review never saw holds" "HOLD: src/app.txt changed after the last review: review again" 1 "${CM[@]}"; cm_nomerge "unreviewed commit"
 cm_new l2; cm_file src/app.txt v2; CM_LATE=1 cm_file docs/specs/p.md signed; ship_case "the plan's sign-off after the review is fine" "MERGE $CMH" 0 "${CM[@]}"
@@ -7908,6 +7959,7 @@ ship_case "the hold says how many more there are" "HOLD: destructive: db/001.sql
 cm_new a2; cm_file db/001.sql 'DELETE FROM u;'; ship_case "a yes does not carry over to a changed file" "HOLD: destructive" 1 "${CM[@]}" --approved "$cmk=yes delete them"; cm_nomerge "changed after the yes"
 ship_run_usage() { bash "$REPO_ROOT/scripts/ship.sh" "$S/repo" 7 "$@" >/dev/null 2>&1; [ $? -eq 2 ]; }
 ship_ok "--approved needs --commander and words" bash -c "$(declare -f ship_run_usage); REPO_ROOT='$REPO_ROOT' S='$S'; ship_run_usage --approved $cmk=yes && ship_run_usage --commander x --approved '$cmk= '"
+# --- [commander-ci: ship-commander] ship.sh --commander: publish scripts CI runs
 cm_both() { cm_file "$1" "$2"; cm_head "$1" "$2"; }
 cm_new d1; ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml 'run: echo hi'; ship_put scripts/rel.sh 'npm publish'
 cm_both .github/workflows/ci.yml 'run: bash scripts/rel.sh'; cm_both scripts/rel.sh $'#x\nnpm publish'
@@ -7946,6 +7998,7 @@ ship_case "a badly encoded byte does not hide a deploy line" "HOLD: risky path: 
 cm_new c10; cm_file .github/workflows/ci.yml 'run: echo hi'; cm_head .github/workflows/ci.yml 'run: echo hi'
 ship_case "a harmless workflow change passes" "PASSED: risky path: .github/workflows/ci.yml" 0 "${CM[@]}"
 
+# --- [commander-status: ship-commander] ship.sh --commander: a failed commit status
 cm_status() { pr_set ".statusCheckRollup += [{\"__typename\":\"StatusContext\",\"state\":\"${1:-FAILURE}\",\"context\":\"vercel-x\"}] | .mergeStateStatus=\"UNSTABLE\""; }
 cm_new s1; cm_file src/app.txt v2; cm_status
 ship_case "--skip-check passes a failed commit status" "PASSED: failed status vercel-x" 0 "${CM[@]}" --skip-check other --skip-check vercel-x
@@ -7958,7 +8011,7 @@ ship_case "--skip-check does not pass a pending status" "HOLD: CI pending" 1 "${
 cm_new s4; cm_file src/app.txt v2; pr_set '.statusCheckRollup[0].conclusion="FAILURE"'
 ship_case "--skip-check never applies to a check run" "HOLD: CI failed: selftest" 1 "${CM[@]}" --skip-check selftest
 
-# --- ship.sh: a captain's merge in a repo with a no-mistakes remote ---------------------------------
+# --- [captain-remote: ship-commander] ship.sh: a captain's merge in a repo with a no-mistakes remote
 nm_new() { # nm_new NAME: a soldier's reviewed PR in a repo with that remote
   cm_new "$1"; dx_git -C "$S/repo" remote add no-mistakes /nowhere; cm_file src/app.txt v2
 }
@@ -8013,7 +8066,7 @@ nm_new nr7; printf '# plan\n\n## Sign-off\n\n- [ ] b\n' > "$S/repo/docs/specs/p.
 nm_new nr8; cm_file db/001.sql 'DELETE FROM t;'; ship_case "no-mistakes: a destructive change still holds" "HOLD: destructive: db/001.sql:1: DELETE" 1 "${NMC[@]}"; cm_nomerge "no-mistakes: destructive"
 nm_new nr9; ship_put .charles.toml 'deploy_on_merge = true'; ship_case "no-mistakes: merging deploys is passed by the captain as elsewhere" "PASSED: merging deploys (.charles.toml)" 0 "${NMC[@]}" --check
 
-# --- warcamp-golive.sh (R6): local bare remote, no network ----------------------------------------
+# --- [golive] warcamp-golive.sh (R6): local bare remote, no network ----------------------------------------
 GL="$REPO_ROOT/scripts/warcamp-golive.sh"
 gl_new() { # gl_new NAME: a repo whose HEAD is on origin's default branch
   G="$BOX/gl-$1"; mkdir -p "$G"; dx_git init -q --bare -b main "$G/remote.git"; dx_git init -q -b main "$G/r"; dx_git -C "$G/r" remote add origin "$G/remote.git"
@@ -8062,8 +8115,7 @@ gl_new sigc; GL_C='echo check >> ../steps; touch ../started; while :; do sleep 0
 gl_wait "$G/started"; kill -INT -- "$GLP" 2>/dev/null; kill -TERM "$GLP"; gl_end
 gl_is "a signal during check also undoes" 1 "ROLLED BACK: check" "deploy check undo "
 
-# --- mission record, mission.sh and close (R6, R7, R8) ------------------------
-MS="$(cd "$(dirname "$0")/.." && pwd)/scripts/mission.sh"
+# --- [mission] mission record, mission.sh and close (R6, R7, R8) ------------------------
 MM="$BOX/mm"; mkdir -p "$MM/docs/specs"; mr_git "$MM" init -q -b feat; mr_git "$MM" config user.name tester; mr_git "$MM" config user.email tester@example.invalid
 printf '# plan\n' > "$MM/docs/specs/p.md"
 mm_run() { # mm_run ID PROOF [SHIP] -> RUN.md for a closed run started 2026-01-01T00:00:00Z
@@ -8105,6 +8157,7 @@ if [ "$mission_rc" -eq 0 ] && [ "$mission_out" = "mission $mm_id: complete" ] &&
 else
   echo "  FAIL  mission.sh record wrong (rc=$mission_rc): $mission_out"; printf '%s\n' "$mm_a" | head -60; fail=$((fail+1))
 fi
+# --- [mission-runs: mission] mission.sh: old, open and other runs, and close
 # an old-style proof, no ship phase and no log: unknown values are null and named
 mm_old=20260102-000000-feature-2
 mm_run "$mm_old" 'clean; open: 2'; rm -f "$MM/.charles/dispatches.jsonl"; mm_rm
@@ -8290,7 +8343,7 @@ else
   echo "  FAIL  close and mission.sh: ok=$mm_ok_rc/$mm_ok_out miss=$mm_miss_rc/$mm_miss_out fail=$mm_fail_rc/$mm_fail_out"; fail=$((fail+1))
 fi
 
-# --- a missing .charles.toml never stops a command -----------------------------
+# --- [no-config] a missing .charles.toml never stops a command -----------------------------
 nocfg_bad=""
 for c in feature polish debug fast-flow ui; do
   { ! grep -qF '/cstack:init' "$REPO_ROOT/commands/$c.md" && grep -qF '"$SCRIPTS/init-repo.sh" "$(pwd)"' "$REPO_ROOT/commands/$c.md"; } || nocfg_bad="$nocfg_bad $c"
@@ -8301,9 +8354,8 @@ else
   echo "  FAIL  commands still stop without a .charles.toml:$nocfg_bad"; fail=$((fail+1))
 fi
 
-# --- soldier lane (R1-R5): stub claude, socat and bwrap; no network, no login ---------
+# --- [soldier-lane] soldier lane (R1-R5): stub claude, socat and bwrap; no network, no login ---------
 SL="$BOX/sl"; mkdir -p "$SL/bin" "$SL/out" "$SL/home/.cargo/bin" "$SL/home/.bun" "$SL/home/.mytool" "$SL/home/.local/share/uv/python" "$SL/state" "$SL/wh/main/rex"
-sl_git() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -c user.name=t -c user.email=t@example.invalid "$@"; }
 sl_git init -q "$SL/main"
 printf 'one\n' > "$SL/main/a.txt"; printf 'two\n' > "$SL/main/b.txt"; printf '*.log\n' > "$SL/main/.gitignore"
 sl_git -C "$SL/main" add -A; sl_git -C "$SL/main" commit -qm base
@@ -8528,7 +8580,7 @@ else
   echo "  FAIL  watchdog end lacks soldier: $(cat "$sl_wlog")"; fail=$((fail+1))
 fi
 
-# --- soldier threads (wt_): warcamp-claude with a stub claude, stub sync, no login and no network -----
+# --- [soldier-threads] soldier threads (wt_): warcamp-claude with a stub claude, stub sync, no login and no network -----
 WT_="$BOX/thread"; mkdir -p "$WT_/plug/scripts" "$WT_/plug/agents" "$WT_/bin" "$WT_/ctl" "$WT_/out" "$WT_/home/.local/bin"
 wt_repo="$(cd "$(dirname "$0")/.." && pwd)"
 for f in warcamp-claude.sh warcamp-filter.py warcamp-to-commander.sh soldier-box.sh run-common.sh; do cp "$wt_repo/scripts/$f" "$WT_/plug/scripts/"; done
@@ -8753,6 +8805,7 @@ wt_pinned ''; wt_t "a captain that is not a C13 agent is nobody" $?
 wt_pinned ''; wt_t "another soldier's start is nobody" $?
 rm "$wt_q"; wt_pinned ''; wt_t "with no list, nobody, as before" $?
 
+# --- [thread-turns: soldier-threads] soldier threads: turns in the log, logins, copies of gone worktrees
 # R11: turns in the log
 rm -f "$S/.charles/dispatches.jsonl"; : > "$WT_/ctl/sync.log"; echo two > "$WT_/ctl/mode"
 mkdir -p "$WT_/proj/.charles/runs/other"; echo '# Run other' > "$WT_/proj/.charles/runs/other/RUN.md"  # another session's open run
@@ -8866,6 +8919,7 @@ wt_git -C "$WT_/proj" worktree add -q -b seat5 "$WT_/seat5"; wt_h5="$WT_/home/.c
 wt_bad=""; (S="$WT_/seat5"; wt_no history 'is a real folder' "${wt_args[@]}"; [ -z "$wt_bad" ]) || wt_bad=history
 [ -z "$wt_bad" ] && [ ! -L "$wt_h5" ] && [ "$(cat "$wt_h5/keep")" = mine ]; wt_t "a real history folder for the worktree is refused and left alone" $?
 
+# --- [thread-folders: soldier-threads] soldier threads: several repos, temp folders, the real sync
 # an app project over several repos: the chat starts in a folder without .git that holds one worktree per repo
 wt_box="$WT_/trees/app/chat é 1"; wt_in="$wt_box/proj"; wt_mc="$wt_in.soldier"; wt_far="$wt_box/second"; mkdir -p "$wt_box"
 wt_git -C "$WT_/proj" worktree add -q -b multi "$wt_in"
@@ -9022,6 +9076,7 @@ wt_git -C "$WR/proj" add -A; wt_git -C "$WR/proj" commit -qm base; wt_git -C "$W
   && jq -es 'map(select(.event == "end") | .rc) == [0, 0]' "$WR/seat/.charles/dispatches.jsonl" >/dev/null
 wt_t "a new copy, two synced turns and a commander edit between them, with .charles/ ignored by the repo" $? "$(cat "$WR/c13")"
 
+# --- [thread-gitlinks: soldier-threads] soldier threads: empty gitlinks
 # gitlinks with no .gitmodules over nothing: vendored code, not a submodule. Real wrapper and sync; claude runs $GL/act
 GL="$BOX/links"; mkdir -p "$GL/bin" "$GL/home" "$GL/wh/proj/rex"
 cat > "$GL/bin/claude" <<'EOF2'
@@ -9106,8 +9161,7 @@ ln -sfn /nonexistent "$wt_h/.local/bin/shipyard"
 (cd "$WT_" && env HOME="$wt_h" CLAUDE_PLUGIN_ROOT="$WT_/linkroot" bash "$wt_repo/hooks/link-dispatcher.sh" >/dev/null 2>&1)
 [ "$(readlink "$wt_h/.local/bin/shipyard")" = "$wt_w" ]; wt_t "the session hook brings a stale shipyard link up to date" $?
 
-# --- shipyard push (R7-R10): stub gh, a local bare remote, no network --------------------------
-WCS="$(cd "$(dirname "$0")/.." && pwd)/scripts/warcamp.sh"
+# --- [shipyard-push] shipyard push (R7-R10): stub gh, a local bare remote, no network --------------------------
 WC="$BOX/wc"; mkdir -p "$WC/bin"
 cat > "$WC/bin/gh" <<'EOF2'
 #!/usr/bin/env bash
@@ -9169,6 +9223,7 @@ wc_new privlock private; wc_commit package-lock.json; wc_rank "a private's lockf
 wc_new privgh private; wc_commit .github/workflows/ci.yml; wc_rank "a private's change under .github is pushed" private rex
 wc_new notoml private 'x = 1'; wc_commit src/api.txt; wc_rank "a repo without deploy_paths does not hold a private" private rex
 
+# --- [push-refused: shipyard-push] shipyard push: what is refused, and failures
 wc_new sergeant sergeant; wc_commit package-lock.json; wc_rank "a sergeant's lockfile change is pushed" sergeant rex
 
 wc_new mate "first mate"; wc_commit src/api.txt; wc_rank "a first mate's rank is logged" "first mate" rex
@@ -9220,6 +9275,7 @@ wc_new twotrees sergeant; wc_commit src/api.txt; wc_add start review rv2 r1 '{di
 wc_no "a later review of another folder does not cover this one" "graded another folder"
 wc_new closed sergeant; wc_commit src/api.txt; printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; wc_no "a closed run's review is refused" "no open run"
 
+# --- [push-commits: shipyard-push] shipyard push: which commits a review covers
 # the lowest rank is logged: a second soldier beside sergeant rex, seen by run or by folder
 for wc_c in 'run|r1|{dir:"/other/wt"}' 'folder|r0|{}'; do
   IFS='|' read -r wc_by wc_run wc_x <<<"$wc_c"
@@ -9321,6 +9377,7 @@ wc_new deadelsewhere sergeant; wc_commit src/api.txt
 wc_new timedout sergeant; wc_commit src/api.txt; wc_add start implement im2 r1 '{soldier:"rex"}'; wc_add end implement im2 r1 '{soldier:"rex",rc:124}'; wc_push
 [ "$wc_rc" -eq 0 ]; wc_t "a soldier lane that timed out changed nothing and does not block the push" $?
 
+# --- [push-first: captain-block mission shipyard-push] shipyard push: the first upload, the mission record
 # shipyard push --first (wf_): the first upload. github.com/o/r is a local bare repo by the global git config.
 WF_GL="$(command -v gitleaks || true)"
 mkdir -p "$WC/nogl"; (IFS=:; for d in $PATH; do ln -s "$d"/* "$WC/nogl/" 2>/dev/null; done); rm -f "$WC/nogl/gitleaks"
@@ -9464,8 +9521,7 @@ wc_new mission sergeant; bash "$MS" "$W/proj" --run r1 >/dev/null 2>&1
 { [ "$(jq -r .soldier "$W/proj/.charles/runs/r1/mission.json")" = rex ]; }; wc_t "mission.json names the soldier" $?
 { [ "$(mm_json .soldier "$mm_id")" = '"plain"' ]; }; wc_t "mission.json says plain for a run without soldiers" $?
 
-# --- shipyard rules, golive, next (wn_, R8-R10): stub gh, no network ------------------------------
-WN_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# --- [shipyard-next: captain-block shipyard-push] shipyard rules, golive, next (wn_, R8-R10): stub gh, no network ------------------------------
 cat > "$WC/gh-next" <<'EOF2'
 #!/usr/bin/env bash
 st="$(dirname "$0")/.."; printf '%s\n' "$*" >> "$st/gh.log"
@@ -9596,10 +9652,8 @@ wn_has "merged with the run open: go live, then close" "merged (#7), run still o
 printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; wn_next
 [ "$wc_rc" -eq 0 ] && [ "$wc_out" = "Rules $wn_ver $wn_sha"$'\n'"no open pieces" ]; wc_t "next: merged and closed is no piece" $?
 
+# --- [next-github: shipyard-next] shipyard next: what GitHub answers
 # R1: its commits went in through another branch's pull request
-wn_rest() { # wn_rest STATE HEAD [MERGE-SHA]: the REST reply for HEAD's commit; "merged" is closed with merged_at
-  jq -nc --arg s "$1" --arg h "$2" --arg m "${3:-}" '[{number:7,state:(if $s == "open" then "open" else "closed" end),merged_at:(if $s == "merged" then "2026-01-01T00:00:00Z" else null end),merge_commit_sha:$m,head:{sha:$h}}]' > "$W/pulls"
-}
 wn_new otherpr; wn_rest merged "$(sl_git -C "$W/wt" rev-parse HEAD~1)" "$(sl_git -C "$W/wt" rev-parse HEAD~1)"
 wn_has "merged through another branch's pull request is merged" "merged (#7), run still open"
 grep -qxF "api repos/{owner}/{repo}/commits/$(wc_head)/pulls --cache 3m" "$W/gh.log"; wc_t "next: asked by HEAD" $?
@@ -9629,6 +9683,7 @@ for wn_e in '' 'junk' '{}'; do
 done
 rm "$W/pulls"; touch "$W/pulls-hang"; wn_has "a hung question by HEAD times out" "cannot read GitHub: timed out after 2s"
 
+# --- [next-checks: shipyard-next] shipyard next: the checks, kept answers
 # the checks: only for the open pull request that holds HEAD, after the review steps
 wn_new early; wn_pr OPEN "$(wc_head)"; wn_drop '/"lane":"review"/d'; wn_has "an unreviewed piece with an open pull request" "never reviewed"
 ! grep -q '^pr view' "$W/gh.log"; wc_t "next: the checks are not asked before the review" $?
@@ -9667,6 +9722,7 @@ done
 wn_new keptfail; touch "$W/gh-fail"; wn_next; [ "$(wn_kept)" = 1 ] && [ "$(wn_live)" = 0 ]; wc_t "next: a failed call is not asked again" $?
 wn_new kepthang; touch "$W/head-hang"; wn_next; [ "$(wn_kept)" = 1 ] && [ "$(wn_live)" = 0 ]; wc_t "next: nor one that timed out" $?
 
+# --- [next-unreadable: shipyard-next] shipyard next: outcomes, what cannot be read, waiting pieces
 # the outcome `run-state.sh close` appends to the plan is not uncommitted work; any other edit is
 for wnc in "" "## Outcome"; do
   wn_new "cut$wnc"; wn_start 2026-01-01T00:09:00Z; wn_pr MERGED "$(wc_head)"; [ -z "$wnc" ] || printf '\n%s\n\ndone\n' "$wnc" >> "$W/proj/.charles/runs/r1/RUN.md"
@@ -9711,7 +9767,7 @@ grep -q '^pr view 7 --json statusCheckRollup$' "$WC/gh-all" && grep -q '^api .*/
 # the prose in front of each command goes, so the command itself is judged
 cb_passes "captain block passes every command shipyard next printed" < <(sed 's/^next: //; s/.*own tests: //; s/\(check it\|record\|then\): /; /g' "$WC/next-lines" | sort -u)
 
-# --- hand-out triggers (ho_): a stub warcamp-handout.py that records how it was started -----------
+# --- [handout-triggers: shipyard-push] hand-out triggers (ho_): a stub warcamp-handout.py that records how it was started -----------
 HO="$BOX/ho"; mkdir -p "$HO/repo"; cp -r "$WN_ROOT/scripts" "$HO/scripts"
 cat > "$HO/scripts/warcamp-handout.py" <<'EOF2'
 import os, sys
@@ -9747,7 +9803,7 @@ rm "$W/gh-fail"; wc_push
 ho_ran 1 && [ "$wc_rc" -eq 0 ] && [[ "$wc_out" == "PUSHED "* ]] && [ "$(wc -l <<<"$wc_out")" -eq 1 ]; ho_t "a push that pushed starts one" $? "$wc_out"
 WCS="$ho_wcs"
 
-# --- shipyard show, rank, recruit (wr_): temp WARCAMP_HOME and C13 settings, no network -------------
+# --- [shipyard-rank] shipyard show, rank, recruit (wr_): temp WARCAMP_HOME and C13 settings, no network -------------
 WR_="$BOX/wr_"; wr_wh="$WR_/wh"; wr_set="$WR_/settings.json"; wr_p="$WR_/proj"; mkdir -p "$WR_" "$wr_p"
 wr_w() { env HOME="$WR_/home" WARCAMP_HOME="$wr_wh" WARCAMP_C13_SETTINGS="$wr_set" bash "$WCS" "$@" 2>&1; }
 wr_t() { if [ "$2" -eq 0 ]; then echo "  PASS  $1"; pass=$((pass+1)); else echo "  FAIL  $1: ${wr_out:-}"; fail=$((fail+1)); fi; }
@@ -9882,7 +9938,7 @@ wr_q '.projects[0].soldiers[0].missions | map({(.run): [.points, ([.why[] | sele
   | [.r06, .r07, .r08, .r09, .r10] == [[5, 1], [5, 1], [5, 1], [3, 0], [3, 0]]'
 wr_t "a ship phase with head and merge commit earns the green points once; an incomplete one earns nothing" $?
 
-# --- the fifth rank, ranks raised by the hand-out pass, script recruits (wr_) -------------------------
+# --- [fifth-rank: shipyard-rank] the fifth rank, ranks raised by the hand-out pass, script recruits (wr_) -------------------------
 wr_bad=0
 for a in "deckhand=rookie" "sailor=private" "bosun=sergeant" "second mate=lieutenant" "first mate=first mate" "sergeant=sergeant"; do
   wr_w rank proj/ann "${a%=*}" --reason r >/dev/null && [ "$(cat "$wr_wh/proj/ann/rank")" = "${a#*=}" ] \
@@ -9951,7 +10007,7 @@ wr_agent new '- `docs/**`'; wr_out="$(wr_w recruit "$wr_p" new --agent-file "$WR
 wr_put zeta-2; wr_agent six '- `nothing-six/**`'; wr_out="$(wr_w recruit "$wr_p" six --agent-file "$WR_/six.md")"; [[ "$wr_out" == *"five"* ]]
 wr_t "a numbered name with no sailor before the number counts" $?
 
-# --- shipyard reflect (rf_): temp WARCAMP_HOME, a fake claude, no network ------------------------------
+# --- [reflect] shipyard reflect (rf_): temp WARCAMP_HOME, a fake claude, no network ------------------------------
 RF="$BOX/rf_"; rf_wh="$RF/wh"; rf_p="$RF/zzrepo"; rf_h="$RF/home"; mkdir -p "$RF/bin" "$rf_p" "$rf_h" "$rf_wh/zzproj/quill"
 # the fake finds its script in HOME: reflect passes almost nothing else of the environment
 cat > "$RF/bin/claude" <<'EOF2'
@@ -10078,6 +10134,7 @@ rf_reset; rf_w zzproj r1
 jq -se '[.[] | select(.kind == "replay") | .in | capture("\n\\+change (?<r>\\w+)").r] | unique | length == 4 and (index("r1") != null)' "$rf_h/calls.jsonl" >/dev/null
 rf_t "reflect: four missions are replayed, this one included even when it is older" $?
 
+# --- [reflect-refused: reflect] shipyard reflect: refused lines, failures, stops, show
 rf_bad=""
 for a in '.edit.new = .edit.old + " and more"' '.edit.new = "- a\n- b"' '.edit.new = "- see https://e.test"' '.edit.old = "- not in the file"' \
   '.edit.old = "# Lessons" | .edit.new = "- x"' '.edit.new = "- run `x` first"' '.edit.new = "- costs $5"' '.edit.new = "no dash"' '.edit.new = "- ask for review"' '.edit.new = "- esc \u001b"' '.edit = null'; do
@@ -10216,7 +10273,7 @@ rm -r "$rf_wh/zzrepo/quill/reflections.jsonl"; sl_git init -q -b main "$RF/other
 rf_out="$(rf_env timeout 90 bash "$WCS" next "$RF/other/zzrepo" 2>"$RF/err")"; rf_rc=$?; [ "$rf_rc" -eq 0 ] && [[ "$rf_out" != *reflect* ]]; rf_t "next: a same-named project of another folder is not counted" $?
 rm -rf "$rf_wh/zzrepo"
 
-# --- shipyard idle (id_): the rf_ repo and fake claude, temp HOME and C13 records, fake j5 and systemctl --
+# --- [idle: reflect] shipyard idle (id_): the rf_ repo and fake claude, temp HOME and C13 records, fake j5 and systemctl --
 ID="$BOX/id_"; id_wh="$ID/wh"; rf_h="$ID/home"; id_db="$ID/db"; id_log="$id_wh/idle.jsonl"; id_proj="$rf_h/.claude/projects"
 id_q="$id_wh/zzproj/quill"; mkdir -p "$ID/bin" "$rf_h/.local/bin"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$ID/bin/j5"
@@ -10356,7 +10413,7 @@ id_t "idle off, twice: stopped, disabled and removed" $?
 : > "$ID/bin/broken"; id_w on; [ "$rf_rc" -eq 1 ] && [[ "$rf_out" == "FAILED: systemctl --user daemon-reload: no bus" ]]; id_t "idle: a failed systemctl says so" $?
 rm "$ID/bin/broken"
 
-# --- shipyard queue, handout (ho_): temp WARCAMP_HOME and C13 settings, stub j5 and gh, no network ------
+# --- [queue] shipyard queue, handout (ho_): temp WARCAMP_HOME and C13 settings, stub j5 and gh, no network ------
 HO="$BOX/ho_"; mkdir -p "$HO/bin" "$HO/home"; ho_wh="$HO/wh"; ho_p="$HO/proj"; ho_q="$ho_wh/proj/queue.jsonl"
 cat > "$HO/bin/j5" <<'EOF2'
 #!/usr/bin/env bash
@@ -10414,6 +10471,7 @@ ho_out="$(echo nope | ho_w queue "$ho_p" --file -)"; [[ "$ho_out" == "REFUSED: "
 ho_out="$(ho_w queue "$ho_p" --drop nope)"; [[ "$ho_out" == "REFUSED: "* ]] || ho_bad="$ho_bad drop"
 ho_out="$ho_bad"; [ -z "$ho_bad" ] && [ "$(ho_snap)" = "$ho_before" ]; ho_t "queue refuses each bad input and writes nothing" $?
 
+# --- [queue-message: queue] shipyard queue: the aim and past mistakes in the message
 # the aim on every piece
 ho_new; ho_add "$(ho_piece one app/one '{"aim":null}')"; [ "$ho_out" = 'REFUSED: one: aim must be "small" or one line with a number' ]; ho_t "queue says what an aim must be" $?
 ho_add "$(ho_piece one app/one)" "$(ho_piece two app/two '{"aim":"small: a typo"}')" "$(ho_piece three docs/x '{"aim":"200 files a second"}')"
@@ -10444,6 +10502,7 @@ ho_msg ho_bad_rec; [ "$(cat "$HO/bin/msg")" = "$ho_plain" ] && [[ "$ho_out" == *
 ho_bad_json() { printf '{"run":\n\377\n[1]\n' > "$ho_wh/proj/ann/reflections.jsonl"; }
 ho_msg ho_bad_json; [ "$(cat "$HO/bin/msg")" = "$ho_plain" ] && [[ "$ho_out" == *"STARTED proj/one"* ]]; ho_t "handout: a broken record still starts the piece" $?
 
+# --- [idle-start: queue] handout: a sailor that comes up without tools
 # a sailor that comes up without tools after a hand-out is listed, not lost
 printf '#!/usr/bin/env bash\nexit 0\n' > "$HO/bin/socat"; cp "$HO/bin/socat" "$HO/bin/bwrap"
 cat > "$HO/bin/claude" <<'EOF2'
@@ -10473,9 +10532,11 @@ ho_t "idle start: it stays listed after later passes, and no second chat is made
 ho_again() { # ho_again EXTRA-JQ: pieces one and two, same goal and captain, two started last -> ho_out: "one two" marks
   cp "$HO/q" "$ho_q"; jq -c 'select(.id == "one" and (.event == "piece" or .event == "start")) | .id = "two"' "$HO/q" >> "$ho_q"; [ -z "$1" ] || jq -nc "$1" >> "$ho_q"
   ho_chat "$HO/box é" "$ho_msg1"; ho_out="$(jq -rs 'map(select(.event == "idle") | .id) | join(" ")' "$ho_q")"; }
+# --- [idle-again: idle-start] idle start: the same goal queued again
 ho_again '{event:"drop",id:"one"}'; [ "$ho_out" = two ]; ho_t "idle start: a dropped piece with the same goal does not take the mark" $?
 ho_again ''; [ "$ho_out" = two ]; ho_t "idle start: of two matching pieces the newest start takes the mark" $?
 ho_again '{event:"drop",id:"two"}'; [ "$ho_out" = one ]; ho_t "idle start: a dropped newer piece leaves the mark to the one still wanted" $?
+# --- [idle-newest: idle-start] idle start: the newest start, and when the mark goes
 ho_again '{event:"start",id:"one",sailor:"ann",branch:"s/ann-one",at:"2099-01-01T00:00:00Z"}'; [ "$ho_out" = one ]; ho_t "idle start: newest means started last, not listed last" $?
 ho_chat "$HO/box é" "$ho_msg1"; ho_again '{event:"idle",id:"two",why:"x"}'; [ "$ho_out" = two ]; ho_t "idle start: a marked newest piece does not pass the mark to an older one" $?
 cp "$HO/q" "$ho_q"; ho_chat "$HO/box é" "$ho_msg1"
@@ -10491,6 +10552,7 @@ jq -nc '({event:"idle",id:"one",why:"old"},{event:"failed",id:"one"})' >> "$ho_q
 ho_out="$(python3 -I -B -c 'import importlib.util as u, sys; s = u.spec_from_file_location("h", sys.argv[1]); h = u.module_from_spec(s); s.loader.exec_module(h); h.roster.HOME = sys.argv[2]; print(repr(h.pieces("proj")["one"]["idle"]))' "${WCS%/*}/warcamp-handout.py" "$ho_wh")"
 [ "$ho_out" = "''" ]; ho_t "idle start: a failed start clears the old mark" $?
 
+# --- [handout-start: queue] handout: the first start, a deckhand, a recruit
 # R5, R6: the first start, then a busy sailor gets a deckhand
 ho_new; ho_add "$(ho_piece one app/one '{"brief":"mind the gap"}')"
 ho_has "queue adds and the pass starts it on its sailor" "QUEUED proj: one" "STARTED proj/one ann s/ann-one"
@@ -10515,6 +10577,7 @@ sed -i '1s/"sailor": "ann"/"sailor": "zed"/2' "$ho_wh/handout.jsonl"; jq -c '.de
 ho_out="$(ho_w handout --replay)"; [ $? -eq 1 ] && [ "$ho_out" = "3 decisions, 3 differences" ]; ho_t "handout --replay counts differences and exits 1" $?
 ho_out="$(ho_queue "$ho_p" --drop one)"; ho_has "drop takes a piece off and hands out again" "DROPPED proj/one"
 
+# --- [handout-merged: queue] handout: merged and dropped pieces, a kill at each step
 # R3: merged, dropped by a removed worktree, by hand, cannot list, cannot fetch
 ho_new; ho_add "$(ho_piece one app/one)"; ho_add "$(ho_piece two app/two '{"after":["one"]}')"; ho_has "handout: after waits for the merge" "waiting: proj/two  after one, which is not merged"
 sl_git -C "$ho_p" commit -q --allow-empty -m 'one (#7)'; sl_git -C "$ho_p" push -q origin HEAD:main; mkdir -p "$ho_p/.charles"
@@ -10549,11 +10612,13 @@ ho_out="$ho_bad"; [ -z "$ho_bad" ]; ho_t "handout: killed at any step, a rerun g
 ho_new; J5_MODE=fail ho_add "$(ho_piece one app/one)" "$(ho_piece two app/two '{"sailor":null,"field":"f"}')"
 ho_has "handout: a failed start is recorded and ends the pass" "waiting: proj/one  start failed: no such account" "waiting: proj/two  a start failed in this pass"
 ho_age; ho_out="$(ho_w handout)"; ho_has "handout: the next pass tries it again, after the others" "STARTED proj/two ferdinand-magellan" "STARTED proj/one ann "
+# --- [handout-retry: queue] handout: a retry, two passes at once
 ho_new; J5_MODE=fail ho_add "$(ho_piece one lib/one '{"sailor":null,"field":"f"}')"; ho_age; ho_out="$(ho_w handout)"
 [[ "$ho_out" == *"STARTED proj/one ferdinand-magellan "* ]] && [ ! -e "$ho_wh/proj/james-cook" ]; ho_t "handout: a retry reuses the recruit the failed start made" $?
 ho_new; J5_MODE=kill-before ho_add "$(ho_piece one app/one)"; ho_age
 ( J5_SLOW=1 ho_w handout >/dev/null ) & ho_w handout >/dev/null; wait; [ "$(ho_chats)" -eq 1 ]; ho_t "handout: two passes at once give one chat" $?
 
+# --- [handout-held: queue] handout: a held pass
 # one bad piece, project, chat or crash never stops the rest
 ho_wrap() { mv "$HO/bin/j5" "$HO/bin/j5.real"; printf '#!/usr/bin/env bash\n%s\nexec "${0%%/*}/j5.real" "$@"\n' "$1" > "$HO/bin/j5"; chmod +x "$HO/bin/j5"; }
 ho_unwrap() { mv "$HO/bin/j5.real" "$HO/bin/j5"; rm -f "$HO"/bin/{up,seen,held,go,gaveup}; }
@@ -10576,6 +10641,7 @@ ho_out="$(cat "$ho_q")"; jq -se '[.[] | select(.event == "seated") | .id] == ["o
 ho_t "handout: a piece dropped during a pass is not started, one queued during it is" $?
 ho_unwrap
 
+# --- [handout-killed: handout-held] handout: a killed pass
 # a killed pass whose j5 lives on keeps the lock; what was asked meanwhile runs once j5 ends, with no further call
 ho_new; ho_hold; ho_bad=""
 jq -sc . <<<"$(ho_piece one app/one)" | ho_w queue "$ho_p" --file - >/dev/null; ho_held || ho_bad="$ho_bad never-held"
@@ -10588,6 +10654,7 @@ ho_age; ho_w handout >/dev/null; jq -se '[.[] | select(.event == "seated") | .id
 ho_out="$ho_bad"; [ -z "$ho_bad" ]; ho_t "handout: a killed pass blocks only while its j5 lives, nothing asked meanwhile is lost, one chat per piece" $?
 ho_unwrap
 
+# --- [handout-late: handout-held] handout: requests during a pass, crashes, late chats
 # the marks and the list lock, with a pass that only counts
 ho_out="$(WARCAMP_HOME="$HO/marks" timeout 60 python3 -I -B - "$WN_ROOT/scripts/warcamp-handout.py" 2>&1 <<'EOF2'
 import contextlib, importlib.util, io, multiprocessing, sys
@@ -10655,9 +10722,11 @@ ho_new; J5_MODE=fail ho_add "$(ho_piece one app/one)"; ho_age; echo '{"threadId"
 ho_new; ho_wrap '[ "$2" = list ] || [ -e "${0%/*}/seen" ] || { : > "${0%/*}/seen"; kill -9 $PPID; sleep 0.3; }'
 jq -nc '[{id:"one",goal:"g",files:["app/one"],prove:["true"],aim:"small",sailor:"ann",brief:("x"*200000)}]' > "$HO/big"; ho_queue "$ho_p" --file "$HO/big" >/dev/null; ho_unwrap
 grep -q j5_send_message "$HO/bin/msg"; ho_t "handout: a kill does not cut the message short" $?
+# --- [handout-failing: handout-held] handout: a piece that always fails
 ho_new; ho_wrap 'case "$*" in *": one "*) echo bad >&2; exit 1;; *": two "*) [ -e "${0%/*}/up" ] || { echo down >&2; exit 1; };; esac'
 ho_add "$(ho_piece one app/one)" "$(ho_piece two app/two)"; ho_age; ho_w handout >/dev/null; : > "$HO/bin/up"; ho_age; ho_w handout >/dev/null; ho_age; ho_w handout >/dev/null; ho_unwrap
 [ "$(ho_chats)" -eq 1 ] && grep -q ': two' "$HO/bin/chats"; ho_t "handout: a piece that always fails does not hold back the others" $?
+# --- [handout-decide: queue] handout: unfinished starts, slow chats, who gets which piece
 ho_new; J5_MODE=kill-before ho_add "$(ho_piece one app/one)"; ho_age; ho_out="$(J5_MODE=fail ho_w handout)"; ho_has "handout: an unfinished start that fails says why" "waiting: proj/one  start failed: no such account"
 # a deckhand Charles took the account from is left alone; a half-made one keeps its rank, and its lessons when the repair fails
 ho_noacc() { jq --arg n "soldier-$1" 'del(.providerInstances[$n])' "$HO/settings.json" > "$HO/s" && cp "$HO/s" "$HO/settings.json"; }
@@ -10790,7 +10859,7 @@ ho_new; mkdir -p "$ho_wh"; cat > "$ho_wh/handout.jsonl" <<'EOF2'
 EOF2
 ho_out="$(ho_w handout --replay)"; [ $? -eq 0 ] && [ "$ho_out" = "1 decisions, 0 differences" ]; ho_t "handout --replay: a pass logged before this change decides the same" $?
 
-# --- who gets a piece that names no sailor, a returning recruit, a switched-off account (ho_) ----------
+# --- [queue-unnamed: queue] who gets a piece that names no sailor, a returning recruit, a switched-off account (ho_) ----------
 ho_free() { ho_piece "$1" "$2" "$(jq -nc --arg f "${3:-the $1.}" --arg c "${4:-true}" '{sailor:null,field:$f,prove:[$c]}')"; }
 ho_sailor() { mkdir -p "$ho_wh/proj/$1"; printf 'Field: f.\n## Yours\n%b' "$2" > "$ho_wh/proj/$1/agent.md"; echo "${3:-rookie}" > "$ho_wh/proj/$1/rank"
   jq --arg n "soldier-$1" '.providerInstances[$n] = {}' "$HO/settings.json" > "$HO/s" && cp "$HO/s" "$HO/settings.json"; }
@@ -10904,7 +10973,7 @@ print("ok")
 EOF2
 )"; [ "$ho_out" = ok ]; ho_t "decide: the fits in order, after the deckhand of a failed start" $?
 
-# --- soldier sync (R10): real git in a temp repo; no network, no claude ----------------------
+# --- [soldier-sync] soldier sync (R10): real git in a temp repo; no network, no claude ----------------------
 SY_SH="$(cd "$(dirname "$0")/.." && pwd)/scripts/soldier-sync.sh"
 sy_git() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -c user.name=t -c user.email=t@example.invalid "$@"; }
 sy_new() { # sy_new NAME: repo, linked worktree $SYW, its copy $SYC
@@ -11064,7 +11133,7 @@ bash "$SY_SH" nope "$SYW" "$SYC" >/dev/null 2>&1; sy_t usage [ "$?" -eq 2 ]
 bash "$SY_SH" out "$SYW" >/dev/null 2>&1; sy_t 'usage args' [ "$?" -eq 2 ]
 sy_done "sync: out still works after gc --prune=now; bad usage exits 2"
 
-# --- captain's page (pg_, R1-R4): temp WARCAMP_HOME, no network ---------------------------------
+# --- [captain-page] captain's page (pg_, R1-R4): temp WARCAMP_HOME, no network ---------------------------------
 PG="$BOX/pg_"; pg_root="$(cd "$(dirname "$0")/.." && pwd)"; pg_wh="$PG/wh"; pg_p="$PG/proj"; mkdir -p "$pg_wh/proj" "$pg_wh/.hidden" "$pg_p/sub" "$PG/out"
 pg_w() { (cd "${PG_CWD:-$PG/out}" && env WARCAMP_HOME="$pg_wh" bash "$pg_root/scripts/warcamp.sh" "$@" 2>&1); }
 pg_t() { if [ "$2" -eq 0 ]; then echo "  PASS  $1"; pass=$((pass+1)); else echo "  FAIL  $1: ${pg_out:-}"; fail=$((fail+1)); fi; }
@@ -11120,7 +11189,7 @@ printf '\377\n' > "$pg_wh/proj/page.md"; pg_with "$pg_p" "$pg_rules" "rules with
 rm "$pg_wh/proj/page.md" "$pg_wh/inner/page.md"; pg_with "$pg_p" "$pg_rules"$'\n\n'"$pg_none" "rules of a project with no page say so"
 pg_with "$PG/linked/deep" "$pg_rules"$'\n\n'"$pg_none" "rules in a linked worktree of a project with no page say so"
 
-# --- shipyard ship (sh_, R1-R5): temp WARCAMP_HOME, a gh stub for one piece, no network --------------
+# --- [shipyard-ship: shipyard-next] shipyard ship (sh_, R1-R5): temp WARCAMP_HOME, a gh stub for one piece, no network --------------
 wn_new sh-ship; SH="$BOX/sh_"; sh_wh="$W/wh"; sh_app="$SH/app"; sh_api="$SH/api"; mkdir -p "$SH/out" "$SH/plain"
 for d in app api third twin/app twin/api; do sl_git init -q -b main "$SH/$d"; sl_git -C "$SH/$d" commit -q --allow-empty -m base; done
 sl_git -C "$sh_app" worktree add -q -b other "$SH/linked"
@@ -11201,7 +11270,7 @@ rm "$sh_wh/third/captain-block"
 
 sh_out="$(sh_w ship legion)"; [ $? -eq 0 ] && [ "$sh_out" = "ship legion: no repos" ] && [ -z "$(find "$sh_wh" -name ship)" ] && [ -f "$sh_wh/api/path" ]; sh_t "ship: with no repos every repo leaves" $?
 
-# --- vice admiral (va_): the hook itself, a made-up C13 database, fake claude and j5, temp WARCAMP_HOME ---
+# --- [vice-admiral: captain-block] vice admiral (va_): the hook itself, a made-up C13 database, fake claude and j5, temp WARCAMP_HOME ---
 va_root="$(cd "$(dirname "$0")/.." && pwd)"; VA="$BOX/va"; VAR="$VA/repo"; VAH="$VA/home"; VAL="$VAH/proj/vice-admiral.jsonl"
 mkdir -p "$VAR" "$VA/other" "$VAH/proj" "$VA/bin"; printf '%s\n' "$VAR" > "$VAH/proj/path"
 python3 -I - "$VA/db" "$VAR" "$VA/other" <<'PY'
@@ -11515,7 +11584,7 @@ ab_has "a sailor delivers full strength inside its files, honestly" "$(ab_part a
 ab_has "the vice admiral never makes the ask smaller" "$(grep -F 'Never make his ask smaller' "$va_root/rules/vice-chat.md")" \
   'larger than a small fix' '`be-delusional` and `be-superintelligent`, when installed' 'aim with a number' 'never wider; you add no scope' 'why not today?' 'keep the waits he set' 'send at once what waits for nobody'
 
-# --- shipyard sweep (sw_, R2-R7): a temp HOME and WARCAMP_HOME, a fake gh, no network ---------------------
+# --- [fleet-sweep] shipyard sweep (sw_, R2-R7): a temp HOME and WARCAMP_HOME, a fake gh, no network ---------------------
 SW="$BOX/sw_"; sw_wcs="$WCS"; sw_h="$SW/home"; sw_wh="$SW/wh"; sw_p="$SW/proj"; sw_w="$SW/trees/job"; sw_c="$sw_w.soldier"
 sw_g() { git -c user.name=t -c user.email=t@t -c init.defaultBranch=main "$@"; }
 sw_prs() { # sw_prs FILE HOURS-AGO
@@ -11554,6 +11623,7 @@ sw_t "the dry run's line was that one; the branch stays" $?
   && jq -se 'length == 1 and .[0].branch == "s/rex-job" and (.[0].folders | length) == 2' "$sw_wh/sweep.jsonl" >/dev/null; sw_t "the run records are saved without big logs, the removal logged" $?
 sw_run; [ "$sw_rc" -eq 0 ] && [ -z "$sw_out" ] && [ "$(wc -l < "$sw_wh/sweep.jsonl")" = 1 ]; sw_t "a second run does nothing" $?
 
+# --- [sweep-kept: fleet-sweep] shipyard sweep: which pairs are kept, and why
 sw_new; mv "$SW/prs" "$SW/found"; sw_gone "merged through another branch's pull request"
 sw_new; sw_prs prs 23; sw_kept "merged less than 24 hours ago" "less than 24 hours"
 sw_new; printf '[]\n' > "$SW/prs"; sw_kept "not merged" "no merged pull request"
@@ -11590,6 +11660,7 @@ sw_new; rm "$sw_c/.git"; sw_kept "a folder that is not the copy" "not this workt
 sw_new; printf 'kept-out/\n' >> "$sw_p/.git/info/exclude"; sw_g -C "$sw_p" worktree add -q -b other "$sw_w/kept-out/in"; sw_kept "another worktree inside" "lies inside"
 sw_new; sw_g -C "$sw_p" worktree lock "$sw_w"; sw_kept "a locked worktree" "locked"
 
+# --- [sweep-files: captain-block fleet-sweep] shipyard sweep: ignored files, the lock, processes, the idle pass
 # ignored files (R9)
 sw_ex() { printf '%s\n' "$@" >> "$sw_p/.git/info/exclude"; }
 for sw_d in "$sw_w" "$sw_c"; do
@@ -11733,7 +11804,7 @@ cb_yes 'shipyard sweep --dry-run'
 cb_w block proj off >/dev/null; cb_silent "passes with the block off: shipyard sweep" cap Bash "$(cb_cmd 'shipyard sweep')"
 sw_out="$(bash "$WCS" help 2>&1)"; [[ "$sw_out" == *"sweep [--dry-run]"* ]] && grep -q 'shipyard sweep \[--dry-run\]' "$(dirname "$WCS")/../README.md"; sw_t "help and the README name it" $?
 
-# --- shipyard inspector (in_, R1-R7): temp WARCAMP_HOME, claude review box only, no network -------------
+# --- [inspector] shipyard inspector (in_, R1-R7): temp WARCAMP_HOME, claude review box only, no network -------------
 in_root="$(cd "$(dirname "$0")/.." && pwd)"; IN="$BOX/in_"; in_wh="$IN/wh"; in_app="$IN/app"; in_api="$IN/api"
 mkdir -p "$in_wh" "$IN/tmp" "$IN/stub" "$IN/sleep" "$IN/nopy"
 for d in app api solo twin/app; do
@@ -11850,5 +11921,30 @@ grep -q 'shipyard inspector <project>' "$in_root/README.md" && grep -q 'past\.md
 in_v="$(jq -r .version "$in_root/.claude-plugin/plugin.json")"
 [[ "$in_v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && jq -e --arg v "$in_v" '.metadata.version == $v and .plugins[0].version == $v' "$in_root/.claude-plugin/marketplace.json" >/dev/null; in_t "one version in all three places" $?
 
-echo "$pass passed, $fail failed"
+# --- [self-test-parts] every test belongs to a listed part ---------------------
+SP="$BOX/sp"; mkdir -p "$SP/scripts"; cp "$0" "$SP/scripts/selftest.sh"
+sp_t() { if [ "$2" -eq 0 ]; then echo "  PASS  parts: $1"; pass=$((pass+1)); else echo "  FAIL  parts: $1: $sp_out"; fail=$((fail+1)); fi; }
+sp_run() { sp_out="$(bash "$SP/scripts/selftest.sh" "$@" 2>&1)"; sp_rc=$?; }
+sp_all() { # sp_all FILE: every mark is named once, needs an earlier part only, and no test is outside the listed parts
+  bash "$1" --list | awk '
+    NR == FNR { if ($1 in from) bad = bad " twice:" $1; split($2, r, "-"); from[$1] = r[1]; if (FNR == 1) first = r[1]; last = r[2]
+                for (i = 4; i <= NF; i++) if (!($i in from) || $i == $1) bad = bad " needs:" $i; next }
+    /^# --- / && !/^# --- \[[a-z0-9-]+(: [a-z0-9 -]+)?\] / { bad = bad " unnamed:" FNR }
+    /pass=\$\(\(pass\+1\)\)/ && (FNR < first || FNR > last) { bad = bad " outside:" FNR }
+    END { print bad; exit bad != "" || !first }' - "$1"
+}
+sp_out="$(sp_all "$0")"; sp_t "every test in this file belongs to a listed part" $?
+sed 's/^# --- \[end\]/# --- a part with no name ---\n&/' "$0" > "$SP/unnamed.sh"; sp_out="$(sp_all "$SP/unnamed.sh")"; [ $? -ne 0 ] && [[ "$sp_out" == " unnamed:"* ]]; sp_t "a part added without a name is found" $?
+{ cat "$0"; echo 'pass=$((pass+1))'; } > "$SP/outside.sh"; sp_out="$(sp_all "$SP/outside.sh")"; [ $? -ne 0 ] && [[ "$sp_out" == " outside:"* ]]; sp_t "a test after the last part is found" $?
+# the copy has no hooks beside it, so [shebangs] fails there and [symlinks] passes
+sp_run --only symlinks; [ "$sp_rc" -eq 0 ] && [ "$(tail -n 1 <<<"$sp_out")" = "PARTIAL, not the whole self-test (symlinks): 1 passed, 0 failed" ]; sp_t "a green part says PARTIAL and exits 0" $?
+sp_run --only shebangs symlinks; [ "$sp_rc" -eq 1 ] && [ "$(tail -n 1 <<<"$sp_out")" = "PARTIAL, not the whole self-test (symlinks shebangs): 2 passed, 1 failed" ]; sp_t "a red part says PARTIAL and exits 1" $?
+sp_run --only symlinks nope; [ "$sp_rc" -eq 2 ] && [[ "$sp_out" == "no such part: nope"*"symlinks "* && "$sp_out" != *PASS* ]]; sp_t "an unknown part is refused with the list" $?
+# four small parts behind the same head: c needs b, b needs a, d forgets to name a
+{ sed '/^# --- \[setup\]/,$d' "$0"; printf '%s\n' '# --- [setup] s' '# --- [a] a' 'a_t() { echo "$1"; }' '# --- [b: a] b' 'a_t b' '# --- [c: b] c' 'a_t c' '# --- [d] d' 'a_t d' '# --- [end] e' 'echo "$only"'; } > "$SP/scripts/selftest.sh"
+sp_run --only c; [ "$sp_rc" -eq 0 ] && [ "$sp_out" = $'b\nc\na b c' ]; sp_t "a part runs with the parts it needs and what those need, nothing else" $?
+sp_run --only d; [ "$sp_rc" -ne 0 ] && [[ "$sp_out" == *"a_t: command not found"* && "$sp_out" != *$'\nd' ]]; sp_t "a part that does not name a part it needs is not green" $?
+
+# --- [end] --------------------------------------------------------------------
+echo "${only:+PARTIAL, not the whole self-test ($only): }$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

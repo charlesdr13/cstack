@@ -53,7 +53,7 @@ Feature, debug, polish and fast-flow run the loop below; each command says only 
    `DEFERRED "unproven: <finding>"`. Check from source instead: findings with no
    `Repro:` line (a missing requirement or check), and any `Critical:` on money,
    auth/security or data loss. Sign-off: `review: <n> proven, <m> dropped`.
-   In a no-mistakes repo (`git remote get-url no-mistakes` succeeds) skip this
+   In a no-mistakes repo (`git remote get-url no-mistakes` succeeds), except a captain's piece, skip this
    review: run `green.sh` first, then commit on a feature branch and push through
    `/no-mistakes` with the plan's goal and requirements as `--intent`; its review,
    tests and CI are the gate, and any later fix goes back through it. Then

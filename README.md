@@ -1001,6 +1001,8 @@ implement, review and green.
 
 ```bash
 bash scripts/selftest.sh   # selftests for the hooks, run state, dispatcher, docs contracts
+bash scripts/selftest.sh --list         # its parts
+bash scripts/selftest.sh --only ship    # one part, or several, with the parts they need; never proof of the whole
 bash scripts/doctor.sh     # every lane, every dependency, this repo's config
 ```
 
