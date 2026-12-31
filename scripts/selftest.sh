@@ -5,10 +5,13 @@ set -uo pipefail
 
 # Every part starts at a mark: "# --- [name] title", or "# --- [name: other] title" when it also needs part `other`.
 # --list prints them. --only runs [setup], the named parts, the parts those need, and [end].
+# With no argument every part runs as its own --only process, side by side; --serial runs the whole file in one.
 only=
-if [ "$#" -gt 0 ]; then
+if [ "$*" = --serial ]; then
+  set --
+else
   st_parts() { # st_parts list|run [PART...]; `run` blanks the lines it leaves out, so line numbers stay true
-    awk -v mode="$1" -v ask="${*:2}" '
+    awk -v mode="$1" -v ask="${*:2}" -v marks="$st_marks" '
       /^# --- \[/ { h = substr($0, 8); sub(/\].*/, "", h); k = split(h, w, /[: ]+/); name[++n] = w[1]; at[n] = NR
                     for (i = 2; i <= k; i++) need[n] = need[n] " " w[i] }
       { line[NR] = $0 }
@@ -21,12 +24,68 @@ if [ "$#" -gt 0 ]; then
         want = " " ask " "
         for (i = n; i; i--) if (i == 1 || i == n || index(want, " " name[i] " ")) { on[i] = 1; want = want need[i] " " }
         for (i = 2; i < n; i++) if (on[i]) ran = ran " " name[i]
+        if (marks != "") for (i = 2; i <= n; i++) if (on[i]) line[at[i]] = "st_mark " name[i] # where the counts of one part end
         for (l = 1; l <= NR; l++) { while (l >= at[p + 1]) p++; print on[p] ? line[l] : l == at[1] - 1 ? "only=\"" substr(ran, 2) "\"" : "" }
       }' "$0"
   }
+  st_mark() { printf '\n@@part %s %s %s\n' "$1" "${pass:-0}" "${fail:-0}"; }
+  st_marks="${SELFTEST_MARKS:-}"; unset SELFTEST_MARKS
+  st_stop() { # every process this run started, and what those started
+    trap '' INT TERM HUP
+    local roots all p i
+    roots="$(jobs -rp | tr '\n' ' ')"
+    all="$(ps -eo pid=,ppid= | awk -v roots="$roots" '{ kid[$2] = kid[$2] " " $1 }
+      END { n = split(roots, q, " "); for (i = 1; i <= n; i++) { print q[i]; m = split(kid[q[i]], c, " "); for (j = 1; j <= m; j++) q[++n] = c[j] } }')"
+    for p in $roots; do all="$all -$p"; done # each job leads its own group
+    [ -n "$roots" ] || return 0
+    kill -TERM -- $all 2>/dev/null
+    for i in $(seq 20); do kill -0 -- $all 2>/dev/null || return 0; sleep 0.1; done
+    kill -KILL -- $all 2>/dev/null
+  }
+  st_side_by_side() {
+    local names order slow p i=0 n rc why counts got bad=0 passed=0 failed=0
+    names="$(awk '{ print $1 }' <<<"$st_list")"
+    [ -n "$names" ] || { echo "RED: no parts found"; return 1; }
+    # the slowest start first, so none of them is what the run ends waiting for; a name that is gone is ignored
+    slow="ship-chat sweep-files captain-remote ship-states ship-risky commander-ci push-first next-checks grill-gate mission-runs handout-failing next-github next-unreadable"
+    order="$(awk -v slow="$slow" 'BEGIN { n = split(slow, s, " ") } { have[$1] = 1; all[NR] = $1 }
+      END { for (i = 1; i <= n; i++) if (have[s[i]]) { print s[i]; done[s[i]] = 1 }; for (i = 1; i <= NR; i++) if (!done[all[i]]) print all[i] }' <<<"$names")"
+    n="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)"
+    st_dir="$(mktemp -d "${TMPDIR:-/tmp}/st.XXXXXX")" || return 1
+    trap 'rm -rf "$st_dir"' EXIT
+    trap 'st_stop; exit 129' HUP; trap 'st_stop; exit 130' INT; trap 'st_stop; exit 143' TERM
+    set -m # a process group for each part
+    for p in $order; do
+      while [ "$(jobs -rp | wc -l)" -ge "$n" ]; do wait -n; done
+      i=$((i+1)); mkdir "$st_dir/$i" # its own temp folder, removed with this run even if the part is killed
+      ( TMPDIR="$st_dir/$i" SELFTEST_MARKS=1 bash "$0" --only "$p" > "$st_dir/$p.log" 2>&1 </dev/null; echo $? > "$st_dir/$p.rc" ) &
+    done
+    wait
+    set +m
+    [ -z "${SELFTEST_LOG:-}" ] || for p in $names; do cat "$st_dir/$p.log"; done > "$SELFTEST_LOG"
+    for p in $names; do
+      rc="$(cat "$st_dir/$p.rc" 2>/dev/null)"; why=""
+      counts="$(awk -v me="$p" '$1 == "@@part" { if (cur == me) { print $3 - a, $4 - b; exit } cur = $2; a = $3; b = $4 }' "$st_dir/$p.log" 2>/dev/null)"
+      got="${counts:-0 0}"; passed=$((passed + ${got% *})); failed=$((failed + ${got#* }))
+      if [ -z "$rc" ]; then why="it ran in no process, or its process left no exit status"
+      elif [ "$rc" != 0 ]; then why="its process exited $rc"
+      elif grep -q '^  FAIL  ' "$st_dir/$p.log"; then why="it printed a FAIL line"
+      fi
+      if [ -n "$rc" ] && ! tail -n 1 "$st_dir/$p.log" | grep -Eq '^PARTIAL, .*: [0-9]+ passed, [0-9]+ failed$'; then why="${why:+$why; }no total line"
+      elif [ -n "$rc" ] && [ "$got" = "0 0" ]; then why="${why:+$why; }no result"; fi
+      [ -n "$why" ] || continue
+      bad=$((bad+1))
+      printf 'RED %s: %s\n' "$p" "$why"
+      grep '^  FAIL  ' "$st_dir/$p.log" 2>/dev/null || tail -n 15 "$st_dir/$p.log" 2>/dev/null
+      printf '  run it alone: bash scripts/selftest.sh --only %s\n' "$p"
+    done
+    echo "$passed passed, $failed failed$([ "$bad" -eq 0 ] || echo ", RED parts: $bad")"
+    [ "$bad" -eq 0 ] && [ "$failed" -eq 0 ]
+  }
   st_list="$(st_parts list)"
+  if [ "$#" -eq 0 ]; then st_side_by_side; exit; fi
   if [ "$*" = --list ]; then printf '%s\n' "$st_list"; exit 0; fi
-  st_bad=""; [ "$1" = --only ] && [ "$#" -gt 1 ] || st_bad="usage: bash scripts/selftest.sh [--list | --only <part> [<part> ...]]"
+  st_bad=""; [ "$1" = --only ] && [ "$#" -gt 1 ] || st_bad="usage: bash scripts/selftest.sh [--serial | --list | --only <part> [<part> ...]]"
   shift
   for st_part in "$@"; do
     awk -v p="$st_part" '$1 == p { f = 1 } END { exit !f }' <<<"$st_list" || st_bad="${st_bad:-no such part: $st_part}"
@@ -7282,7 +7341,7 @@ ship_review_cases() {
   sh_fast() { # a run already open as fast-flow, its review not yet recorded
     sed -i 's/^- flow: feature$/- flow: fast-flow/; /\] review/,+4d' "$RUNMD"; }
   sh_rec() { bash "$RS" phase "$S/repo" --run "$RUNID" review "1 proven, 0 dropped; open: 0" 2>&1; }
-  sh_seat solf; sh_fast; ship_ok "a sailor-built fast-flow run records its review" sh_rec >/dev/null
+  sh_seat solf; sh_fast; ship_ok "a sailor-built fast-flow run records its review" eval 'sh_rec >/dev/null' # the redirect stays inside, or it hides the result line
   ship_case "and merges" "MERGE abc123" 0
   sh_seat solx; sh_fast; sh_log 'select(.lane != "implement")'; sh_out="$(sh_rec)"; sh_rc=$?
   ship_ok "a fast-flow run nobody built records none" test "$sh_rc" -eq 2 -a -z "${sh_out##*linked worktree*}"
@@ -7446,7 +7505,8 @@ ship_go() {
 ship_case() { # label, expected text, expected rc, extra args
   local label="$1" want="$2" wrc="$3"; shift 3
   want="${want//abc123/$SHIP_H}"; want="${want//def456/$SHIP_H2}" # the cases name the fixture's two heads
-  SHIP_OUT="$(ship_go --timeout 3 "$@")"; SHIP_RC=$?
+  # a case ends on ship.sh's verdict; one that tests the deadline passes its own --timeout, this one only ends a hang
+  SHIP_OUT="$(ship_go --timeout 120 "$@")"; SHIP_RC=$?
   if [ "$SHIP_RC" -eq "$wrc" ] && grep -qF -- "$want" <<<"$SHIP_OUT"; then
     echo "  PASS  ship: $label"; pass=$((pass+1))
   else
@@ -10495,12 +10555,15 @@ id_turn() { # id_turn [STATUS REQUESTED-AGO [COMPLETED-AGO]]: the C13 records, w
   python3 -I - "$id_db" "$@" <<'EOF2'
 import os, sqlite3, sys, time
 path, a = sys.argv[1], sys.argv[2:]
-if os.path.exists(path): os.unlink(path)
+new = path + ".new"  # renamed over the old one: a pass that polls must never find no records, or half of them
+if os.path.exists(new): os.unlink(new)
 at = lambda ago: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - int(ago)))
-db = sqlite3.connect(path)
+db = sqlite3.connect(new)
 db.execute("create table orchestration_v2_projection_runs (status text, requested_at text, completed_at text)")
 if a: db.execute("insert into orchestration_v2_projection_runs values (?, ?, ?)", (a[0], at(a[1]), at(a[2]) if len(a) > 2 else None))
 db.commit()
+db.close()
+os.replace(new, path)
 EOF2
 }
 id_reset() { rm -rf "$id_wh" "$rf_h/.claude"; mkdir -p "$id_q" "$id_proj/-home-x"; id_turn
@@ -12221,6 +12284,39 @@ sp_run --only symlinks nope; [ "$sp_rc" -eq 2 ] && [[ "$sp_out" == "no such part
 { sed '/^# --- \[setup\]/,$d' "$0"; printf '%s\n' '# --- [setup] s' '# --- [a] a' 'a_t() { echo "$1"; }' '# --- [b: a] b' 'a_t b' '# --- [c: b] c' 'a_t c' '# --- [d] d' 'a_t d' '# --- [end] e' 'echo "$only"'; } > "$SP/scripts/selftest.sh"
 sp_run --only c; [ "$sp_rc" -eq 0 ] && [ "$sp_out" = $'b\nc\na b c' ]; sp_t "a part runs with the parts it needs and what those need, nothing else" $?
 sp_run --only d; [ "$sp_rc" -ne 0 ] && [[ "$sp_out" == *"a_t: command not found"* && "$sp_out" != *$'\nd' ]]; sp_t "a part that does not name a part it needs is not green" $?
+# side by side: a small file behind the same head, with part b needing a and each given body
+sp_fake() { # sp_fake BODY-OF-B
+  { sed '/^# --- \[setup\]/,$d' "$0"
+    printf '%s\n' '# --- [setup] s' 'pass=0; fail=0' 'ok() { echo "  PASS  $1"; pass=$((pass + 1)); }' '# --- [a] a' 'ok one' '# --- [b: a] b' "$1" '# --- [c] c' 'ok three' \
+      '# --- [end] e' 'echo "${only:+PARTIAL, not the whole self-test ($only): }$pass passed, $fail failed"' '[ "$fail" -eq 0 ]'; } > "$SP/scripts/selftest.sh"
+}
+sp_fake 'ok two'
+sp_run; [ "$sp_rc" -eq 0 ] && [ "$sp_out" = "3 passed, 0 failed" ]; sp_t "side by side: green prints the total, a needed part counted once" $?
+sp_run --serial; [ "$sp_rc" -eq 0 ] && [ "$sp_out" = $'  PASS  one\n  PASS  two\n  PASS  three\n3 passed, 0 failed' ]; sp_t "--serial runs the file in one go" $?
+sp_red() { # sp_red LABEL BODY-OF-B WHY [LINE]
+  sp_fake "$2"; sp_run
+  [ "$sp_rc" -eq 1 ] && [[ "$sp_out" == *"RED b: $3"* && "$sp_out" == *"${4:-}"* && "$sp_out" == *"bash scripts/selftest.sh --only b"* && "$sp_out" != *"RED a"* && "$sp_out" != *"RED c"* ]]; sp_t "side by side: $1" $?
+}
+sp_red "a failed check is printed with the line that runs its part" 'echo "  FAIL  two broke"; fail=$((fail + 1))' "its process exited 1" $'\n  FAIL  two broke\n'
+sp_red "a FAIL line nobody counted is red" 'ok two; echo "  FAIL  uncounted"' "it printed a FAIL line"
+sp_red "a process that exits non-zero" 'ok two; exit 3' "its process exited 3; no total line"
+sp_red "a killed process" 'ok two; kill -KILL $$' "its process exited 137; no total line"
+sp_red "a process with no total line" 'ok two; exit 0' "no total line"
+sp_red "a part with no result" ':' "no result"
+sp_fake 'ok two'; sed -i 's/print s\[i\]; done\[s\[i\]\] = 1 }; /&done["b"] = 1; /' "$SP/scripts/selftest.sh"
+sp_run; [ "$sp_rc" -eq 1 ] && [[ "$sp_out" == *"RED b: it ran in no process"* && "$sp_out" == *"--only b"* ]]; sp_t "side by side: a part that is in no process" $?
+# a stop: TERM and Ctrl-C end the part, its child, a child in its own session and one that ignores TERM
+sp_fake 'sleep 60 & echo $! > "$SP_PIDS/1"; setsid sleep 60 & echo $! > "$SP_PIDS/2"; (trap "" TERM INT; exec sleep 60) & echo $! > "$SP_PIDS/3"; : > "$SP_PIDS/up"; wait'
+for sp_sig in TERM INT; do
+  rm -rf "$SP/pids" "$SP/tmp"; mkdir "$SP/pids" "$SP/tmp"
+  set -m; SP_PIDS="$SP/pids" TMPDIR="$SP/tmp" bash "$SP/scripts/selftest.sh" > "$SP/stop.log" 2>&1 & sp_bg=$!; set +m # -m: Ctrl-C is not ignored in it
+  sp_i=0; while [ ! -e "$SP/pids/up" ] && kill -0 "$sp_bg" 2>/dev/null && [ $((sp_i += 1)) -le 600 ]; do sleep 0.05; done
+  kill "-$sp_sig" "$sp_bg"; wait "$sp_bg"; sp_rc=$?
+  sp_left=""; for sp_f in "$SP"/pids/[123]; do # a zombie has ended; it only waits to be collected
+    [[ "$(ps -o stat= -p "$(cat "$sp_f")")" == [!Z]* ]] && sp_left="$sp_left $(cat "$sp_f")"; done
+  sp_out="rc=$sp_rc left:$sp_left temp: $(ls -A "$SP/tmp") $(cat "$SP/stop.log")"
+  [ -e "$SP/pids/up" ] && [ "$sp_rc" -eq "$([ $sp_sig = TERM ] && echo 143 || echo 130)" ] && [ -z "$sp_left" ] && [ -z "$(ls -A "$SP/tmp")" ]; sp_t "side by side: $sp_sig stops all it started and removes its temp folder" $?
+done
 
 # --- [end] --------------------------------------------------------------------
 echo "${only:+PARTIAL, not the whole self-test ($only): }$pass passed, $fail failed"
