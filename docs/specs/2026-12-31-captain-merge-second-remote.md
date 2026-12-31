@@ -19,3 +19,13 @@ This changes the merge guard: nothing merges or gets installed before the owner'
 - Changing `--chat-built`, the captain block, the question check, the vice admiral, the ranks, run-state.sh or flow.json.
 
 ## Sign-off
+- [x] **R1** `selftest.sh --only captain-remote`: 76 passed, 0 failed; the merge cases pass, and a second passed review merges too. The checks sit in one function that `commander_gate` also calls.
+- [x] **R2** Same part: every listed case holds with the old text; undoing its one condition lets it merge. Removing the review check, the head check or the `--commander` check each turns cases red.
+- [x] **R3** Same part: red, missing and pending test results hold. `commander_gate` runs again on the final head before the merge.
+- [x] **R4** Checker compared `commander_gate` before and after: same checks, order and texts without the remote.
+- [x] **R5** The self-test diff only adds lines; r8a is untouched.
+- [x] **R6** Second review: met.
+- [x] **R7** 3.32.0; `doctor.sh`: 20 ok, 0 failing.
+- [x] **R8** Second review: met.
+
+Whole self-test on 14bc87b: 2288 passed, 0 failed. After it only the captain-remote test block and this plan changed; GitHub runs the whole test on the final commit.
