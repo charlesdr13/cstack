@@ -85,16 +85,19 @@ review_covers() { # $1 reviewed commit, $2 hold when head or base cannot be had;
   [ -z "$why" ] || hold "$(head -n 1 <<<"$why") changed after the last review: review again"
 }
 # Holds on a receipt line that cannot be read (it may be a later review) and on a passed lane nobody recorded
-# (its findings are unknown): every passed lane needs a record, and the last record must have come after the
-# last of them (its reviews-seen line; the record's own clock has no date or seconds). Else fills REVIEW with last_review's lines. $1 prefixes the hold.
+# (its findings are unknown): every passed lane needs a record, and the last record must name the last lane
+# that passed (its review-of line, written by run-state.sh). Else fills REVIEW with last_review's lines. $1 prefixes the hold.
 read_review() {
-  local log="$DIR/.charles/dispatches.jsonl" n
+  local log="$DIR/.charles/dispatches.jsonl" n of last
   readable_log "$log" || hold "${1}$(unread "$log")"
   n="$(jq -rR --arg r "$RUN" 'fromjson? | select(.event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r) | .run' "$log" | sort -u | wc -l)" \
     && [ "$n" -le "$(charles_review_count "$RUNMD")" ] || hold "${1}a review ran that is not recorded: record its result"
-  # "review again": a second record of the same review would outnumber the receipts and hold for good
-  [ "$(sed -n '/^## Open items/q; s/^  reviews-seen: //p' "$RUNMD" | tail -n 1)" = "$(charles_review_passes "$DIR" "$RUN")" ] \
-    || hold "${1}a review ran that is not recorded: review again and record its result"
+  of="$(awk '/^## Open items/ { exit }
+    /^- \[[0-9][0-9]:[0-9][0-9]Z\] / { on = ($3 ~ /^review/); if (on) of = ""; next }
+    on && /^  review-of: / { of = $2 }
+    END { print of }' "$RUNMD")"
+  read -r _ _ last <<<"$(charles_review_lanes "$DIR" "$RUN")"
+  [ -n "$of" ] && [ "$of" = "$last" ] || hold "${1}a review ran that is not recorded: review again and record its result"
   mapfile -t REVIEW < <(last_review)
 }
 # Of the last passing review of this run, four lines: its start row's head, dir and branch, and whether a
@@ -107,7 +110,7 @@ last_review() {
     | (if $i == null then {} else $E[$i] end | .head // "", .dir // "", .branch // ""),
       ($i != null and any(range($i + 1; $E | length); . as $n | $E[$n]
         | .flow_run_id == $r and (.event == "start" or (.event == "end" and .rc != 0))
-        and (.run as $x | any($E[$n + 1:][]; .event == "end" and .rc == 0 and .run == $x) | not)))' "$DIR/.charles/dispatches.jsonl" 2>/dev/null
+        and (.run as $x | any($E[$n + 1:][]; .event == "end" and .rc == 0 and .run == $x and .flow_run_id == $r) | not)))' "$DIR/.charles/dispatches.jsonl" 2>/dev/null
 }
 LATER="a later review did not finish: review again"
 captain_review() { # soldier work, reviewed up to the PR head; holds, else sets the caller's head and base
@@ -153,9 +156,14 @@ passed() { # every hold and status passed, once each
 jf() { jq -r "$1" <<<"$J"; }
 
 unread() { # $1 a receipt log readable_log refused: what is wrong with it and what to do
-  local n # counted here: input_line_number counts newlines, so it misses a cut-off last line
+  local n passed # counted here: input_line_number counts newlines, so it misses a cut-off last line
   n="$(jq -nrR 'first(foreach inputs as $l (0; . + 1; select($l | test("\\S") and ((fromjson? | type == "object") // false | not))))' "$1" 2>/dev/null)"
-  if [ -n "$n" ]; then echo "cannot read every line of $1: line $n is broken, so remove it and review again"
+  if [ -n "$n" ]; then
+    # fewer readable passes than records: the broken line was a recorded review's receipt, and no review brings it back
+    passed=""; [ "$1" != "$DIR/.charles/dispatches.jsonl" ] || [ -z "$RUN" ] || read -r _ passed _ <<<"$(charles_review_lanes "$DIR" "$RUN")"
+    if [ -n "$passed" ] && [ "$(charles_review_count "$RUNMD")" -gt "$passed" ]; then
+      echo "cannot read every line of $1: line $n is broken and a recorded review of this run has lost its receipt, so remove that line and start a new run"
+    else echo "cannot read every line of $1: line $n is broken, so remove it and review again"; fi
   elif [ -f "$1" ] && [ -r "$1" ]; then echo "cannot read every line of $1: it has no records, so remove the empty file and review again"
   else echo "cannot read every line of $1: it cannot be opened, so fix that and review again"; fi
 }
@@ -380,7 +388,10 @@ check_run() { # R8 second half
   # before anything counts receipts: a row that cannot be read is named, not read as no review
   local log="$DIR/.charles/dispatches.jsonl"
   [ ! -s "$log" ] || readable_log "$log" || hold "$([ "$CHAT" -eq 0 ] || echo '--chat-built: ')$(unread "$log")"
-  why="$(charles_review_passed "$RUNMD" "$DIR" "$RUN")" || hold "$why"
+  if ! why="$(charles_review_passed "$RUNMD" "$DIR" "$RUN")"; then
+    case "$why" in "review not from the reviewer lane"*) why+=": this run has more review records than passing reviews, so start a new run" ;; esac
+    hold "$why"
+  fi
   # by log position, as `shipyard push` does: the reviewer never saw work a soldier finished after it began
   jq -enR --arg r "$RUN" '[inputs | fromjson? | select(type == "object")] as $E
     | ([$E[] | .event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r] | rindex(true)) as $z

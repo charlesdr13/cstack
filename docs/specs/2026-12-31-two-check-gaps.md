@@ -16,11 +16,12 @@ Goal: every merge path in `scripts/ship.sh` holds when the reviewed commit is no
 - [ ] **R10** No existing test is weakened or removed, and nothing that held before now passes.
 - [ ] **R11** Every flow text (README, the skill, the commands) gives the one order the merge check accepts: commit, review that commit, then push. A fix after a review is committed and reviewed again.
 - [ ] **R12** A review log with a line that cannot be read holds the merge; the message names the file and the line number and says to review again.
-- [ ] **R13** Every merge path holds when a finished review was not recorded: a recorded review phase must come after the end of the last passing review. Recording an earlier review twice does not stand in for a later one.
+- [ ] **R13** Every merge path holds when a finished review was not recorded: the last review record names the last review that passed, under any flow name. `run-state.sh` takes at most one record for each passing review of a run that has review rows, and refuses one when no passing review is waiting. Recording an earlier review late, then the later one, works.
 
 ## Accepted limits
 
-- `RUN.md` holds no exact times, so a review record notes how many reviews had passed at that moment, and the merge holds unless the last record matches the number now. A run whose review was recorded before this version has no such note: it holds until one more review is run and recorded.
+- A run whose review was recorded before this version has no name in the record: it holds until one more review is run and recorded.
+- A torn or removed end row of a review that was already recorded: the run has more records than receipts, the hold and `run-state.sh` say so, and the way out is a new run (two more reviews and one record would also clear it). The same for an older run that already has more records than receipts.
 - One unreadable line in a repo's review log holds every merge in that repo until it is removed. On purpose: the line may be a later review that did not pass.
 - A chat-built run left half-way needs `--force` to close.
 

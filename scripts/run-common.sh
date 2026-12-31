@@ -102,9 +102,11 @@ os.setsid(); os.closerange(3, os.sysconf("SC_OPEN_MAX")); os.execv(sys.executabl
 # the recorded review phases, as run-state.sh writes them; a `- [x] review ...` checklist line is not one
 charles_review_count() { grep -cE '^- \[[0-9]{2}:[0-9]{2}Z\] review' "$1"; }
 
-# passing review lanes of run $2 under run root $1, as the log stands
-charles_review_passes() { # charles_review_passes ROOT RUN
-  jq -nR --arg r "$2" '[inputs | fromjson? | select(.event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r)] | length' "$1/.charles/dispatches.jsonl" 2>/dev/null
+# The review lanes of run $2 under run root $1, as "<started> <passed> <id of the last that passed>"
+charles_review_lanes() { # charles_review_lanes ROOT RUN
+  jq -rnR --arg r "$2" '[inputs | fromjson? | select(type == "object" and .lane == "review" and .flow_run_id == $r)] as $E
+    | [$E[] | select(.event == "end" and .rc == 0) | .run] as $p
+    | "\([$E[] | select(.event == "start")] | length) \($p | unique | length) \($p | last // "")"' "$1/.charles/dispatches.jsonl" 2>/dev/null
 }
 
 # The review reading ship.sh and warcamp.sh share: the last review proof ends `open: 0`, no
