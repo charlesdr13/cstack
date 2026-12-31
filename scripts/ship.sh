@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # ship.sh — merge a PR when a mechanical gate passes, else stop with one line.
 #
-#   ship.sh <repo-dir> <pr> [--run ID] [--timeout SECS] [--check] [--commander REASON [--skip-check NAME]... [--approved KEY=WORDS]]
+#   ship.sh <repo-dir> <pr> [--run ID] [--timeout SECS] [--check] [--chat-built] [--commander REASON [--skip-check NAME]... [--approved KEY=WORDS]]
 #
+# --chat-built is for a small job one chat wrote itself: in place of the builder's receipt it wants the
+# last review from a linked worktree, on the PR's branch, covering its head. An s/ branch, or a builder's or
+# sailor's receipt for that worktree, holds.
 # --commander passes the risky-path and merge-deploys holds for soldiers' work that destroys no data;
 # with it, --skip-check lets a failed commit status (never a check run) of that name pass, and --approved
 # passes a destructive hold after Charles's yes: KEY is the one that hold printed, WORDS are his.
 #
-# Prints `MERGE <sha>` (`WOULD MERGE <sha>` under --check) and exits 0, or
+# Prints `MERGE <sha>` (`WOULD MERGE <sha>` under --check; ` (chat-built)` follows under --chat-built) and exits 0, or
 # `HOLD: <condition>` and exits 1. Exit 2 is a usage error. Needs gh and jq.
 set -uo pipefail
 
@@ -16,13 +19,14 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && p
 RSH="$SCRIPT_DIR/run-state.sh"
 . "$SCRIPT_DIR/automerge-cfg.sh"
 
-REPO_DIR=""; PR=""; RUN_ARG=""; TIMEOUT=1800; CHECK=0; HOLD_NOWRITE=0; COMMANDER=""; SKIPS=(); APPROVED=""; PASSED=(); GATE=""; CI_SKIPPED=()
+REPO_DIR=""; PR=""; RUN_ARG=""; TIMEOUT=1800; CHECK=0; HOLD_NOWRITE=0; COMMANDER=""; SKIPS=(); APPROVED=""; PASSED=(); GATE=""; CI_SKIPPED=(); CHAT=0; CMDR=0; SEEN=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --run) [ $# -ge 2 ] || { echo "ship.sh: --run needs an id" >&2; exit 2; }; RUN_ARG="$2"; shift 2 ;;
     --timeout) [ $# -ge 2 ] || { echo "ship.sh: --timeout needs seconds" >&2; exit 2; }; TIMEOUT="$2"; shift 2 ;;
     --check) CHECK=1; shift ;;
-    --commander) [ $# -ge 2 ] || { echo "ship.sh: --commander needs a reason" >&2; exit 2; }; COMMANDER="${2//[$'\n\r']/ }"; [ -n "${COMMANDER//[[:space:]]/}" ] || COMMANDER=""; shift 2 ;;
+    --chat-built) CHAT=1; shift ;;
+    --commander) [ $# -ge 2 ] || { echo "ship.sh: --commander needs a reason" >&2; exit 2; }; CMDR=1; COMMANDER="${2//[$'\n\r']/ }"; [ -n "${COMMANDER//[[:space:]]/}" ] || COMMANDER=""; shift 2 ;;
     --skip-check) [ $# -ge 2 ] || { echo "ship.sh: --skip-check needs a name" >&2; exit 2; }; SKIPS+=("$2"); shift 2 ;;
     --approved) [ $# -ge 2 ] && [[ "$2" =~ ^[0-9a-f]{12}=.*[^[:space:]] ]] || { echo "ship.sh: --approved needs <key>=<his words>" >&2; exit 2; }; APPROVED="${2//[$'\n\r']/ }"; shift 2 ;;
     -*) echo "ship.sh: unknown option '$1'" >&2; exit 2 ;;
@@ -30,7 +34,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -z "$APPROVED" ] || [ -n "$COMMANDER" ] || { echo "ship.sh: --approved needs --commander" >&2; exit 2; }
-[ -d "$REPO_DIR" ] && [ -n "$PR" ] || { echo "usage: ship.sh <repo-dir> <pr> [--run ID] [--timeout SECS] [--check]" >&2; exit 2; }
+[ -d "$REPO_DIR" ] && [ -n "$PR" ] || { echo "usage: ship.sh <repo-dir> <pr> [--run ID] [--timeout SECS] [--check] [--chat-built]" >&2; exit 2; }
 case "$TIMEOUT" in ''|*[!0-9]*) echo "ship.sh: --timeout must be whole seconds" >&2; exit 2 ;; esac
 command -v jq >/dev/null 2>&1 || { echo "ship.sh: jq is required" >&2; exit 2; }
 
@@ -67,6 +71,16 @@ have_commit() { # $1 sha, $2 ref that carries it
   cg fetch -q origin "$1" 2>/dev/null || cg fetch -q origin "$2" 2>/dev/null
   cg cat-file -e "$1^{commit}" 2>/dev/null
 }
+review_covers() { # $1 reviewed commit, $2 hold when head or base cannot be had; sets the caller's head and base
+  local why
+  head="$(jf .headRefOid)"
+  base="$(cg ls-remote origin "refs/heads/$BASE" 2>/dev/null | awk 'NR == 1 { print $1 }')"
+  { have_commit "$base" "refs/heads/$BASE" && have_commit "$head" "refs/pull/$NUM/head"; } || hold "$2"
+  # what merges is what the review saw
+  have_commit "$1" "refs/pull/$NUM/head" && why="$(charles_unreviewed "$REPO_DIR" "$1" "$head" "$base" "$PLAN_REL")" \
+    || hold "cannot tell what the last review saw: review again"
+  [ -z "$why" ] || hold "$(head -n 1 <<<"$why") changed after the last review: review again"
+}
 commander_gate() { # on the exact head that would be merged; holds, else sets GATE
   local head base out rc key why seen
   # soldier work: a finished soldier implement lane in the folder this run's last review graded, before it
@@ -75,16 +89,10 @@ commander_gate() { # on the exact head that would be merged; holds, else sets GA
     | $z != null and ($E[$z].dir as $g | $g != null and any($E[:$z][];
         .event == "end" and .lane == "implement" and .rc == 0 and (.soldier // "") != "" and .dir == $g))' \
     "$DIR/.charles/dispatches.jsonl" >/dev/null 2>&1 || hold "--commander is for soldiers' work"
-  head="$(jf .headRefOid)"
-  base="$(cg ls-remote origin "refs/heads/$BASE" 2>/dev/null | awk 'NR == 1 { print $1 }')"
-  { have_commit "$base" "refs/heads/$BASE" && have_commit "$head" "refs/pull/$NUM/head"; } || hold "cannot tell if it is destructive"
-  # what merges is what the review saw
   seen="$(jq -nrR --arg r "$RUN" '[inputs | fromjson? | select(type == "object" and .lane == "review")] as $E
     | ([$E[] | select(.event == "end" and .rc == 0 and .flow_run_id == $r)] | last | .run) as $v
     | [$E[] | select(.event == "start" and .run == $v) | .head // empty] | last // ""' "$DIR/.charles/dispatches.jsonl" 2>/dev/null)"
-  have_commit "$seen" "refs/pull/$NUM/head" && why="$(charles_unreviewed "$REPO_DIR" "$seen" "$head" "$base" "$PLAN_REL")" \
-    || hold "cannot tell what the last review saw: review again"
-  [ -z "$why" ] || hold "$(head -n 1 <<<"$why") changed after the last review: review again"
+  review_covers "$seen" "cannot tell if it is destructive"
   out="$(bash "$SCRIPT_DIR/destructive.sh" diff "$REPO_DIR" "$base" "$head" </dev/null 2>&1)"; rc=$?
   GATE=1
   [ "$rc" -ne 0 ] || return 0
@@ -105,6 +113,53 @@ passed() { # every hold and status passed, once each
 }
 
 jf() { jq -r "$1" <<<"$J"; }
+
+# ---- --chat-built: stands in for the builder's receipt; review_covers runs once the plan is known ----
+readable_log() { jq -enR '[inputs | select(test("\\S")) | fromjson | type == "object"] | length > 0 and all' "$1" >/dev/null 2>&1; }
+chat_built() {
+  local log="$DIR/.charles/dispatches.jsonl" logs rec dir branch own f d dirs at gitdir common worked pr
+  local no="--chat-built: cannot read the builder and sailor receipts"
+  [ "$CMDR" -eq 0 ] || hold "--chat-built cannot be used with --commander"
+  readable_log "$log" || hold "--chat-built: cannot read every line of $log"
+  d="$(jq -rR --arg r "$RUN" 'fromjson? | select(.event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r) | .run' "$log" | sort -u | wc -l)" \
+    && [ "$d" -le "$(charles_review_count "$RUNMD")" ] || hold "--chat-built: a review ran that is not recorded: record its result"
+  mapfile -t rec < <(jq -rnR --arg r "$RUN" '[inputs | fromjson? | select(type == "object" and .lane == "review")] as $E
+    | ([$E[] | select(.event == "end" and .rc == 0 and .flow_run_id == $r)] | last | .run) as $v
+    | ([range($E | length) | select($E[.].event == "start" and $E[.].run == $v)] | last) as $i
+    | [$E[] | select(.event == "end" and .rc == 0) | .run] as $ok
+    | (if $i == null then {} else $E[$i] end | .head // "", .dir // "", .branch // ""),
+      ($i != null and any($E[$i + 1:][]; .event == "start" and .flow_run_id == $r and (.run as $x | any($ok[]; . == $x) | not)))' "$log" 2>/dev/null)
+  SEEN="${rec[0]:-}"; dir="${rec[1]:-}"; branch="${rec[2]:-}"
+  [ -n "$SEEN" ] || hold "--chat-built: the last review records no commit"
+  [ "${rec[3]:-}" = false ] || hold "--chat-built: a later review did not finish"
+  # the folder has to be there: a removed worktree takes its own receipts with it
+  [ -z "$dir" ] || [ -d "$dir" ] || hold "--chat-built: the reviewed worktree is gone: keep it until the merge"
+  local unlinked="--chat-built: the last review did not run in a linked worktree of this repo"
+  [ -n "$dir" ] && [ "$(cd "$dir" && pwd -P)" != "$DIR" ] && [ "$(charles_run_root "$dir")" = "$DIR" ] || hold "$unlinked"
+  gitdir="$(git -C "$dir" rev-parse --absolute-git-dir)" || hold "$unlinked"
+  common="$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir)" || hold "$unlinked"
+  [ "$gitdir" != "$common" ] || hold "$unlinked"
+  own="$(git -C "$dir" rev-parse --show-toplevel)" || hold "$no"
+  logs=("$log")
+  for f in "$own/.charles/dispatches.jsonl" "$dir/.charles/dispatches.jsonl"; do
+    [ -e "$f" ] || [ -L "$f" ] || { [ -L "${f%/*}" ] && [ ! -e "${f%/*}" ]; } || continue # a dead link fails the read below
+    readable_log "$f" || hold "--chat-built: cannot read every line of $f"
+    logs+=("$f")
+  done
+  # jq reads each file itself: cat glued a last line with no newline to the next one
+  worked="$(jq -c 'select(.lane == "implement" or .soldier)' "${logs[@]}")" || hold "$no"
+  jq -se --arg r "$RUN" 'any(.[]; .flow_run_id == $r and (.dir // "") == "") | not' <<<"$worked" >/dev/null \
+    || hold "--chat-built: a builder or sailor receipt of this run names no folder"
+  dirs="$(jq -r '.dir // empty' <<<"$worked" | sort -u)" || hold "$no"
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    at="$(realpath -m -- "$d")" || hold "$no"
+    [[ "$at" != "$own" && "$at" != "$own"/* ]] || hold "--chat-built: a builder or sailor worked in the reviewed folder"
+  done <<<"$dirs"
+  pr="$(jf '.headRefName // ""')"
+  [[ "$pr" != s/* ]] || hold "--chat-built: an s/ branch is a sailor's"
+  [ -n "$pr" ] && [ "$pr" = "$branch" ] || hold "--chat-built: the PR branch is not the one the last review graded"
+}
 timed_out() { [ $((SECONDS - T0)) -ge "$TIMEOUT" ]; }
 
 # ---- PR identity -----------------------------------------------------------
@@ -151,7 +206,7 @@ find_run
 RUNMD=""; [ -n "$RUN" ] && RUNMD="$DIR/.charles/runs/$RUN/RUN.md"
 
 try_fetch() {
-  J="$(gh pr view "$NUM" -R "$REPO" --json state,isDraft,isCrossRepository,author,reviewDecision,baseRefName,headRefOid,mergeStateStatus,statusCheckRollup,mergeCommit 2>/dev/null)" \
+  J="$(gh pr view "$NUM" -R "$REPO" --json state,isDraft,isCrossRepository,author,reviewDecision,baseRefName,headRefName,headRefOid,mergeStateStatus,statusCheckRollup,mergeCommit 2>/dev/null)" \
     && jq -e . >/dev/null 2>&1 <<<"$J"
 }
 fetch_pr() { # a network blip must not stop an ask: 3 tries, POLL apart
@@ -161,7 +216,7 @@ fetch_pr() { # a network blip must not stop an ask: 3 tries, POLL apart
 
 # ---- receipt (R10) ---------------------------------------------------------
 receipt() { # $1 head sha, $2 merge commit, $3 merge method when known
-  local head="$1" mc="$2" parents m=""
+  local head="$1" mc="$2" parents m="" tag=""
   if [ "${3:-}" = --merge ]; then m="-m 1 "
   elif [ -z "${3:-}" ]; then # landed later by a queue: read the commit
     parents="$(gh api "repos/$REPO/commits/$mc" -q '.parents | length' 2>/dev/null)" || parents=1
@@ -171,9 +226,10 @@ receipt() { # $1 head sha, $2 merge commit, $3 merge method when known
   local proof; proof="$(printf 'pr: %s\nhead: %s\nmerge commit: %s\nrevert: git revert %s%s' "$URL" "$head" "$mc" "$m" "$mc")"
   # written before the merge call, so a merge that lands later keeps it too
   [ ! -f "$DIR/.charles/runs/$RUN/commander-$NUM" ] || proof+=$'\n'"$(cat "$DIR/.charles/runs/$RUN/commander-$NUM")"
+  if [ -f "$DIR/.charles/runs/$RUN/chat-built-$NUM" ]; then tag=" (chat-built)"; proof+=$'\n'"chat-built: one chat wrote it, no builder receipt"; fi
   rs phase "$REPO_DIR" --run "$RUN" ship "$proof" >/dev/null 2>&1 \
     || echo "ship.sh: WARN could not record the ship phase" >&2
-  echo "MERGE $head"
+  echo "MERGE $head$tag"
   exit 0
 }
 
@@ -290,7 +346,8 @@ check_run() { # R8 second half
           and ((.rc // 143) | . == 0 or . >= 125)))' "$DIR/.charles/dispatches.jsonl" >/dev/null 2>&1
   [ $? -eq 1 ] || hold "a soldier lane ended after the last review started: review again" # 1 is jq's plain "no": an error holds too
   # implement work must come from a linked worktree, not the run root
-  charles_has_worktree_implement "$DIR" "$RUN" || hold "no implement-lane receipt from a worktree"
+  if [ "$CHAT" -eq 1 ]; then chat_built
+  else charles_has_worktree_implement "$DIR" "$RUN" || hold "no implement-lane receipt from a worktree"; fi
   grep -qE '^- \[ \] \*\*(FAILED|BLOCKED-HUMAN)\*\*' "$RUNMD" && hold "open item: $(grep -E '^- \[ \] \*\*(FAILED|BLOCKED-HUMAN)\*\*' "$RUNMD" | head -1 | sed -E 's/^- \[ \] \*\*([A-Z-]+)\*\*.*/\1/')"
   pend="$(grep -E '^- \[ \] \*\*PENDING-DECISION\*\*' "$RUNMD")"
   [ -n "$pend" ] && grep -qvE '\*\* — merge [^ ]+\? held:' <<<"$pend" && hold "open item: PENDING-DECISION"
@@ -454,7 +511,9 @@ commander_deploy_lines() {
 
 cheap_checks() {
   BASE="$(jf .baseRefName)"; PASSED=(); GATE=""
-  check_scope; check_pr; check_run; check_plan; check_workflows_and_paths
+  check_scope; check_pr; check_run; check_plan
+  if [ "$CHAT" -eq 1 ]; then local head base; review_covers "$SEEN" "cannot tell what the last review saw: review again"; fi
+  check_workflows_and_paths
 }
 
 # ---- CI (R4) ---------------------------------------------------------------
@@ -535,7 +594,7 @@ while :; do
       *) hold "merge state $ms" ;;
     esac
   done
-  [ "$CHECK" -eq 0 ] || { passed | sed 's/^/PASSED: /'; echo "WOULD MERGE $HEAD"; exit 0; }
+  [ "$CHECK" -eq 0 ] || { passed | sed 's/^/PASSED: /'; tag=""; [ "$CHAT" -eq 0 ] || tag=" (chat-built)"; echo "WOULD MERGE $HEAD$tag"; exit 0; }
   # one merge at a time per repo, held to the exit: two PRs that both contain the base would land a mix no test ran on
   { exec 9>"$DIR/.charles/merge.lock" && flock -w 300 9; } || hold "another merge in this repo did not finish"
   [ "$(gh api "repos/$REPO/compare/$BASE...$HEAD" -q .behind_by 2>/dev/null)" = 0 ] || { exec 9>&-; sleep "$POLL"; continue; }
@@ -551,7 +610,8 @@ elif [ "$(jq -r .mergeCommitAllowed <<<"$REPOJ")" = true ]; then METHOD=--merge
 elif [ "$(jq -r .rebaseMergeAllowed <<<"$REPOJ")" = true ]; then METHOD=--rebase
 else hold "no merge method allowed"; fi
 
-rm -f "$DIR/.charles/runs/$RUN/commander-$NUM"
+rm -f "$DIR/.charles/runs/$RUN/commander-$NUM" "$DIR/.charles/runs/$RUN/chat-built-$NUM"
+[ "$CHAT" -eq 0 ] || : > "$DIR/.charles/runs/$RUN/chat-built-$NUM" || hold "cannot record that it was chat-built"
 if [ -n "$COMMANDER" ]; then
   passed | sed 's/^/PASSED: /'
   { printf 'commander: %s\n' "$COMMANDER"; passed | sed 's/^/passed: /'; } > "$DIR/.charles/runs/$RUN/commander-$NUM" \
