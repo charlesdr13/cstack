@@ -30,7 +30,7 @@ SCRIPTS="$(dirname "$(readlink -f "$(command -v codex-run)")")"
 4. **Implement.** A chat may write a small job itself in a new linked worktree on the PR's branch
    (`git worktree add -b <branch> <new folder> origin/<default>`, flow `chat`): commit,
    review with `--dir "$WT" --base origin/<default>`, and after a clean review merge
-   with `ship.sh ... --chat-built`. Otherwise one implement lane (`cstack:claude-implementer`; `run-state.sh phase review`
+   with `ship.sh ... --chat-built`; keep that worktree until the merge. Otherwise one implement lane (`cstack:claude-implementer`; `run-state.sh phase review`
    is refused without its worktree receipt) in a worktree (`treehouse get --lease --lease-holder fast-flow`, or
    `git worktree add .claude/worktrees/fast-<ts> HEAD`), via a Bash call with
    `run_in_background: true`, no `--run` (the worktree has no run directory):

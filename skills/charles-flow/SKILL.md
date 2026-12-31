@@ -41,7 +41,7 @@ Feature, debug, polish and fast-flow run the loop below; each command says only 
 3. **Open the run.** `run-state.sh init "$(pwd)" <flow> "<goal>" --spec docs/specs/<plan>.md` (flow `chat` for step 4's chat route).
 4. **Implement.** Through the implement lane (`cstack:claude-implementer`) in a linked worktree, one per
    disjoint slice, in parallel worktrees for 2 or more (see Parallel), with `--req <IDs>`; `phase review` needs it.
-   Or a chat writes a small job itself: flow `chat`, `git worktree add -b <branch> <new folder> origin/<default>`, commit, review `--dir <worktree> --base origin/<default>`; after a clean review `ship.sh ... --chat-built`.
+   Or a chat writes a small job itself: flow `chat`, `git worktree add -b <branch> <new folder> origin/<default>`, commit, review `--dir <worktree> --base origin/<default>`; after a clean review `ship.sh ... --chat-built`; keep the worktree until the merge.
 5. **Review once.** One isolated review per run after the last implement, never one
    per lane (plus one per fix slice, below). A GAPS verdict that only asks for more
    tests becomes a `DEFERRED` item. Never feed the reviewer the implementer's output.

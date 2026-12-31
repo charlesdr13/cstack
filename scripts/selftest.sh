@@ -7255,7 +7255,7 @@ ship_review_cases() {
   cb_log ".dir=\"$S/otherwt\""; cb_no "a review in another repo's worktree" "$cbf"
   cb_new cb9; cb_log 'del(.dir)'; cb_no "a review with no folder" "$cbf"
   cb_new cb10; mkdir "$W/.charles"; jq -nc --arg d "$W" '{event:"end",lane:"implement",rc:0,run:"im",dir:$d}' > "$W/.charles/dispatches.jsonl"
-  cb_g -C "$S/repo" worktree remove --force "$W"; cb_no "a removed worktree, its receipts with it" "$cbf"
+  cb_g -C "$S/repo" worktree remove --force "$W"; cb_no "a removed worktree, its receipts with it" "--chat-built: the reviewed worktree is gone"
   local cbb="--chat-built: the PR branch is not the one the last review graded"
   cb_new cb11; pr_set '.headRefName="chat/job2"'; cb_no "another branch that starts the same" "$cbb"
   cb_new cb12; cb_log 'del(.branch)'; cb_no "a review with no branch" "$cbb"
@@ -7277,39 +7277,24 @@ ship_review_cases() {
   cb_new cb24; cb_no "with --commander" "--chat-built cannot be used with --commander" --commander "merge it"
   cb_no "with an empty --commander" "--chat-built cannot be used with --commander" --commander ""
 
-  # a builder's or sailor's piece stays one, wherever its folder goes
-  cb_built() { jq -nc --arg d "${1:-$W}" --arg b "${2-}" --arg h "${3-}" '{event:"end",lane:"implement",rc:0,run:"im",dir:$d,branch:$b,head:$h,soldier:"rex"}' >> "$CBL"; }
-  cb_moved() { cb_g -C "$S/repo" worktree move "$W" "$S/moved"; W="$S/moved"; : > "$CBL"; cb_rev "$W" "${1:-$CBB}" "$CBH" rv-1; }
-  local cbk="--chat-built: a commit of this PR is a builder's or sailor's" cbo="$S"
+  cb_built() { jq -nc --arg d "$1" '{event:"end",lane:"implement",rc:0,run:"im",dir:$d,soldier:"rex"}' >> "$CBL"; }
   cb_new cb40; mkdir "$W/src/sub"; mkdir "$W/.charles"; jq -nc --arg d "$W" '{event:"end",lane:"implement",rc:0,run:"im",dir:$d}' > "$W/.charles/dispatches.jsonl"
   cb_log ".dir=\"$W/src/sub\""; cb_no "a review from a subfolder still reads the worktree's receipts" "$cbw"
   cb_new cb41; cb_built "$W/gone"; cb_no "a sailor's receipt for a deleted folder inside it" "$cbw"
+  cb_new cb59; cb_g -C "$S/repo" worktree add -q --detach "$W/nested" main; cb_built "$W/nested"; cb_no "a sailor's receipt for a worktree inside it" "$cbw"
   cb_new cb42; jq -nc --arg r "$RUNID" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-2"}' >> "$CBL"; cb_no "a later review that never finished" "--chat-built: a later review did not finish"
   cb_new cb43; jq -nc --arg r "$RUNID" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-2"},{event:"end",lane:"review",flow_run_id:$r,run:"rv-2",rc:143}' >> "$CBL"; cb_no "a later review that crashed" "--chat-built: a later review did not finish"
   cb_new cb44; jq -nc --arg r "$RUNID" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-0"}' > "$S/d"; cat "$CBL" >> "$S/d"; mv "$S/d" "$CBL"
   ship_case "chat-built: a review that died before the good one is past" "MERGE $CBH (chat-built)" 0 --chat-built
-  cb_new cb45; cbo="$W"; cb_moved; cb_built "$cbo" "$CBB"; cb_no "a moved worktree, same branch" "--chat-built: a builder or sailor worked on this branch"
-  cb_new cb46; cbo="$W"; cb_moved; cb_built "$cbo"; cb_no "a moved worktree, no branch on the receipt" "--chat-built: the reviewed worktree was a builder's or sailor's"
-  cb_new cb47; cb_built "$S/elsewhere" "$CBB"; cb_g -C "$W" checkout -q -b fresh; cb_rev "$W" fresh "$CBH" rv-1; pr_set '.headRefName="fresh"'; cb_no "its commits under a new branch name" "$cbk"
-  cb_new cb48; cb_built "$S/elsewhere" "" "$CBH"; cb_no "a receipt with no branch, its commit in the PR" "$cbk"
-  cb_new cb49; cb_g -C "$W" branch s/rex-one; cb_no "commits also on a local s/ branch" "$cbk"
-  cb_new cb50; cb_g -C "$W" push -q origin HEAD:refs/heads/s/rex-one; cb_g -C "$S/repo" update-ref -d refs/remotes/origin/s/rex-one; cb_no "commits also on an origin s/ branch" "$cbk"
-  cb_new cb51; cb_g -C "$W" push -q origin HEAD:refs/heads/built; cb_g -C "$S/repo" update-ref -d refs/remotes/origin/built; cb_built "$S/elsewhere" built; cb_no "commits also on origin under a builder's branch" "$cbk"
-  cb_new cb52; cb_g -C "$S/repo" branch s/old main; cb_built "$S/elsewhere" gone-branch 2222222222222222222222222222222222222222; cb_built "$S/elsewhere2" main "$(cb_g -C "$S/repo" rev-parse main)"
-  ship_case "chat-built: old receipts and s/ branches that hold none of its commits merge" "MERGE $CBH (chat-built)" 0 --chat-built
-  cb_new cb54; cb_g -C "$S/repo" worktree add -q --detach "$S/bld" "$CBH"; cb_built "$S/bld" "" "$(cb_g -C "$S/repo" rev-parse main)"; cb_no "a detached builder folder holding its commits" "$cbk"
-  cb_new cb55; mkdir "$S/plain"; cb_built "$S/plain"
-  ship_case "chat-built: a receipt folder that is no checkout merges" "MERGE $CBH (chat-built)" 0 --chat-built
-  cb_new cb56; mkdir "$S/broken"; echo junk > "$S/broken/.git"; cb_built "$S/broken"; cb_no "a receipt folder whose checkout cannot be read" "--chat-built: cannot tell whose this PR's commits are"
-  cb_new cb57; cb_g -C "$W" branch s/rex-one; cbs="$(printf '%0200d' 0)"; for cbi in $(seq 700); do cb_built "$S/elsewhere" "old/$cbs$cbi"; done; cb_no "a receipt list too long for one variable" "$cbk"
   # a command that fails must hold, never read as "found nothing"
-  cbi=0; for cbs in 'awk *remotes*' 'jq *.dir\ //\ empty*' 'jq *.branch\ //\ empty*' 'jq *.head\ //\ empty*' 'jq *.branch\ ==\ *' 'grep -qxF\ -f*'; do
-    cbi=$((cbi+1)); cb_new "cbf$cbi"; cb_g -C "$S/repo" branch s/old main; printf '#!/usr/bin/env bash\ncase "$*" in %s) exit 2 ;; esac\nexec %s "$@"\n' "${cbs#* }" "$(command -v "${cbs%% *}")" > "$S/bin/${cbs%% *}"; chmod +x "$S/bin/${cbs%% *}"
-    cb_no "a failing ${cbs//\\/}" "--chat-built"
+  cb_fails() { # cb_fails COMMAND CASE-PATTERN: that command exits 2 when its arguments match
+    printf '#!/usr/bin/env bash\ncase "$*" in %s) exit 2 ;; esac\nexec %s "$@"\n' "$2" "$(command -v "$1")" > "$S/bin/$1"; chmod +x "$S/bin/$1"; }
+  cb_new cbf1; cb_fails jq '*.dir\ //\ empty*'; cb_no "a failing read of the receipt folders" "--chat-built"
+  cbi=1; for cbs in '*--absolute-git-dir*' '*--git-common-dir*'; do
+    cbi=$((cbi+1)); cb_new "cbf$cbi"; mkdir "$S/repo/sub"; cb_log ".dir=\"$S/repo/sub\""; cb_fails git "*repo/sub$cbs"
+    cb_no "a failing git rev-parse ${cbs//\*/} in the main checkout" "--chat-built"
   done
-  # git numbers a second worktree of the same folder name: job, job1
-  cb_new cb58; cbo="$S/a/${W##*/}"; mkdir "$S/a"; cb_g -C "$S/repo" worktree add -q -b j2 "$cbo" "$CBH"; cb_g -C "$S/repo" worktree move "$cbo" "$S/moved"; : > "$CBL"; cb_rev "$S/moved" j2 "$CBH" rv-1; pr_set '.headRefName="j2"'; cb_built "$cbo"
-  cb_no "a moved worktree git had numbered" "--chat-built: the reviewed worktree was a builder's or sailor's"
+  cb_new cbf4; cb_fails git '*é\ rev-parse\ --show-toplevel'; cb_no "a failing git rev-parse --show-toplevel" "--chat-built"
   cb_new cb53; jq -nc --arg r "$RUNID" '{event:"end",lane:"implement",rc:0,run:"im",flow_run_id:$r}' >> "$CBL"; cb_no "a builder receipt of this run with no folder" "--chat-built: a builder or sailor receipt of this run names no folder"
 
   # R4
@@ -7326,6 +7311,9 @@ ship_review_cases() {
   cb_new cb33; CHARLES_NO_TASKS=1 bash "$RS" item "$S/repo" --run "$RUNID" FAILED "lane died" >/dev/null 2>&1; cb_no "an open item" "open item: FAILED"
   cb_new cb34; printf '# plan\n\nmerge: go\n' > "$S/repo/docs/specs/p.md"; cb_no "no sign-off" "plan docs/specs/p.md has no ## Sign-off section"
   cb_new cb35; echo '[{"filename":"docs/specs/p.md"},{"filename":"db/1.sql"}]' > "$S/files.json"; cb_no "a risky path" "risky path: db/1.sql"
+  cb_new cb36; cbs="$CBH"; cb_commit src/app.txt unreviewed; jq --arg h "$CBH" '.headRefOid=$h' "$S/pr.json" > "$S/late.json"; pr_set ".headRefOid=\"$cbs\""; echo 3 > "$S/pending_n"
+  mv "$S/bin/gh" "$S/bin/gh.real"; printf '#!/usr/bin/env bash\n[ "$(cat "$GHS/view.n" 2>/dev/null || echo 0)" -lt 2 ] || cp "$GHS/late.json" "$GHS/pr.json"\nexec "%s" "$@"\n' "$S/bin/gh.real" > "$S/bin/gh"; chmod +x "$S/bin/gh"
+  cb_no "a commit pushed while the tests are awaited" "src/app.txt changed after the last review: review again"
 }
 pr_set() { jq "$1" "$S/pr.json" > "$S/t.json" && mv "$S/t.json" "$S/pr.json"; }
 ship_put() { echo "$1" >> "$S/tree.paths"; jq -n --arg c "$(printf '%s\n' "$2" | base64 -w0)" '{type:"file",encoding:"base64",content:$c}' > "$S/contents/${1//\//_}"; }

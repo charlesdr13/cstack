@@ -273,7 +273,7 @@ line. Deploys stay your call. Where a workflow deploys and the base branch's
 `.charles.toml` sets `deploy_paths` (one line, once), only a PR that changes a
 matching file, or a script that deploys, is held; without a readable list every PR is.
 A chat may write a small job itself in a linked worktree (run flow `chat`) and, after a clean review,
-merge it with `ship.sh ... --chat-built`; a sailor's work never can.
+merge it with `ship.sh ... --chat-built`.
 
 Merging is off until you opt in, per machine, in
 `~/.config/cstack/automerge.toml` (`$XDG_CONFIG_HOME/cstack/automerge.toml`):
