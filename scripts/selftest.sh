@@ -8068,7 +8068,6 @@ nm_new nr5; echo 'enabled = true' > "$S/cfg/cstack/automerge.toml"; ship_case "n
 nm_new nr6; CHARLES_NO_TASKS=1 bash "$RS" item "$S/repo" --run "$RUNID" FAILED "lane died" >/dev/null 2>&1; ship_case "no-mistakes: an open item still holds" "HOLD: open item: FAILED" 1 "${NMC[@]}"
 nm_new nr7; printf '# plan\n\n## Sign-off\n\n- [ ] b\n' > "$S/repo/docs/specs/p.md"; ship_case "no-mistakes: an unticked sign-off still holds" "has an unticked ## Sign-off box" 1 "${NMC[@]}"
 nm_new nr8; cm_file db/001.sql 'DELETE FROM t;'; ship_case "no-mistakes: a destructive change still holds" "HOLD: destructive: db/001.sql:1: DELETE" 1 "${NMC[@]}"; cm_nomerge "no-mistakes: destructive"
-nm_new nr9; ship_put .charles.toml 'deploy_on_merge = true'; ship_case "no-mistakes: merging deploys is passed by the captain as elsewhere" "PASSED: merging deploys (.charles.toml)" 0 "${NMC[@]}" --check
 
 # --- [golive] warcamp-golive.sh (R6): local bare remote, no network ----------------------------------------
 GL="$REPO_ROOT/scripts/warcamp-golive.sh"

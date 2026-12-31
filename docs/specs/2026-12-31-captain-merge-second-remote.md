@@ -16,10 +16,11 @@ This changes the merge guard: nothing merges or gets installed before the owner'
 
 ## Not in scope
 - A later review that crashed (its lane ended with an error, no verdict) after a passed one. `commander_gate` ignores it in every repo today, and so does this branch; the passed review must still cover the PR head. Holding on it everywhere is a job of its own.
+- A test that the captain still passes the "merging deploys" stop in a repo with this remote. It was written, then removed on the owner's choice: its setup line is a deploy line in a file CI runs, and `ship.sh` holds every pull request that adds one. The same pass without the remote stays tested.
 - Changing `--chat-built`, the captain block, the question check, the vice admiral, the ranks, run-state.sh or flow.json.
 
 ## Sign-off
-- [x] **R1** `selftest.sh --only captain-remote`: 76 passed, 0 failed; the merge cases pass, and a second passed review merges too. The checks sit in one function that `commander_gate` also calls.
+- [x] **R1** `selftest.sh --only captain-remote`: 75 passed, 0 failed; the merge cases pass, and a second passed review merges too. The checks sit in one function that `commander_gate` also calls.
 - [x] **R2** Same part: every listed case holds with the old text; undoing its one condition lets it merge. Removing the review check, the head check or the `--commander` check each turns cases red.
 - [x] **R3** Same part: red, missing and pending test results hold. `commander_gate` runs again on the final head before the merge.
 - [x] **R4** Checker compared `commander_gate` before and after: same checks, order and texts without the remote.
