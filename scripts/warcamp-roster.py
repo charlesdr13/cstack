@@ -356,7 +356,7 @@ def missions_of(repo, queued=None):
                 own.setdefault(text(r, "soldier"), set()).add(row)
         who = {}
         for name in sorted({text(r, "soldier") for r in lanes}):
-            got = own.get(name) or set().union(*own.values())  # no piece of its own: it helped on the run's
+            got = own.get(name, ())  # never another sailor's: no row is better than a wrong one
             who.setdefault(next(iter(got)) if len(got) == 1 else None, []).append(name)
         found += [(names, dict(mission, row=row) if row else mission) for row, names in who.items()]
     found.sort(key=lambda m: (m[1]["at"] or "", m[1]["run"]), reverse=True)

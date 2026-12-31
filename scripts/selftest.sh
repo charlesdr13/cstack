@@ -10548,7 +10548,7 @@ ho_t3 c1 ann s/ann-2-x; ho_t3 c2 ann-2 s/ann-2-x
 ho_t3 pair ann s/ann-a bob s/bob-b; ho_t3 half ann s/ann-a bob s/bob-n; ho_t3 helped ann s/ann-a cy s/ann-a; ho_t3 two ann s/ann-a ann s/ann-d
 ho_t3 five ann s/ann-five; ho_t3 empty ann s/ann-empty; ho_t3 late ann s/ann-late
 ho_want='[["ann","plain","RA"],["ann","before",null],["ann","same","RA"],["ann","other",null],["bob","rowless",null],["ann","c1","R-ann"],["ann-2","c2","R-two"],
-  ["ann","pair","RA"],["bob","pair","RB"],["ann","half","RA"],["bob","half",null],["ann","helped","RA"],["cy","helped","RA"],["ann","two",null],
+  ["ann","pair","RA"],["bob","pair","RB"],["ann","half","RA"],["bob","half",null],["ann","helped","RA"],["cy","helped",null],["ann","two",null],
   ["ann","five",null],["ann","empty",null],["ann","late",null]]'
 ho_is "$ho_want"; ho_t "show: each job has the row of its own piece, else null or none" $?
 ho_x="$(jq -c . <<<"$ho_out")"; cp "$ho_q" "$HO/q"
@@ -10561,6 +10561,14 @@ ho_is "$ho_want"; ho_t "show: broken lines of the queue are passed over" $?
 rm "$ho_q"; ho_is "$ho_none"; ho_t "show: a missing queue file gives no row" $?
 mkdir "$ho_q"; ho_is "$ho_none"; ho_t "show: a queue file that cannot be read gives no row and no error" $?
 rmdir "$ho_q"
+# one run: ann's piece has a row, bob's own cannot be found
+ho_rec_piece a '"RA"'; ho_rec_start a ann
+printf '{"event":"piece","id":"cut","row":"RB\n' >> "$ho_q"; ho_rec_start cut bob
+ho_rec_piece notime '"RB"'; echo '{"event":"start","id":"notime","sailor":"bob","branch":"s/bob-notime"}' >> "$ho_q"
+ho_rec_piece young '"RB"'; ho_rec_start young bob 09
+ho_want=""; for ho_x in cut unqueued notime young; do ho_t3 "u-$ho_x" ann s/ann-a bob "s/bob-$ho_x"; ho_want="$ho_want[\"ann\",\"u-$ho_x\",\"RA\"],[\"bob\",\"u-$ho_x\",null],"; done
+ho_show; ho_x="$(jq -c 'map(select(.[1] | startswith("u-"))) | sort' <<<"$(ho_rows)")"
+[ "$ho_x" = "$(jq -c sort <<<"[${ho_want%,}]")" ]; ho_t "show: a sailor whose own piece is not found takes no other's row" $?
 
 # --- [idle-start: queue] handout: a sailor that comes up without tools
 # a sailor that comes up without tools after a hand-out is listed, not lost
