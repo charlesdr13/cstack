@@ -662,6 +662,7 @@ In a repo with a `no-mistakes` git remote, the no-mistakes pipeline is the final
 instead of the plugin review: record `run-state.sh phase <dir> review "no-mistakes: passed, <PR url>"`
 and close reports unreviewed implements as a NOTE ("graded by no-mistakes"), no `--force` needed.
 Only a `review` phase whose proof says `no-mistakes: passed` counts.
+`ship.sh` holds there, except a `--commander` merge of soldiers' work with its own passed review.
 
 The small transition table in `scripts/flow.json` drives the expected-next hints;
 `scripts/runs-sweep.sh [root...]` is the standing read-only hygiene sweep across

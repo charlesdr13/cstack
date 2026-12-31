@@ -53,7 +53,7 @@ Feature, debug, polish and fast-flow run the loop below; each command says only 
    `DEFERRED "unproven: <finding>"`. Check from source instead: findings with no
    `Repro:` line (a missing requirement or check), and any `Critical:` on money,
    auth/security or data loss. Sign-off: `review: <n> proven, <m> dropped`.
-   In a no-mistakes repo (`git remote get-url no-mistakes` succeeds) skip this
+   In a no-mistakes repo (`git remote get-url no-mistakes` succeeds), except a captain's piece, skip this
    review: run `green.sh` first, then commit on a feature branch and push through
    `/no-mistakes` with the plan's goal and requirements as `--intent`; its review,
    tests and CI are the gate, and any later fix goes back through it. Then
@@ -62,7 +62,7 @@ Feature, debug, polish and fast-flow run the loop below; each command says only 
    push, open the PR, `ship.sh "$(pwd)" <pr> --run <id>` in the background. Close after it
    returns: `MERGE` then `run-state.sh close`, `HOLD` then stop with its line; "wait" kills
    it. The plan says `merge: hold <reason>` if told not to merge yet, to show someone
-   first, or the repo is theirs. No-mistakes repos keep their own path.
+   first, or the repo is theirs. No-mistakes repos keep their own path, bar a captain's reviewed `--commander` merge.
 
 Record `run-state.sh phase` at implement, review (proof is `<n> proven, <m> dropped; open: <n>`, and must end `open: <n>`, else refused: unfixed Critical plus
 unfixed proven Required) and verify (the green run), with real output (`47 passed, 0 failed`).
