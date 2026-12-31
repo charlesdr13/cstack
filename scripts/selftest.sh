@@ -12333,11 +12333,14 @@ sp_alive() { local f; sp_left=""; for f in "$SP"/pids/[0-9]; do # a zombie has e
   [[ "$(ps -o stat= -p "$(cat "$f")")" == [!Z]* ]] && sp_left="$sp_left $(cat "$f")"; done; }
 sp_alive; [ "$sp_rc" -eq 0 ] && [ "$sp_out" = "3 passed, 0 failed" ] && [ -s "$SP/pids/2" ] && [ -z "$sp_left" ]; sp_t "side by side: what a finished part left running is stopped:$sp_left" $?
 # a stop: TERM and Ctrl-C end the part, its child, a child in its own session and one that ignores TERM
-sp_fake 'sleep 60 & echo $! > "$SP_PIDS/1"; setsid sleep 60 & echo $! > "$SP_PIDS/2"; (trap "" TERM INT; exec sleep 60) & echo $! > "$SP_PIDS/3"; : > "$SP_PIDS/up"; wait'
+sp_fake 'sleep 60 & echo $! > "$SP_PIDS/1"; setsid sleep 60 & echo $! > "$SP_PIDS/2"; (trap "" TERM INT; : > "$SP_PIDS/deaf"; exec sleep 60) & echo $! > "$SP_PIDS/3"; while [ ! -e "$SP_PIDS/deaf" ]; do sleep 0.02; done; : > "$SP_PIDS/up"; wait'
+# a shell starts `cmd &` with INT ignored, and bash can never trap what was ignored when it started. So however this
+# test was started, the run to be stopped gets INT and TERM at default, which a shell cannot do for itself.
+sp_heard='import os, signal, sys; [signal.signal(s, signal.SIG_DFL) for s in (signal.SIGINT, signal.SIGTERM)]; os.execvp(sys.argv[1], sys.argv[1:])'
 for sp_sig in TERM INT; do
   rm -rf "$SP/pids" "$SP/tmp"; mkdir "$SP/pids" "$SP/tmp"
-  set -m; SP_PIDS="$SP/pids" TMPDIR="$SP/tmp" bash "$SP/scripts/selftest.sh" > "$SP/stop.log" 2>&1 & sp_bg=$!; set +m # -m: Ctrl-C is not ignored in it
-  sp_i=0; while [ ! -e "$SP/pids/up" ] && kill -0 "$sp_bg" 2>/dev/null && [ $((sp_i += 1)) -le 600 ]; do sleep 0.05; done
+  SP_PIDS="$SP/pids" TMPDIR="$SP/tmp" python3 -I -c "$sp_heard" bash "$SP/scripts/selftest.sh" > "$SP/stop.log" 2>&1 & sp_bg=$!
+  while [ ! -e "$SP/pids/up" ] && kill -0 "$sp_bg" 2>/dev/null; do sleep 0.05; done # no give-up: a run that never gets there ends by itself
   kill "-$sp_sig" "$sp_bg"; wait "$sp_bg"; sp_rc=$?
   sp_alive
   sp_out="rc=$sp_rc left:$sp_left temp: $(ls -A "$SP/tmp") $(cat "$SP/stop.log")"
