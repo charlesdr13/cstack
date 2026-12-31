@@ -7244,7 +7244,8 @@ ship_review_cases() {
   ship_case "a soldier turn that only guessed this run holds" "HOLD: no implement-lane receipt from a worktree" 1
   sh_seat solp; sh_log 'if .lane=="implement" then del(.soldier) | .flow_run_id="other" else . end'
   ship_case "a plain lane of another run holds" "HOLD: no implement-lane receipt from a worktree" 1
-
+}
+ship_chat_cases() {
   # --chat-built: one chat wrote the job itself in a linked worktree; only the review left a receipt
   cb_g() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -c user.name=t -c user.email=t@example.invalid "$@"; }
   cb_rev() { # cb_rev DIR BRANCH HEAD RUN-ID: the two records of one review lane
@@ -7571,7 +7572,7 @@ ship_dp dp9 'green = "true"' '{"filename":"ui/app.tsx"}'
 jq -n --arg c "$(printf '%s\n' "$DP" | base64 -w0)" '{type:"file",encoding:"base64",content:$c}' > "$S/contents/.charles.toml@head"
 ship_case "the PR's own deploy_paths is not read" "HOLD: merging deploys (.github/workflows/deploy.yml)" 1
 
-# --- [ship-run: ship] ship.sh: run state, plan binding, doctor line
+# --- [ship-run: ship] ship.sh: run state, review receipts
 # R8 run state
 ship_new r8a; git -C "$S/repo" init -q; git -C "$S/repo" remote add no-mistakes /nowhere; ship_case "no-mistakes repo holds" "HOLD: no-mistakes repo" 1
 ship_new r8b; sed -i 's/^- flow: feature/- flow: release/' "$RUNMD"; ship_case "release flow holds" "HOLD: flow is release" 1
@@ -7587,6 +7588,11 @@ ship_case "--run picks the run" "MERGE abc123" 0 --run "$RUNID"
 ship_new r8k; bash "$RS" close "$S/repo" done --force >/dev/null 2>&1; ship_case "no open run holds" "HOLD: no cstack run" 1
 
 ship_review_cases
+
+# --- [ship-chat: ship] ship.sh: --chat-built
+ship_chat_cases
+
+# --- [ship-plan: ship] ship.sh: CI files, plan binding, doctor line
 ship_new r6g; echo '[{"filename":"docs/specs/p.md"},{"filename":"scripts/build.sh"}]' > "$S/files.json"
 ship_put_dir .github/workflows ci.yml; ship_put .github/workflows/ci.yml $'name: ci\njobs:\n  t:\n    steps:\n      - run: bash scripts/build.sh'; ship_put scripts/build.sh 'echo build'; touch "$S/contents/scripts_build.sh@head404"
 ship_case "a CI-invoked file removed by the PR holds" "HOLD: risky path: scripts/build.sh (CI runs it; removed or renamed)" 1

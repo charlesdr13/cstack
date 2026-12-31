@@ -16,12 +16,12 @@ How it works: a part starts at a mark, `# --- [name] title` or `# --- [name: oth
 
 ## Sign-off
 
-One isolated review of the whole diff against master: satisfies the plan, nothing Critical or Required, three nits. The count of the whole run on the last commit is in the pull request.
+One isolated review of the whole diff against master: satisfies the plan, nothing Critical or Required, three nits. A second one covers the split after #83. The count of the whole run on the last commit is in the pull request.
 
 Known limit: "ship: still behind after the update holds", older than this change, gives `ship.sh` 3 seconds. On a busy machine it can fail (2 of the first 4 runs, under load; 0 of the next 6).
 
-- [x] **R1** `bash scripts/selftest.sh --list` prints 113 parts and runs no test
-- [x] **R2** each part run alone in a clean clone, four at a time on a busy machine: 111 of 112 passed; the other, `ship-states`, hit the known limit and passed 8 of its next 9 runs. One part took 66 s and is now two, 36 s and 34 s; every other part stayed under 60 s
+- [x] **R1** `bash scripts/selftest.sh --list` prints 115 parts and runs no test
+- [x] **R2** each part run alone in a clean clone, four at a time on a busy machine: 111 of 112 passed; the other, `ship-states`, hit the known limit and passed 8 of its next 9 runs. One part took 66 s and is now two, 36 s and 34 s; every other part stayed under 60 s. After #83 was merged in, `ship-run` took 85 s with that change's cases; it is now three parts, `ship-run` 21 s, `ship-chat` 48 s and `ship-plan` 14 s, with the same 150 cases
 - [x] **R3** the test names of the whole run are compared with master's, name by name and in order; no workflow file is in the diff
 - [x] **R4** tests "a green part says PARTIAL and exits 0", "a red part says PARTIAL and exits 1", "an unknown part is refused with the list", "a part that does not name a part it needs is not green"
 - [x] **R5** test "every test in this file belongs to a listed part"
