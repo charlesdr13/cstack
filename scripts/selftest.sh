@@ -57,7 +57,7 @@ else
     done
   }
   st_side_by_side() {
-    local names order slow p i=0 n rc why counts got bad=0 passed=0 failed=0
+    local names order slow p i=0 n rc why counts got skip skips="" bad=0 passed=0 failed=0
     names="$(awk '{ print $1 }' <<<"$st_list")"
     [ -n "$names" ] || { echo "RED: no parts found"; return 1; }
     p="$(sort <<<"$names" | uniq -d | tr '\n' ' ')" # their processes would share one log and one result
@@ -83,18 +83,21 @@ else
       rc="$(cat "$st_dir/$p.rc" 2>/dev/null)"; why=""
       counts="$(awk -v me="$p" '$1 == "@@part" { if (cur == me) { print $3 - a, $4 - b; exit } cur = $2; a = $3; b = $4 }' "$st_dir/$p.log" 2>/dev/null)"
       got="${counts:-0 0}"; passed=$((passed + ${got% *})); failed=$((failed + ${got#* }))
+      skip="$(awk -v me="$p" '$1 == "@@part" { cur = $2 } cur == me && /^  SKIP  /' "$st_dir/$p.log" 2>/dev/null)" # its own, not a needed part's
+      [ -z "$skip" ] || skips="$skips$skip"$'\n'
       if [ -z "$rc" ]; then why="it ran in no process, or its process left no exit status"
       elif [ "$rc" != 0 ]; then why="its process exited $rc"
       elif grep -q '^  FAIL  ' "$st_dir/$p.log"; then why="it printed a FAIL line"
       fi
       if [ -n "$rc" ] && ! tail -n 1 "$st_dir/$p.log" | grep -Eq '^PARTIAL, .*: [0-9]+ passed, [0-9]+ failed$'; then why="${why:+$why; }no total line"
-      elif [ -n "$rc" ] && [ "$got" = "0 0" ]; then why="${why:+$why; }no result"; fi
+      elif [ -n "$rc" ] && [ "$got" = "0 0" ] && [ -z "$skip" ]; then why="${why:+$why; }no result"; fi
       [ -n "$why" ] || continue
       bad=$((bad+1))
       printf 'RED %s: %s\n' "$p" "$why"
       grep '^  FAIL  ' "$st_dir/$p.log" 2>/dev/null || tail -n 15 "$st_dir/$p.log" 2>/dev/null
       printf '  run it alone: bash scripts/selftest.sh --only %s\n' "$p"
     done
+    printf '%s' "$skips" # what did not run is never silent, also when the run is green
     echo "$passed passed, $failed failed$([ "$bad" -eq 0 ] || echo ", RED parts: $bad")"
     [ "$bad" -eq 0 ] && [ "$failed" -eq 0 ]
   }
@@ -12319,6 +12322,15 @@ sp_red "a process that exits non-zero" 'ok two; exit 3' "its process exited 3; n
 sp_red "a killed process" 'ok two; kill -KILL $$' "its process exited 137; no total line"
 sp_red "a process with no total line" 'ok two; exit 0' "no total line"
 sp_red "a part with no result" ':' "no result"
+sp_fake 'echo "  SKIP  b: no tool"'
+sp_run; [ "$sp_rc" -eq 0 ] && [ "$sp_out" = $'  SKIP  b: no tool\n2 passed, 0 failed' ]; sp_t "side by side: a part that only reports a SKIP is green, and the line is shown" $?
+sp_run --only b; [ "$sp_rc" -eq 0 ] && [ "$sp_out" = $'  PASS  one\n  SKIP  b: no tool\nPARTIAL, not the whole self-test (a b): 1 passed, 0 failed' ]; sp_t "--only: a part that only reports a SKIP is green" $?
+sp_fake 'ok two; echo "  SKIP  b: one case"'
+sp_run; [ "$sp_rc" -eq 0 ] && [ "$sp_out" = $'  SKIP  b: one case\n3 passed, 0 failed' ]; sp_t "side by side: a SKIP beside checks is shown and not counted" $?
+sp_fake ':'; sed -i 's/^ok one$/echo "  SKIP  a: no tool"/' "$SP/scripts/selftest.sh"
+sp_run; [ "$sp_rc" -eq 1 ] && [[ "$sp_out" == *"RED b: no result"* && "$sp_out" != *"RED a"* && "$sp_out" == *$'\n  SKIP  a: no tool\n1 passed, 0 failed, RED parts: 1' ]]; sp_t "side by side: the SKIP of a needed part is not this part's result" $?
+sp_red "a SKIP does not stand in for the total line" 'echo "  SKIP  b: no tool"; exit 0' "no total line"
+sp_red "a line that only starts like a SKIP is no result" 'echo "  SKIPPED: b"' "no result"
 sp_fake 'ok two'; sed -i 's/print s\[i\]; done\[s\[i\]\] = 1 }; /&done["b"] = 1; /' "$SP/scripts/selftest.sh"
 sp_run; [ "$sp_rc" -eq 1 ] && [[ "$sp_out" == *"RED b: it ran in no process"* && "$sp_out" == *"--only b"* ]]; sp_t "side by side: a part that is in no process" $?
 sp_fake 'ok two'; sed -i 's/^# --- \[c\] c$/# --- [b] later/' "$SP/scripts/selftest.sh"

@@ -7,7 +7,7 @@ Goal: `bash scripts/selftest.sh` gives the same checks and the same verdict in u
 - [ ] **R1** With no arguments every part runs side by side, as many at once as the machine has cores, using the parts and `needs` that already exist. No new dependency, no second test framework.
 - [ ] **R2** `--serial` runs the whole test in one process, one part after another, as before. `--only` and `--list` work as before.
 - [ ] **R3** The same checks run: the sorted unique PASS and FAIL lines of a `--serial` run and a side-by-side run of the same commit are the same, apart from text that differs in every run. The total counts each check once.
-- [ ] **R4** The run ends red and names the part when a part is in no process, when a process exits non-zero, is killed or prints no total line, and when a part's output has no result. One test for each.
+- [ ] **R4** The run ends red and names the part when a part is in no process, when a process exits non-zero, is killed or prints no total line, and when a part's output has no result. One test for each. A SKIP line the part prints itself is a result, as it was before (a machine without `omp` or `gitleaks`), and a green whole run shows it at the end.
 - [ ] **R5** A fault in one part makes the run red, prints its FAIL lines at the end and one ready `--only <part>` line to run it alone. A green run prints little.
 - [ ] **R6** Five side-by-side runs in a row are green while other jobs use the machine. No check is skipped, retried or weakened to get there.
 - [ ] **R7** Stopping the run (Ctrl-C or TERM) stops the processes it started, by their own ids, and removes its temp folder.
