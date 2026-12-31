@@ -9,6 +9,7 @@
 # --commander passes the risky-path and merge-deploys holds for soldiers' work that destroys no data;
 # with it, --skip-check lets a failed commit status (never a check run) of that name pass, and --approved
 # passes a destructive hold after Charles's yes: KEY is the one that hold printed, WORDS are his.
+# A git remote named no-mistakes holds unless --commander has a passed review of soldiers' work at the PR head.
 #
 # Prints `MERGE <sha>` (`WOULD MERGE <sha>` under --check; ` (chat-built)` follows under --chat-built) and exits 0, or
 # `HOLD: <condition>` and exits 1. Exit 2 is a usage error. Needs gh and jq.
@@ -81,8 +82,8 @@ review_covers() { # $1 reviewed commit, $2 hold when head or base cannot be had;
     || hold "cannot tell what the last review saw: review again"
   [ -z "$why" ] || hold "$(head -n 1 <<<"$why") changed after the last review: review again"
 }
-commander_gate() { # on the exact head that would be merged; holds, else sets GATE
-  local head base out rc key why seen
+captain_review() { # soldier work, reviewed up to the PR head; holds, else sets the caller's head and base
+  local seen
   # soldier work: a finished soldier implement lane in the folder this run's last review graded, before it
   jq -enR --arg r "$RUN" '[inputs | fromjson? | select(type == "object")] as $E
     | ([$E[] | .event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r] | rindex(true)) as $z
@@ -93,6 +94,17 @@ commander_gate() { # on the exact head that would be merged; holds, else sets GA
     | ([$E[] | select(.event == "end" and .rc == 0 and .flow_run_id == $r)] | last | .run) as $v
     | [$E[] | select(.event == "start" and .run == $v) | .head // empty] | last // ""' "$DIR/.charles/dispatches.jsonl" 2>/dev/null)"
   review_covers "$seen" "cannot tell if it is destructive"
+}
+# a question, not a gate: in a subshell, where a failed check writes nothing and is only a "no"
+captain_passed() (
+  HOLD_NOWRITE=1
+  charles_review_passed "$RUNMD" "$DIR" "$RUN" || exit 1
+  PLAN_REL="$(plan_rel "$(sed -n 's/^- spec: //p' "$RUNMD" | head -1)")"
+  captain_review
+) >/dev/null 2>&1
+commander_gate() { # on the exact head that would be merged; holds, else sets GATE
+  local head base out rc key why
+  captain_review
   out="$(bash "$SCRIPT_DIR/destructive.sh" diff "$REPO_DIR" "$base" "$head" </dev/null 2>&1)"; rc=$?
   GATE=1
   [ "$rc" -ne 0 ] || return 0
@@ -333,7 +345,9 @@ check_pr() { # R3
 
 check_run() { # R8 second half
   local flow pend why
-  git -C "$REPO_DIR" remote get-url no-mistakes >/dev/null 2>&1 && hold "no-mistakes repo: use its pipeline"
+  if git -C "$REPO_DIR" remote get-url no-mistakes >/dev/null 2>&1; then
+    { [ -n "$COMMANDER" ] && [ "$CHAT" -eq 0 ] && [ -n "$RUN" ] && captain_passed; } || hold "no-mistakes repo: use its pipeline"
+  fi
   [ -n "$RUN" ] || hold "$RUN_ERR"
   flow="$(sed -n 's/^- flow: //p' "$RUNMD" | head -1)"
   case "$flow" in release|ops) hold "flow is $flow" ;; esac
@@ -354,18 +368,21 @@ check_run() { # R8 second half
 }
 
 FILES=""; PLAN_REL=""
+plan_rel() { # $1 the run's spec, repo-relative: strip the run root or any checkout of it
+  local rel="${1#./}" root
+  if [[ "$1" == /* ]]; then
+    while IFS= read -r root; do
+      [ -n "$root" ] && [[ "$1" == "$root"/* ]] && { rel="${1#"$root"/}"; break; }
+    done < <({ git -C "$REPO_DIR" rev-parse --show-toplevel; printf '%s\n' "$DIR"; git -C "$REPO_DIR" worktree list --porcelain | sed -n 's/^worktree //p'; } 2>/dev/null)
+  fi
+  printf '%s\n' "$rel"
+}
 check_plan() { # R9
-  local spec f hit="" sp reason rel root
+  local spec f hit="" sp reason rel
   spec="$(sed -n 's/^- spec: //p' "$RUNMD" | head -1)"
   [ -n "$spec" ] || hold "no plan bound"
   FILES="$(gh api --paginate "repos/$REPO/pulls/$NUM/files" 2>/dev/null | jq -s 'add // []')" && jq -e 'type == "array"' >/dev/null 2>&1 <<<"$FILES" || hold "cannot read PR files"
-  # repo-relative form of the spec: strip the run root or any checkout of it
-  rel="${spec#./}"
-  if [[ "$spec" == /* ]]; then
-    while IFS= read -r root; do
-      [ -n "$root" ] && [[ "$spec" == "$root"/* ]] && { rel="${spec#"$root"/}"; break; }
-    done < <({ git -C "$REPO_DIR" rev-parse --show-toplevel; printf '%s\n' "$DIR"; git -C "$REPO_DIR" worktree list --porcelain | sed -n 's/^worktree //p'; } 2>/dev/null)
-  fi
+  rel="$(plan_rel "$spec")"
   jq -e --arg r "$rel" 'any(.[]; .filename == $r)' >/dev/null 2>&1 <<<"$FILES" && hit=1
   [ -n "$hit" ] || hold "PR is not this run's: its plan $rel is not in the PR"
   PLAN_REL="$rel"

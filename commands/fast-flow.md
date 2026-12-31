@@ -51,7 +51,7 @@ SCRIPTS="$(dirname "$(readlink -f "$(command -v codex-run)")")"
    returns: `MERGE` then `"$SCRIPTS/run-state.sh" close "$(pwd)" "<outcome>" --spec docs/specs/<plan>.md`,
    `HOLD` then stop with its one line; if the user says wait, kill it. The plan writes
    `merge: hold <reason>` when told not to merge yet, to show someone first, or the repo is theirs.
-   No-mistakes repos keep their own path.
+   No-mistakes repos keep their own path, bar a captain's reviewed `--commander` merge.
    At most two implement/review/green cycles, then a `FAILED` item and a report.
 
 Record `run-state.sh phase` at implement, review (proof is `<n> proven, <m> dropped; open: <n>`, and must end `open: <n>`, else refused; unfixed Critical plus unfixed proven Required) and verify (the green run). Any lane failure,

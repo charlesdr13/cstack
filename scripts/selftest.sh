@@ -7958,6 +7958,61 @@ ship_case "--skip-check does not pass a pending status" "HOLD: CI pending" 1 "${
 cm_new s4; cm_file src/app.txt v2; pr_set '.statusCheckRollup[0].conclusion="FAILURE"'
 ship_case "--skip-check never applies to a check run" "HOLD: CI failed: selftest" 1 "${CM[@]}" --skip-check selftest
 
+# --- ship.sh: a captain's merge in a repo with a no-mistakes remote ---------------------------------
+nm_new() { # nm_new NAME: a soldier's reviewed PR in a repo with that remote
+  cm_new "$1"; dx_git -C "$S/repo" remote add no-mistakes /nowhere; cm_file src/app.txt v2
+}
+NMC=(--commander "captain: merge it"); NMH="HOLD: no-mistakes repo: use its pipeline"
+nm_held() { # nm_held LABEL [args...]: the old hold, its text, no merge call, nothing else recorded
+  local l="$1"; shift
+  ship_case "no-mistakes: $l holds" "$NMH" 1 "$@"
+  ship_ok "no-mistakes: $l: the hold is the only thing said" test "${SHIP_OUT%%$'\n'*}" = "$NMH"
+  ship_ok "no-mistakes: $l: no merge call, no other hold recorded" bash -c '[ ! -f "$1/merge.called" ] && ! grep -E "merge [^ ]+\? held:" "$2" 2>/dev/null | grep -qv "held: no-mistakes repo"' _ "$S" "$RUNMD"
+}
+nm_log() { sed -i "$1" "$S/repo/.charles/dispatches.jsonl"; }
+
+# merges
+nm_new nm1; ship_case "no-mistakes: a captain's reviewed merge, --check" "WOULD MERGE $CMH" 0 "${NMC[@]}" --check
+ship_case "no-mistakes: a captain's reviewed merge" "MERGE $CMH" 0 "${NMC[@]}"
+ship_ok "no-mistakes: merged the exact head" grep -qF -- "--match-head-commit $CMH" "$S/merge.called"
+nm_new nm2; CM_LATE=1 cm_file docs/specs/p.md signed; sed -i "s|^- spec: .*|- spec: $S/repo/docs/specs/p.md|" "$RUNMD"
+ship_case "no-mistakes: the plan's sign-off after the review, plan named by full path" "MERGE $CMH" 0 "${NMC[@]}"
+cm_new nm3; dx_git -C "$S/repo" remote add no-mistakes-2 /nowhere; cm_file src/app.txt v2
+ship_case "no-mistakes: a remote that only starts the same is no hold" "MERGE $CMH" 0
+
+# still held, with the same text
+nm_new nh1; nm_held "no --commander"
+nm_held "an empty --commander" --commander ""
+nm_held "--chat-built" --chat-built
+nm_held "--chat-built with --commander" "${NMC[@]}" --chat-built
+nm_held "no open run" "${NMC[@]}" --run nope
+# with no run there is no RUN.md, and a reader given none takes standard input for the review
+ship_ok "no-mistakes: no open run: no review is read from standard input" test "$(printf 'left\n' | { ship_go --timeout 3 "${NMC[@]}" --run nope >/dev/null; cat; })" = left
+nm_new nh2; bash "$RS" phase "$S/repo" --run "$RUNID" review "PASS; open: 1" >/dev/null 2>&1
+jq -nc --arg r "$RUNID" '{event:"end",lane:"review",rc:0,flow_run_id:$r,run:"rv-x"}' >> "$S/repo/.charles/dispatches.jsonl"
+nm_held "a failed review" "${NMC[@]}"
+nm_new nh3; sed -i '/\] review/,+3d' "$RUNMD"; nm_held "no review" "${NMC[@]}"
+nm_new nh4; nm_log '/"event":"end","lane":"review"/s/"rc":0/"rc":1/'; nm_held "a review lane that failed" "${NMC[@]}"
+nm_new nh5; CM_LATE=1 cm_file src/app.txt v3; nm_held "a commit the review never saw" "${NMC[@]}"
+nm_new nh6; pr_set '.headRefOid="1111111111111111111111111111111111111111"'; nm_held "a head that cannot be fetched" "${NMC[@]}"
+nm_new nh7; nm_log 's/,"head":"[0-9a-f]*"//'; nm_held "a review with no commit on record" "${NMC[@]}"
+nm_new nh8; nm_log 's/,"soldier":"rex"//'; nm_held "work no sailor built" "${NMC[@]}"
+nm_new nh9; rm "$S/repo/.charles/dispatches.jsonl"; nm_held "a missing receipt file" "${NMC[@]}"
+nm_new nh10; : > "$S/repo/.charles/dispatches.jsonl"; nm_held "an empty receipt file" "${NMC[@]}"
+nm_new nh11; nm_log '/"event":"end","lane":"review"/s/.\{12\}$//'; nm_held "a cut review receipt" "${NMC[@]}"
+
+# every later hold still runs
+nm_red() { nm_new "$1"; pr_set "$2"; ship_case "no-mistakes: $3 still holds" "$4" 1 "${NMC[@]}" "${@:5}"; cm_nomerge "no-mistakes: $3"; }
+nm_red nr1 '.statusCheckRollup[0].conclusion="FAILURE"' "a red test" "HOLD: CI failed: selftest"
+nm_red nr2 '.statusCheckRollup=[]' "a missing test result" "HOLD: no CI"
+nm_red nr3 '.statusCheckRollup[0].status="IN_PROGRESS"' "a pending test" "HOLD: CI pending" --timeout 1
+nm_new nr4; echo 1 > "$S/behind"; ship_case "no-mistakes: a branch behind base still holds" "HOLD: branch behind base" 1 "${NMC[@]}" --check; cm_nomerge "no-mistakes: behind"
+nm_new nr5; echo 'enabled = true' > "$S/cfg/cstack/automerge.toml"; ship_case "no-mistakes: a repo not allowed still holds" "HOLD: repo not allowed" 1 "${NMC[@]}"
+nm_new nr6; CHARLES_NO_TASKS=1 bash "$RS" item "$S/repo" --run "$RUNID" FAILED "lane died" >/dev/null 2>&1; ship_case "no-mistakes: an open item still holds" "HOLD: open item: FAILED" 1 "${NMC[@]}"
+nm_new nr7; printf '# plan\n\n## Sign-off\n\n- [ ] b\n' > "$S/repo/docs/specs/p.md"; ship_case "no-mistakes: an unticked sign-off still holds" "has an unticked ## Sign-off box" 1 "${NMC[@]}"
+nm_new nr8; cm_file db/001.sql 'DELETE FROM t;'; ship_case "no-mistakes: a destructive change still holds" "HOLD: destructive: db/001.sql:1: DELETE" 1 "${NMC[@]}"; cm_nomerge "no-mistakes: destructive"
+nm_new nr9; ship_put .charles.toml 'deploy_on_merge = true'; ship_case "no-mistakes: merging deploys is passed by the captain as elsewhere" "PASSED: merging deploys (.charles.toml)" 0 "${NMC[@]}" --check
+
 # --- warcamp-golive.sh (R6): local bare remote, no network ----------------------------------------
 GL="$REPO_ROOT/scripts/warcamp-golive.sh"
 gl_new() { # gl_new NAME: a repo whose HEAD is on origin's default branch
