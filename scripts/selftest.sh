@@ -8041,8 +8041,12 @@ nm_held "--chat-built with --commander" "${NMC[@]}" --chat-built
 nm_held "no open run" "${NMC[@]}" --run nope
 # with no run there is no RUN.md, and a reader given none takes standard input for the review
 ship_ok "no-mistakes: no open run: no review is read from standard input" test "$(printf 'left\n' | { ship_go --timeout 3 "${NMC[@]}" --run nope >/dev/null; cat; })" = left
-nm_new nh2; bash "$RS" phase "$S/repo" --run "$RUNID" review "PASS; open: 1" >/dev/null 2>&1
-jq -nc --arg r "$RUNID" '{event:"end",lane:"review",rc:0,flow_run_id:$r,run:"rv-x"}' >> "$S/repo/.charles/dispatches.jsonl"
+# a second review lane, whole: its start row with the real head, then its end with exit code $1
+nm_again() {
+  jq -nc --arg r "$RUNID" --arg d "$S/gone-wt" --arg h "$CMH" --argjson rc "$1" '{lane:"review",flow_run_id:$r,run:"rv-2",dir:$d} | (.event="start" | .head=$h), (.event="end" | .rc=$rc)' >> "$S/repo/.charles/dispatches.jsonl"
+}
+nm_new nh2; nm_again 0; bash "$RS" phase "$S/repo" --run "$RUNID" review "PASS; open: 1" >/dev/null 2>&1
+ship_ok "no-mistakes: a failed review: the verdict is recorded" test $? -eq 0
 nm_held "a failed review" "${NMC[@]}"
 nm_new nh3; sed -i '/\] review/,+3d' "$RUNMD"; nm_held "no review" "${NMC[@]}"
 nm_new nh4; nm_log '/"event":"end","lane":"review"/s/"rc":0/"rc":1/'; nm_held "a review lane that failed" "${NMC[@]}"

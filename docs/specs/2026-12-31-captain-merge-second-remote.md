@@ -15,6 +15,7 @@ This changes the merge guard: nothing merges or gets installed before the owner'
 - [ ] **R8** Where SKILL.md tells such a repo to skip our review, it says that a captain's piece still gets it; otherwise R1 can never apply to someone who follows the text.
 
 ## Not in scope
+- A later review that crashed (its lane ended with an error, no verdict) after a passed one. `commander_gate` ignores it in every repo today, and so does this branch; the passed review must still cover the PR head. Holding on it everywhere is a job of its own.
 - Changing `--chat-built`, the captain block, the question check, the vice admiral, the ranks, run-state.sh or flow.json.
 
 ## Sign-off
