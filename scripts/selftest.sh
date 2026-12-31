@@ -10530,7 +10530,7 @@ ho_is "$ho_want"; ho_t "show: and after the close" $?
 sl_git -C "$ho_p" commit -q --allow-empty -m 'one (#7)'; sl_git -C "$ho_p" push -q origin HEAD:main
 jq -nc --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{event:"warcamp",action:"pushed",ts:$t,branch:"s/ann-one",pr:"https://x/pull/7"}' >> "$ho_log"
 ho_w handout >/dev/null; ho_is "$ho_want" && jq -e '.projects[0].soldiers[0].missions[0].merged' <<<"$ho_out" >/dev/null; ho_t "show: and after the merge" $?
-ho_w queue "$ho_p" --drop one >/dev/null; ho_wait; ho_is "$ho_want"; ho_t "show: and after the piece has left the list" $?
+ho_out="$(ho_w queue "$ho_p" --drop one)"; [ "$ho_out" = "DROPPED proj/one" ] && ho_wait && ho_is "$ho_want"; ho_t "show: and after the piece has left the list" $?
 
 # pieces and turns by hand
 ho_new; mkdir -p "$ho_p/.charles/runs"; for n in ann-2 bob cy; do mkdir -p "$ho_wh/proj/$n"; echo 'Field: x' > "$ho_wh/proj/$n/agent.md"; done
@@ -10569,6 +10569,15 @@ ho_rec_piece young '"RB"'; ho_rec_start young bob 09
 ho_want=""; for ho_x in cut unqueued notime young; do ho_t3 "u-$ho_x" ann s/ann-a bob "s/bob-$ho_x"; ho_want="$ho_want[\"ann\",\"u-$ho_x\",\"RA\"],[\"bob\",\"u-$ho_x\",null],"; done
 ho_show; ho_x="$(jq -c 'map(select(.[1] | startswith("u-"))) | sort' <<<"$(ho_rows)")"
 [ "$ho_x" = "$(jq -c sort <<<"[${ho_want%,}]")" ]; ho_t "show: a sailor whose own piece is not found takes no other's row" $?
+# one run: ann's turn on her own piece, and ann's turn on a branch where no row of hers can be found
+ho_rec_piece b '"RB"'; ho_rec_start b bob
+printf '{"event":"piece","id":"cut","row":"RC\n' >> "$ho_q"; ho_rec_start cut ann
+ho_rec_piece torn '"RC"'; printf '{"event":"start","id":"torn","sailor":"ann\n' >> "$ho_q"
+ho_rec_piece notime '"RC"'; echo '{"event":"start","id":"notime","sailor":"ann","branch":"s/ann-notime"}' >> "$ho_q"
+ho_rec_piece young '"RC"'; ho_rec_start young ann 09
+ho_want=""; for ho_x in bob-b ann-cut ann-torn ann-unqueued ann-notime ann-young; do ho_t3 "m-$ho_x" ann s/ann-a ann "s/$ho_x"; ho_want="$ho_want[\"ann\",\"m-$ho_x\",null],"; done
+ho_show; ho_x="$(jq -c 'map(select(.[1] | startswith("m-"))) | sort' <<<"$(ho_rows)")"
+[ "$ho_x" = "$(jq -c sort <<<"[${ho_want%,}]")" ]; ho_t "show: one turn that is not matched leaves the job without a row" $?
 
 # --- [idle-start: queue] handout: a sailor that comes up without tools
 # a sailor that comes up without tools after a hand-out is listed, not lost

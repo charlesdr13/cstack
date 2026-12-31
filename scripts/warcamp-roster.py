@@ -352,11 +352,11 @@ def missions_of(repo, queued=None):
         own = {}  # sailor -> rows of the pieces this run's turns were handed out for
         for r in lanes:
             at, row = (queued or {}).get((text(r, "soldier"), text(r, "branch")), ("", None))
-            if at and text(r, "ts") >= at:  # an earlier turn on that branch was not this piece's
-                own.setdefault(text(r, "soldier"), set()).add(row)
+            # a turn that is not this piece's counts as no row: an earlier one on the branch is not its
+            own.setdefault(text(r, "soldier"), set()).add(row if at and text(r, "ts") >= at else None)
         who = {}
         for name in sorted({text(r, "soldier") for r in lanes}):
-            got = own.get(name, ())  # never another sailor's: no row is better than a wrong one
+            got = own[name]  # never another sailor's: no row is better than a wrong one
             who.setdefault(next(iter(got)) if len(got) == 1 else None, []).append(name)
         found += [(names, dict(mission, row=row) if row else mission) for row, names in who.items()]
     found.sort(key=lambda m: (m[1]["at"] or "", m[1]["run"]), reverse=True)
