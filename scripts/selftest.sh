@@ -2544,7 +2544,8 @@ else
 fi
 
 UNKNOWN_FLOW="$BOX/flow-unknown-name"; mkdir -p "$UNKNOWN_FLOW"
-bash "$RS" init "$UNKNOWN_FLOW" mystery-flow "unknown flow" >/dev/null 2>&1
+uf_id="$(bash "$RS" init "$UNKNOWN_FLOW" feature "unknown flow" 2>/dev/null)"
+sed -i 's/^- flow: feature$/- flow: mystery-flow/' "$UNKNOWN_FLOW/.charles/runs/$uf_id/RUN.md" # a run opened before init refused it
 unknown_flow_status="$(bash "$FS" "$UNKNOWN_FLOW" 2>&1)"; unknown_flow_rc=$?
 if [ "$unknown_flow_rc" -eq 1 ] \
   && grep -q 'run .*last phase: (none) | expected next: (no guidance)' <<<"$unknown_flow_status"; then
@@ -2552,6 +2553,34 @@ if [ "$unknown_flow_rc" -eq 1 ] \
 else
   echo "  FAIL  unknown flow must still get a no-guidance status line (rc=$unknown_flow_rc)"; fail=$((fail+1))
 fi
+
+fn_t() { if eval "$2"; then echo "  PASS  $1"; pass=$((pass+1)); else echo "  FAIL  $1"; fail=$((fail+1)); fi; }
+bash "$RS" close "$UNKNOWN_FLOW" done >/dev/null 2>&1; fn_t "a run under an unknown flow name still closes" '[ $? -eq 0 ]'
+FN="$BOX/flow-names"; mkdir -p "$FN/bad"
+fn_known="known flows: feature, debug, polish, ui, release, ops, fast, chat, fast-flow"
+for fn_bad in mystery-flow fas fast-flows 'fast flow' $'fast\nchat' 'fäst' 'fast\t' ''; do
+  fn_err="$(bash "$RS" init "$FN/bad" "$fn_bad" g 2>&1)"; fn_rc=$?
+  fn_t "init refuses the flow name ${fn_bad@Q}" '[ "$fn_rc" -ne 0 ] && [ ! -d "$FN/bad/.charles/runs" ]'
+  [ -z "$fn_bad" ] || fn_t "and prints the known names for ${fn_bad@Q}" '[[ "$fn_err" == *"$fn_known"* ]]'
+done
+fn_id="$(bash "$RS" init "$FN" fast-flow g)"; fn_md="$FN/.charles/runs/$fn_id/RUN.md"
+fn_t "fast-flow is recorded as fast" 'grep -qx -- "- flow: fast" "$fn_md"'
+sed -i 's/^- flow: fast$/- flow: fast-flow/' "$fn_md" # a run already open under the old name
+fn_t "an open fast-flow run: phase names are checked" '! bash "$RS" phase "$FN" nonsense >/dev/null 2>&1'
+fn_t "an open fast-flow run: the review text is checked" '! bash "$RS" phase "$FN" review "whatever, no open count" >/dev/null 2>&1'
+fn_err="$(bash "$RS" phase "$FN" review "PASS; open: 0" 2>&1)"; fn_rc=$?
+fn_t "an open fast-flow run: review needs the builder receipt" '[ "$fn_rc" -eq 2 ] && [[ "$fn_err" == *"linked worktree"* ]]'
+fn_t "an open fast-flow run shows the fast flow next phase" 'bash "$RS" show "$FN" | grep -qx "next expected: explore"'
+fn_t "an open fast-flow run still closes" 'bash "$RS" close "$FN" done >/dev/null 2>&1'
+fn_id="$(bash "$RS" init "$FN" chat g)"; fn_md="$FN/.charles/runs/$fn_id/RUN.md"
+fn_err="$(bash "$RS" phase "$FN" nonsense 2>&1)"; fn_rc=$?
+fn_t "chat: an unknown phase name is refused" '[ "$fn_rc" -eq 2 ] && [[ "$fn_err" == *"not a phase of the chat flow"* ]]'
+fn_t "chat: review text without an open count is refused" '! bash "$RS" phase "$FN" review "whatever, no open count" >/dev/null 2>&1'
+fn_t "chat: review needs no builder receipt" 'bash "$RS" phase "$FN" review "PASS; open: 0" >/dev/null 2>&1'
+fn_out="$(bash "$FS" "$FN" 2>&1)"
+fn_t "chat: a run left after review is mid-flow, as under fast" 'grep -q "ISSUE.*died mid-flow at review" <<<"$fn_out"'
+fn_t "chat has the phases of fast, no more and no fewer" 'jq -e ".chat == .fast" "$REPO_ROOT/scripts/flow.json" >/dev/null'
+fn_t "an open chat run can still be closed" 'bash "$RS" close "$FN" done --force >/dev/null 2>&1'
 
 NOFLOW="$BOX/no-flow"; mkdir -p "$NOFLOW/scripts"
 cp "$RS" "$NOFLOW/scripts/run-state.sh"
@@ -7169,7 +7198,7 @@ case "$1 $2" in
     jq --argjson n "$n" --argjson unk "$(rd unknown_n 0)" --argjson pend "$(rd pending_n 0)" --argjson ff "$(rd fail_from 0)" --argjson flip "$(rd head_flip 0)" '
       (if $n <= $unk then .mergeStateStatus = "UNKNOWN" else . end)
       | (if $n <= $pend then .statusCheckRollup += [{"__typename":"StatusContext","state":"PENDING","context":"vercel"}] else . end)
-      | (if $flip > 0 then .headRefOid = ("h" + ($n|tostring)) else . end)
+      | (if $flip > 0 then .headRefOid = (if $n % 2 == 1 then "SHIP_H" else "SHIP_H2" end) else . end)
       | (if $ff > 0 and $n >= $ff then .statusCheckRollup += [{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE","name":"late","workflowName":"ci"}] else . end)' "$S/pr.json" ;;
   "pr merge") echo "$a" > "$S/merge.called"; [ -f "$S/merge.lands" ] && cp "$S/merged.json" "$S/pr.json"; exit 0 ;;
   "pr update-branch") echo "$a" > "$S/update.called"; [ -f "$S/update.fail" ] && exit 1; [ -f "$S/after-update.json" ] && cp "$S/after-update.json" "$S/pr.json"; exit 0 ;;
@@ -7193,17 +7222,27 @@ case "$1 $2" in
 esac
 STUB
 chmod +x "$BOX/ship-gh"
+# one real history, copied into each case: SHIP_H is the reviewed PR head, SHIP_H2 a later empty commit on it
+SHIP_T="$BOX/ship-tpl"
+dx_git init -q --bare -b main "$SHIP_T/remote.git"; dx_git init -q -b main "$SHIP_T/repo"
+dx_git -C "$SHIP_T/repo" remote add origin "$SHIP_T/remote.git"
+dx_git -C "$SHIP_T/repo" commit -q --allow-empty -m base; dx_git -C "$SHIP_T/repo" push -q origin main
+dx_git -C "$SHIP_T/repo" checkout -q -b feat; dx_git -C "$SHIP_T/repo" commit -q --allow-empty -m work; SHIP_H="$(dx_git -C "$SHIP_T/repo" rev-parse HEAD)"
+dx_git -C "$SHIP_T/repo" commit -q --allow-empty -m more; SHIP_H2="$(dx_git -C "$SHIP_T/repo" rev-parse HEAD)"
+dx_git -C "$SHIP_T/repo" push -q origin HEAD:refs/pull/7/head; dx_git -C "$SHIP_T/repo" checkout -q main
+sed -i "s/abc123/$SHIP_H/g; s/SHIP_H2/$SHIP_H2/g; s/\"SHIP_H\"/\"$SHIP_H\"/g" "$BOX/ship-gh"
 
 ship_new() { # fresh repo + run + config + gh state
   S="$BOX/ship-$1"; mkdir -p "$S/bin" "$S/contents" "$S/cfg/cstack" "$S/repo/docs/specs"
   cp "$BOX/ship-gh" "$S/bin/gh"
+  [ -n "${SHIP_BARE:-}" ] || cp -R "$SHIP_T/repo/.git" "$S/repo/.git" # SHIP_BARE: the caller makes its own repo
   printf '# plan\n\nmerge: go\n\n## Sign-off\n\n- [x] fixture\n' > "$S/repo/docs/specs/p.md"
   RUNID="$(bash "$RS" init "$S/repo" feature g --spec docs/specs/p.md)"; RUNMD="$S/repo/.charles/runs/$RUNID/RUN.md"
   jq -nc --arg r "$RUNID" --arg d "$S/gone-wt" '{event:"end",lane:"implement",rc:0,flow_run_id:$r,run:"im-1",dir:$d}' >> "$S/repo/.charles/dispatches.jsonl"
   bash "$RS" phase "$S/repo" --run "$RUNID" review "PASS; open: 0" >/dev/null 2>&1
-  jq -nc --arg r "$RUNID" '{event:"end",lane:"review",rc:0,flow_run_id:$r,run:"rv-1"}' >> "$S/repo/.charles/dispatches.jsonl"
+  jq -nc --arg r "$RUNID" --arg h "$SHIP_H" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-1",head:$h}, {event:"end",lane:"review",rc:0,flow_run_id:$r,run:"rv-1"}' >> "$S/repo/.charles/dispatches.jsonl"
   printf 'enabled = true\n# comment\nallow = ["example-org/*"]\n' > "$S/cfg/cstack/automerge.toml"
-  jq -n '{state:"OPEN",isDraft:false,isCrossRepository:false,author:{login:"me"},reviewDecision:"",baseRefName:"main",headRefOid:"abc123",mergeStateStatus:"CLEAN",mergeCommit:null,
+  jq -n --arg h "$SHIP_H" '{state:"OPEN",isDraft:false,isCrossRepository:false,author:{login:"me"},reviewDecision:"",baseRefName:"main",headRefOid:$h,mergeStateStatus:"CLEAN",mergeCommit:null,
     statusCheckRollup:[{__typename:"CheckRun",status:"COMPLETED",conclusion:"SUCCESS",name:"selftest",workflowName:"ci"},{__typename:"CheckRun",status:"COMPLETED",conclusion:"SKIPPED",name:"opt",workflowName:"ci"},{__typename:"StatusContext",state:"SUCCESS",context:"vercel"}]}' > "$S/pr.json"
   jq '.state="MERGED" | .mergeCommit={oid:"mc999"}' "$S/pr.json" > "$S/merged.json"
   echo '{"defaultBranchRef":{"name":"main"},"squashMergeAllowed":true,"mergeCommitAllowed":true,"rebaseMergeAllowed":true}' > "$S/repo.json"
@@ -7236,7 +7275,7 @@ ship_review_cases() {
   sh_seat sold; ship_case "a soldier lane in the folder the last review graded passes" "MERGE abc123" 0
   sh_seat solt; sh_late="$(jq -c 'select(.lane=="implement")' "$S/repo/.charles/dispatches.jsonl")"; echo "$sh_late" >> "$S/repo/.charles/dispatches.jsonl"
   ship_case "a soldier turn after the last review holds" "HOLD: a soldier lane ended after the last review started" 1
-  sh_seat solm; sh_rv="$(jq -c 'select(.lane=="review") | .event="start"' "$S/repo/.charles/dispatches.jsonl")"; { echo "$sh_rv"; cat "$S/repo/.charles/dispatches.jsonl"; } > "$S/d" && mv "$S/d" "$S/repo/.charles/dispatches.jsonl"
+  sh_seat solm; { jq -c 'select(.event=="start")' "$S/repo/.charles/dispatches.jsonl"; jq -c 'select(.event!="start")' "$S/repo/.charles/dispatches.jsonl"; } > "$S/d" && mv "$S/d" "$S/repo/.charles/dispatches.jsonl"
   ship_case "a soldier turn that ended while the review ran holds" "HOLD: a soldier lane ended after the last review started" 1
   sh_seat solo; sh_log 'if .lane=="review" then .dir="/elsewhere" else . end'
   ship_case "a soldier lane in a folder the review did not grade holds" "HOLD: no implement-lane receipt from a worktree" 1
@@ -7255,7 +7294,7 @@ ship_chat_cases() {
   cb_commit() { mkdir -p "$W/$(dirname -- "$1")"; echo "$2" >> "$W/$1"; cb_g -C "$W" add -A; cb_g -C "$W" commit -qm "$1"; CBH="$(cb_g -C "$W" rev-parse HEAD)"
     cb_g -C "$W" push -q -f origin HEAD:refs/pull/7/head; pr_set ".headRefOid=\"$CBH\""; jq --arg h "$CBH" '.headRefOid=$h' "$S/merged.json" > "$S/d" && mv "$S/d" "$S/merged.json"; }
   cb_new() { # cb_new NAME [BRANCH]: a real repo and origin, a linked worktree with one commit, reviewed there
-    ship_new "$1"; CBB="${2:-chat/job}"; W="$S/chat wt é"; CBL="$S/repo/.charles/dispatches.jsonl"; : > "$CBL"
+    SHIP_BARE=1 ship_new "$1"; CBB="${2:-chat/job}"; W="$S/chat wt é"; CBL="$S/repo/.charles/dispatches.jsonl"; : > "$CBL"
     cb_g init -q --bare -b main "$S/remote.git"; cb_g init -q -b main "$S/repo"; cb_g -C "$S/repo" remote add origin "$S/remote.git"
     printf '.charles/\n' > "$S/repo/.gitignore"; cb_g -C "$S/repo" add .gitignore; cb_g -C "$S/repo" commit -qm base; cb_g -C "$S/repo" push -q origin main
     cb_g -C "$S/repo" worktree add -q -b "$CBB" "$W"; pr_set ".headRefName=\"$CBB\""; cb_commit src/app.txt v1
@@ -7342,6 +7381,15 @@ ship_chat_cases() {
   cb_new cbf4; cb_fails git '*é\ rev-parse\ --show-toplevel'; cb_no "a failing git rev-parse --show-toplevel" "--chat-built"; ship_ok "chat-built: git rev-parse --show-toplevel did fail" test -f "$S/faked"
   cb_new cb53; jq -nc --arg r "$RUNID" '{event:"end",lane:"implement",rc:0,run:"im",flow_run_id:$r}' >> "$CBL"; cb_no "a builder receipt of this run with no folder" "--chat-built: a builder or sailor receipt of this run names no folder"
 
+  cb_new cbf5; cb_built "$S/elsewhere"; cb_fails realpath '-m\ --\ *'; cb_no "a failing realpath of a receipt folder" "--chat-built: cannot read the builder and sailor receipts"; ship_ok "chat-built: that realpath did fail" test -f "$S/faked"
+  cb_new cbf6; cb_fails jq '*select\(.lane\ ==\ \"implement\"*'; cb_no "a failing read of the builder receipts" "--chat-built: cannot read the builder and sailor receipts"; ship_ok "chat-built: the builder read did fail" test -f "$S/faked"
+  cb_new cbf7; cb_fails jq '*any\(.\[\]\;\ .flow_run_id*'; cb_no "a failing read of receipts without a folder" "--chat-built: a builder or sailor receipt of this run names no folder"; ship_ok "chat-built: the no-folder read did fail" test -f "$S/faked"
+  cb_new cbf8; cb_fails jq '*select\(.event\ ==\ \"end\"\ and\ .lane\ ==\ \"review\"*'; cb_no "a failing count of review lanes" "--chat-built: a review ran that is not recorded"; ship_ok "chat-built: the count did fail" test -f "$S/faked"
+  cb_new cb54; mkdir "$S/repo/.charles/runs/$RUNID/chat-built-7"; cb_no "a chat-built mark that cannot be written" "cannot record that it was chat-built"
+  cb_new cb55; : > "$S/repo/.charles/runs/$RUNID/chat-built-7"; jq -nc --arg r "$RUNID" --arg d "$S/gone-wt" '{event:"end",lane:"implement",rc:0,flow_run_id:$r,run:"im",dir:$d}' >> "$CBL"
+  ship_case "chat-built: a stale mark is removed by a merge without the flag" "MERGE $CBH" 0
+  ship_ok "chat-built: that merge is not called chat-built" bash -c '! grep -q chat-built <<<"$1" && ! grep -q "^chat-built:" "$2" && [ ! -e "$3" ]' _ "$SHIP_OUT" "$RUNMD" "$S/repo/.charles/runs/$RUNID/chat-built-7"
+
   # R4
   cb_new cb25; rm "$CBL"; cb_no "no receipt file" "review not from the reviewer lane (0 receipts for 1 reviews)"
   cb_new cb26; : > "$CBL"; cb_no "an empty receipt file" "review not from the reviewer lane (0 receipts for 1 reviews)"
@@ -7369,6 +7417,7 @@ ship_go() {
 }
 ship_case() { # label, expected text, expected rc, extra args
   local label="$1" want="$2" wrc="$3"; shift 3
+  want="${want//abc123/$SHIP_H}"; want="${want//def456/$SHIP_H2}" # the cases name the fixture's two heads
   SHIP_OUT="$(ship_go --timeout 3 "$@")"; SHIP_RC=$?
   if [ "$SHIP_RC" -eq "$wrc" ] && grep -qF -- "$want" <<<"$SHIP_OUT"; then
     echo "  PASS  ship: $label"; pass=$((pass+1))
@@ -7384,7 +7433,7 @@ ship_ok() { # label, condition command
 # R1/R10 happy path: UNKNOWN then CLEAN, a PENDING status context first, then merge with the head pinned
 ship_new happy; echo 5 > "$S/unknown_n"; echo 3 > "$S/pending_n"
 ship_case "MERGE after pending CI and UNKNOWN merge state" "MERGE abc123" 0
-ship_ok "merge call is squash and pins --match-head-commit" grep -qF -- '--squash --match-head-commit abc123' "$S/merge.called"
+ship_ok "merge call is squash and pins --match-head-commit" grep -qF -- "--squash --match-head-commit $SHIP_H" "$S/merge.called"
 ship_ok "receipt: ship phase carries url, head, merge commit and revert" \
   grep -qF 'revert: git revert mc999' "$RUNMD"
 ship_ok "receipt: in-flight item is resolved" bash -c "! grep -q '^- \[ \] ' '$RUNMD'"
@@ -7473,11 +7522,11 @@ ship_new r5a; echo 999 > "$S/unknown_n"; ship_case "UNKNOWN holds at timeout" "H
 ship_new r5b; pr_set '.mergeStateStatus="DIRTY"'; ship_case "DIRTY holds merge conflicts" "HOLD: merge conflicts" 1
 ship_new r5c; pr_set '.mergeStateStatus="BLOCKED"'; ship_case "BLOCKED holds branch protection" "HOLD: branch protection blocks merge" 1
 ship_new r5d; pr_set '.mergeStateStatus="UNSTABLE"'; ship_case "other states hold by name" "HOLD: merge state UNSTABLE" 1
-ship_new r5e; pr_set '.mergeStateStatus="BEHIND"'; jq '.mergeStateStatus="CLEAN"|.headRefOid="def456"' "$S/pr.json" > "$S/after-update.json"
+ship_new r5e; pr_set '.mergeStateStatus="BEHIND"'; jq '.mergeStateStatus="CLEAN"|.headRefOid=$h' --arg h "$SHIP_H2" "$S/pr.json" > "$S/after-update.json"
 ship_case "BEHIND updates the branch once, re-gates the new head, merges it" "MERGE def456" 0
 ship_ok "update-branch called" test -f "$S/update.called"
-ship_ok "merge pins the new head" grep -qF -- '--match-head-commit def456' "$S/merge.called"
-ship_new r5f; pr_set '.mergeStateStatus="BEHIND"'; jq '.headRefOid="def456"' "$S/pr.json" > "$S/after-update.json"
+ship_ok "merge pins the new head" grep -qF -- "--match-head-commit $SHIP_H2" "$S/merge.called"
+ship_new r5f; pr_set '.mergeStateStatus="BEHIND"'; jq --arg h "$SHIP_H2" '.headRefOid=$h' "$S/pr.json" > "$S/after-update.json"
 ship_case "still behind after the update holds" "HOLD: branch behind base" 1
 ship_new r5g; echo 4 > "$S/behind"; ship_case "behind_by > 0 on a CLEAN PR counts as behind" "HOLD: branch behind base" 1 --check
 ship_new r5h; pr_set '.mergeStateStatus="BEHIND"'; touch "$S/update.fail"; ship_case "update-branch failure holds" "HOLD: update-branch failed" 1
@@ -7588,6 +7637,45 @@ ship_case "--run picks the run" "MERGE abc123" 0 --run "$RUNID"
 ship_new r8k; bash "$RS" close "$S/repo" done --force >/dev/null 2>&1; ship_case "no open run holds" "HOLD: no cstack run" 1
 
 ship_review_cases
+
+# the normal path holds on what the review did not see
+nr_commit() { # nr_commit FILE: one more commit on the PR branch, published nowhere the review looked
+  dx_git -C "$S/repo" checkout -q -f feat 2>/dev/null; mkdir -p "$(dirname -- "$S/repo/$1")"; echo "$RANDOM" >> "$S/repo/$1"
+  dx_git -C "$S/repo" add -f -- "$1"; dx_git -C "$S/repo" commit -qm c; NRH="$(dx_git -C "$S/repo" rev-parse HEAD)"; pr_set ".headRefOid=\"$NRH\""
+  jq --arg h "$NRH" '.headRefOid=$h' "$S/merged.json" > "$S/d" && mv "$S/d" "$S/merged.json"
+}
+nr_log() { jq -c "$1" "$S/repo/.charles/dispatches.jsonl" > "$S/d" && mv "$S/d" "$S/repo/.charles/dispatches.jsonl"; }
+nr_no() { ship_case "$1" "HOLD: $2" 1 "${@:3}"; ship_ok "$1: no merge call" test ! -f "$S/merge.called"; }
+ship_new nv1; nr_commit "src/é a.txt"; nr_no "code committed after the review" "src/é a.txt changed after the last review: review again"
+ship_case "--check holds on it too" "changed after the last review" 1 --check
+nr_no "an empty --commander compares it too" "src/é a.txt changed after the last review" --commander ""
+ship_new nv2; nr_commit docs/specs/p.md.bak; nr_no "a file that only starts like the plan" "docs/specs/p.md.bak changed after the last review"
+ship_new nv3; printf '# plan\n\nmerge: go\n\n## Sign-off\n\n- [x] later\n' > "$S/repo/docs/specs/p.md"; nr_commit docs/specs/p.md
+ship_case "the plan committed after the review still merges" "MERGE $NRH" 0
+ship_new nv4; nr_log 'del(.head)'; nr_no "a review with no commit on record" "the last review records no commit: review again"
+ship_new nv5; nr_log 'select(.event != "start")'; nr_no "a review with no start record" "the last review records no commit: review again"
+ship_new nv6; nr_log 'if .lane == "review" then .head = (if .head then "1111111111111111111111111111111111111111" else null end) else . end'
+nr_no "a reviewed commit nobody has" "cannot tell what the last review saw: review again"
+ship_new nv7; pr_set '.headRefOid="1111111111111111111111111111111111111111"'; nr_no "a PR head that cannot be fetched" "cannot tell what the last review saw: review again"
+ship_new nv8; nr_commit src/new.txt
+jq -nc --arg r "$RUNID" --arg h "$NRH" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-2",head:$h}, {event:"end",lane:"review",rc:1,flow_run_id:$r,run:"rv-2"}' >> "$S/repo/.charles/dispatches.jsonl"
+nr_no "a failed review's commit is not the reviewed one" "a later review did not finish"
+# a review pushed in while the tests are awaited: the check right before the merge sees it
+ship_new nv9; echo 3 > "$S/pending_n"; jq -nc --arg r "$RUNID" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-2"}' > "$S/late.row"
+mv "$S/bin/gh" "$S/bin/gh.real"; printf '#!/usr/bin/env bash\n[ "$(cat "$GHS/view.n" 2>/dev/null || echo 0)" -lt 2 ] || [ -f "$GHS/added" ] || { cat "$GHS/late.row" >> "$GHS/repo/.charles/dispatches.jsonl"; : > "$GHS/added"; }\nexec "%s" "$@"\n' "$S/bin/gh.real" > "$S/bin/gh"; chmod +x "$S/bin/gh"
+nr_no "a review started while the tests are awaited" "a later review did not finish: review again"
+nr_later() { # nr_later LABEL ROWS-FILTER: rows added after the passing review hold
+  ship_new "nv_later$((++nrl))"; jq -nc --arg r "$RUNID" "$2" >> "$S/repo/.charles/dispatches.jsonl"; nr_no "$1" "a later review did not finish: review again"
+}
+nrl=0
+nr_later "a later review still running" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-2"}'
+nr_later "a later review that failed" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-2"}, {event:"end",lane:"review",rc:1,flow_run_id:$r,run:"rv-2"}'
+nr_later "a later review error with no start" '{event:"end",lane:"review",rc:143,flow_run_id:$r,run:"rv-0"}'
+ship_new nv_nl9; jq -nc --arg r "$RUNID" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-0"}' > "$S/d"; cat "$S/repo/.charles/dispatches.jsonl" >> "$S/d"; mv "$S/d" "$S/repo/.charles/dispatches.jsonl"
+jq -nc '{event:"start",lane:"review",flow_run_id:"other",run:"rv-3"}' >> "$S/repo/.charles/dispatches.jsonl"
+ship_case "a review that died before, or another run's, does not hold" "MERGE $SHIP_H" 0
+ship_new nv_nl10; printf '#!/usr/bin/env bash\ncase "$*" in %s) exit 2 ;; esac\nexec %s "$@"\n' '*"\$E[\$i]"*' "$(command -v jq)" > "$S/bin/jq"; chmod +x "$S/bin/jq"
+nr_no "a failing read of the last review" "the last review records no commit"
 
 # --- [ship-chat: ship] ship.sh: --chat-built
 ship_chat_cases
@@ -7880,7 +7968,7 @@ dx_out="$(bash "$DX" diff "$DXR" "$DXBASE" 0000000000000000000000000000000000000
 
 # --- [ship-commander: ship] ship.sh --commander (R3, R4, R5) -------------------------------------------------------------
 cm_new() { # cm_new NAME: ship_new with a real repo, a bare origin and a soldier lane in the reviewed folder
-  ship_new "$1"; dx_git init -q --bare -b main "$S/remote.git"; dx_git init -q -b main "$S/repo"; dx_git -C "$S/repo" remote add origin "$S/remote.git"
+  SHIP_BARE=1 ship_new "$1"; dx_git init -q --bare -b main "$S/remote.git"; dx_git init -q -b main "$S/repo"; dx_git -C "$S/repo" remote add origin "$S/remote.git"
   printf '.charles/\n' > "$S/repo/.gitignore"; mkdir -p "$S/repo/src"; echo v1 > "$S/repo/src/app.txt"
   dx_git -C "$S/repo" add .gitignore src; dx_git -C "$S/repo" commit -qm base; dx_git -C "$S/repo" push -q origin main
   dx_git clone -q "$S/remote.git" "$S/work"; dx_git -C "$S/work" checkout -q -b feat
@@ -7893,7 +7981,7 @@ cm_seen() { sed -i "s/\"head\":\"[0-9a-f]*\"/\"head\":\"$CMH\"/" "$S/repo/.charl
 cm_file() { # cm_file PATH TEXT: commit it on the PR branch, publish it as PR 7's head, list it in the PR; reviewed
   mkdir -p "$S/work/$(dirname -- "$1")"; printf '%s\n' "$2" > "$S/work/$1"; dx_git -C "$S/work" add -f "$1"; dx_git -C "$S/work" commit -qm "$1"
   dx_git -C "$S/work" push -q -f origin HEAD:refs/pull/7/head
-  CMH="$(dx_git -C "$S/work" rev-parse HEAD)"; [ -n "${CM_LATE:-}" ] || cm_seen; pr_set ".headRefOid=\"$CMH\""; sed "s/ref=abc123/ref=$CMH/g" "$BOX/ship-gh" > "$S/bin/gh"
+  CMH="$(dx_git -C "$S/work" rev-parse HEAD)"; [ -n "${CM_LATE:-}" ] || cm_seen; pr_set ".headRefOid=\"$CMH\""; sed "s/ref=$SHIP_H/ref=$CMH/g" "$BOX/ship-gh" > "$S/bin/gh"
   jq --arg f "$1" '. + [{filename:$f}]' "$S/files.json" > "$S/t.json" && mv "$S/t.json" "$S/files.json"
 }
 cm_head() { jq -n --arg c "$(printf '%s\n' "$2" | base64 -w0)" '{type:"file",encoding:"base64",content:$c}' > "$S/contents/${1//\//_}@head"; }
@@ -7923,7 +8011,7 @@ cm_new c6; cm_file db/001.sql 'SELECT 1;'; pr_set '.headRefOid="1111111111111111
 ship_case "a head that cannot be fetched holds" "HOLD: cannot tell if it is destructive" 1 "${CM[@]}"; cm_nomerge unfetchable
 cm_new c7; cm_file db/001.sql 'SELECT 1;'; pr_set '.mergeStateStatus="BEHIND"'; CMH1="$CMH"
 CM_LATE=1 cm_file db/002.sql 'TRUNCATE t;'; jq '.mergeStateStatus="CLEAN"' "$S/pr.json" > "$S/after-update.json"; pr_set ".headRefOid=\"$CMH1\""
-sed "s/ref=abc123/ref=$CMH1/g" "$BOX/ship-gh" > "$S/bin/gh"
+sed "s/ref=$SHIP_H/ref=$CMH1/g" "$BOX/ship-gh" > "$S/bin/gh"
 ship_case "a head that changes while waiting is checked again" "HOLD: db/002.sql changed after the last review" 1 "${CM[@]}"; cm_nomerge "moved head"
 cm_new c8; cm_file .github/workflows/ci.yml 'run: npm publish'; cm_head .github/workflows/ci.yml 'run: npm publish'
 ship_case "a deploy line added to a workflow still holds" "HOLD: risky path: .github/workflows/ci.yml (CI runs it; deploy step)" 1 "${CM[@]}"; cm_nomerge "workflow deploy"
@@ -8050,6 +8138,10 @@ ship_ok "no-mistakes: a failed review: the verdict is recorded" test $? -eq 0
 nm_held "a failed review" "${NMC[@]}"
 nm_new nh3; sed -i '/\] review/,+3d' "$RUNMD"; nm_held "no review" "${NMC[@]}"
 nm_new nh4; nm_log '/"event":"end","lane":"review"/s/"rc":0/"rc":1/'; nm_held "a review lane that failed" "${NMC[@]}"
+nm_new p12; nm_again 1; nm_held "a later review that failed" "${NMC[@]}"
+cm_new p13; cm_file src/app.txt v2; nm_again 1; ship_case "--commander: a later review that failed holds" "HOLD: a later review did not finish: review again" 1 "${CM[@]}"; cm_nomerge "later failed review"
+cm_new p14; cm_file src/app.txt v2; jq -nc --arg r "$RUNID" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-2"}' >> "$S/repo/.charles/dispatches.jsonl"
+ship_case "--commander: a later review still running holds" "HOLD: a later review did not finish: review again" 1 "${CM[@]}"; cm_nomerge "later running review"
 nm_new nh5; CM_LATE=1 cm_file src/app.txt v3; nm_held "a commit the review never saw" "${NMC[@]}"
 nm_new nh6; pr_set '.headRefOid="1111111111111111111111111111111111111111"'; nm_held "a head that cannot be fetched" "${NMC[@]}"
 nm_new nh7; nm_log 's/,"head":"[0-9a-f]*"//'; nm_held "a review with no commit on record" "${NMC[@]}"

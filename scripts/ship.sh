@@ -9,6 +9,7 @@
 # --commander passes the risky-path and merge-deploys holds for soldiers' work that destroys no data;
 # with it, --skip-check lets a failed commit status (never a check run) of that name pass, and --approved
 # passes a destructive hold after Charles's yes: KEY is the one that hold printed, WORDS are his.
+# Every path holds on a change after the last passing review, or on a later review that did not finish.
 # A git remote named no-mistakes holds unless --commander has a passed review of soldiers' work at the PR head.
 #
 # Prints `MERGE <sha>` (`WOULD MERGE <sha>` under --check; ` (chat-built)` follows under --chat-built) and exits 0, or
@@ -82,18 +83,29 @@ review_covers() { # $1 reviewed commit, $2 hold when head or base cannot be had;
     || hold "cannot tell what the last review saw: review again"
   [ -z "$why" ] || hold "$(head -n 1 <<<"$why") changed after the last review: review again"
 }
+# Of the last passing review of this run, four lines: its start row's head, dir and branch, and whether a
+# later review started or ended with an error without ever passing. The one reading all merge paths share.
+last_review() {
+  jq -rnR --arg r "$RUN" '[inputs | fromjson? | select(type == "object" and .lane == "review")] as $E
+    | ([$E[] | select(.event == "end" and .rc == 0 and .flow_run_id == $r)] | last | .run) as $v
+    | ([range($E | length) | select($E[.].event == "start" and $E[.].run == $v)] | last) as $i
+    | [$E[] | select(.event == "end" and .rc == 0) | .run] as $ok
+    | (if $i == null then {} else $E[$i] end | .head // "", .dir // "", .branch // ""),
+      ($i != null and any($E[$i + 1:][]; .flow_run_id == $r and (.event == "start" or (.event == "end" and .rc != 0))
+        and (.run as $x | any($ok[]; . == $x) | not)))' "$DIR/.charles/dispatches.jsonl" 2>/dev/null
+}
+LATER="a later review did not finish: review again"
 captain_review() { # soldier work, reviewed up to the PR head; holds, else sets the caller's head and base
-  local seen
+  local rec
   # soldier work: a finished soldier implement lane in the folder this run's last review graded, before it
   jq -enR --arg r "$RUN" '[inputs | fromjson? | select(type == "object")] as $E
     | ([$E[] | .event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r] | rindex(true)) as $z
     | $z != null and ($E[$z].dir as $g | $g != null and any($E[:$z][];
         .event == "end" and .lane == "implement" and .rc == 0 and (.soldier // "") != "" and .dir == $g))' \
     "$DIR/.charles/dispatches.jsonl" >/dev/null 2>&1 || hold "--commander is for soldiers' work"
-  seen="$(jq -nrR --arg r "$RUN" '[inputs | fromjson? | select(type == "object" and .lane == "review")] as $E
-    | ([$E[] | select(.event == "end" and .rc == 0 and .flow_run_id == $r)] | last | .run) as $v
-    | [$E[] | select(.event == "start" and .run == $v) | .head // empty] | last // ""' "$DIR/.charles/dispatches.jsonl" 2>/dev/null)"
-  review_covers "$seen" "cannot tell if it is destructive"
+  mapfile -t rec < <(last_review)
+  [ "${rec[3]:-}" != true ] || hold "$LATER"
+  review_covers "${rec[0]:-}" "cannot tell if it is destructive"
 }
 # a question, not a gate: in a subshell, where a failed check writes nothing and is only a "no"
 captain_passed() (
@@ -135,12 +147,7 @@ chat_built() {
   readable_log "$log" || hold "--chat-built: cannot read every line of $log"
   d="$(jq -rR --arg r "$RUN" 'fromjson? | select(.event == "end" and .lane == "review" and .rc == 0 and .flow_run_id == $r) | .run' "$log" | sort -u | wc -l)" \
     && [ "$d" -le "$(charles_review_count "$RUNMD")" ] || hold "--chat-built: a review ran that is not recorded: record its result"
-  mapfile -t rec < <(jq -rnR --arg r "$RUN" '[inputs | fromjson? | select(type == "object" and .lane == "review")] as $E
-    | ([$E[] | select(.event == "end" and .rc == 0 and .flow_run_id == $r)] | last | .run) as $v
-    | ([range($E | length) | select($E[.].event == "start" and $E[.].run == $v)] | last) as $i
-    | [$E[] | select(.event == "end" and .rc == 0) | .run] as $ok
-    | (if $i == null then {} else $E[$i] end | .head // "", .dir // "", .branch // ""),
-      ($i != null and any($E[$i + 1:][]; .event == "start" and .flow_run_id == $r and (.run as $x | any($ok[]; . == $x) | not)))' "$log" 2>/dev/null)
+  mapfile -t rec < <(last_review)
   SEEN="${rec[0]:-}"; dir="${rec[1]:-}"; branch="${rec[2]:-}"
   [ -n "$SEEN" ] || hold "--chat-built: the last review records no commit"
   [ "${rec[3]:-}" = false ] || hold "--chat-built: a later review did not finish"
@@ -529,7 +536,17 @@ commander_deploy_lines() {
 cheap_checks() {
   BASE="$(jf .baseRefName)"; PASSED=(); GATE=""
   check_scope; check_pr; check_run; check_plan
-  if [ "$CHAT" -eq 1 ]; then local head base; review_covers "$SEEN" "cannot tell what the last review saw: review again"; fi
+  # --commander compares in commander_gate, which every one of its merges passes
+  if [ "$CHAT" -eq 1 ] || [ -z "$COMMANDER" ]; then
+    local head base rec
+    if [ "$CHAT" -eq 0 ]; then
+      mapfile -t rec < <(last_review)
+      SEEN="${rec[0]:-}"
+      [ -n "$SEEN" ] || hold "the last review records no commit: review again"
+      [ "${rec[3]:-}" = false ] || hold "$LATER"
+    fi
+    review_covers "$SEEN" "cannot tell what the last review saw: review again"
+  fi
   check_workflows_and_paths
 }
 

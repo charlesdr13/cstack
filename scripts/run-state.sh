@@ -8,6 +8,7 @@
 # .charles/dispatches.jsonl without any cooperation from the model.
 #
 #   run-state.sh init  <dir> <flow> "<goal>" [--spec FILE] -> prints the run id
+#                                                     flow: a key of flow.json, or fast-flow (= fast)
 #   run-state.sh spec  <dir> <path> [--run <id>]
 #   run-state.sh phase <dir> "<phase>" ["<proof>"]
 #   run-state.sh item  <dir> <TYPE> "<text>"          TYPE: BLOCKED-HUMAN |
@@ -41,6 +42,10 @@ FLOW_FILE="$SCRIPT_DIR/flow.json"
 RUN_SELECTOR="${CHARLES_RUN:-}"
 RUN_SELECTOR_SET=0
 [ -n "$RUN_SELECTOR" ] && RUN_SELECTOR_SET=1
+
+# the name a flow is looked up and recorded under
+flow_name() { case "$1" in fast-flow) echo fast ;; *) printf '%s\n' "$1" ;; esac; }
+run_flow() { flow_name "$(sed -n 's/^- flow: //p' "$1" | head -1)"; }
 
 flow_ready() {
   local flow="$1"
@@ -269,8 +274,14 @@ have_tasks() { [ "${CHARLES_NO_TASKS:-}" != 1 ] && command -v tasks-axi >/dev/nu
 case "$cmd" in
 
 init)
-  flow="${1:?flow required}"; goal="${2:?goal required}"
+  flow="${1:?flow required}"; goal="${2:?goal required}"; typed="$flow"
   shift 2 || true
+  flow="$(flow_name "$flow")"
+  # a flow.json that cannot be read names no flows: init goes on, as the rest does without guidance
+  if jq -e 'type == "object"' "$FLOW_FILE" >/dev/null 2>&1 && ! jq -e --arg f "$flow" 'has($f)' "$FLOW_FILE" >/dev/null; then
+    echo "run-state.sh: unknown flow '$typed'; known flows: $(jq -r 'keys_unsorted + ["fast-flow"] | join(", ")' "$FLOW_FILE")" >&2
+    exit 2
+  fi
   spec=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -342,7 +353,7 @@ phase)
   lock_run_state || exit $?
   d="$(newest_open)" || { rc=$?; [ "$rc" -eq 1 ] && echo "run-state.sh: no open run — call init first" >&2; exit "$rc"; }
   phase="${1:?phase required}"; proof="${2:-}"
-  flow="$(sed -n 's/^- flow: //p' "$d/RUN.md" | head -1)"
+  flow="$(run_flow "$d/RUN.md")"
   if flow_ready "$flow"; then
     canonical="$(flow_match "$flow" "$phase")"
     if [ -z "$canonical" ]; then
@@ -352,7 +363,8 @@ phase)
   fi
   if [ "${canonical:-}" = review ]; then
     grep -qE '(^|; )open: [0-9]+[[:space:]]*$' <<<"${proof##*$'\n'}" || { echo "run-state.sh: review proof must end in '<verdict>; open: <n>'" >&2; exit 2; }
-    charles_has_worktree_implement "$DIR" "$(basename "$d")" || { echo "run-state.sh: dispatch the implement lane (cstack:claude-implementer) in a linked worktree before the review phase" >&2; exit 2; }
+    # a chat run has no separate builder by design (ship.sh --chat-built)
+    [ "$flow" = chat ] || charles_has_worktree_implement "$DIR" "$(basename "$d")" || { echo "run-state.sh: dispatch the implement lane (cstack:claude-implementer) in a linked worktree before the review phase" >&2; exit 2; }
   fi
   # insert under ## Phases so phases stay in order and items stay below
   tmp="$(mktemp)"
@@ -709,7 +721,7 @@ show)
   }
   echo "showing run: $(basename "$d")"
   cat "$d/RUN.md"
-  flow="$(sed -n 's/^- flow: //p' "$d/RUN.md" | head -1)"
+  flow="$(run_flow "$d/RUN.md")"
   if flow_ready "$flow"; then
     phase="$(last_phase "$d/RUN.md")"
     if [ -z "$phase" ]; then
@@ -743,5 +755,5 @@ show)
   fi
   ;;
 
-*) sed -n '2,18p' "$0"; exit 2 ;;
+*) sed -n '2,19p' "$0"; exit 2 ;;
 esac
