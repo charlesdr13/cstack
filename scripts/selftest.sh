@@ -7,6 +7,8 @@ set -uo pipefail
 # --list prints them. --only runs [setup], the named parts, the parts those need, and [end].
 # With no argument every part runs as its own --only process, side by side; --serial runs the whole file in one.
 only=
+# SELFTEST_LOG=<file> keeps every part's full output of a side-by-side run there, to compare with --serial
+st_log="${SELFTEST_LOG:-}"; unset SELFTEST_LOG
 if [ "$*" = --serial ]; then
   set --
 else
@@ -42,10 +44,24 @@ else
     for i in $(seq 20); do kill -0 -- $all 2>/dev/null || return 0; sleep 0.1; done
     kill -KILL -- $all 2>/dev/null
   }
+  st_leftovers() { # st_leftovers FILE: a finished part's job stops what the part left in its process group. The job
+    # leads that group and is still alive, so neither the group id nor a member can be someone else's.
+    # shortcut: a process that left the group (setsid) stays; a cgroup per part, if one ever matters
+    local i q left me=$BASHPID # read here: inside $() it is the id of that subshell
+    for i in $(seq 21); do
+      ps -eo pid=,pgid= > "$1" & q=$!; wait "$q"
+      left="$(awk -v g="$me" -v q="$q" '$2 == g && $1 != g && $1 != q { print $1 }' "$1")"
+      [ -n "$left" ] || return 0
+      if [ "$i" -eq 1 ]; then kill -TERM $left 2>/dev/null; elif [ "$i" -eq 21 ]; then kill -KILL $left 2>/dev/null; fi
+      sleep 0.1
+    done
+  }
   st_side_by_side() {
     local names order slow p i=0 n rc why counts got bad=0 passed=0 failed=0
     names="$(awk '{ print $1 }' <<<"$st_list")"
     [ -n "$names" ] || { echo "RED: no parts found"; return 1; }
+    p="$(sort <<<"$names" | uniq -d | tr '\n' ' ')" # their processes would share one log and one result
+    [ -z "$p" ] || { echo "RED: more than one part is named: ${p% }"; return 1; }
     # the slowest start first, so none of them is what the run ends waiting for; a name that is gone is ignored
     slow="ship-chat sweep-files captain-remote ship-states ship-risky commander-ci push-first next-checks grill-gate mission-runs handout-failing next-github next-unreadable"
     order="$(awk -v slow="$slow" 'BEGIN { n = split(slow, s, " ") } { have[$1] = 1; all[NR] = $1 }
@@ -58,11 +74,11 @@ else
     for p in $order; do
       while [ "$(jobs -rp | wc -l)" -ge "$n" ]; do wait -n; done
       i=$((i+1)); mkdir "$st_dir/$i" # its own temp folder, removed with this run even if the part is killed
-      ( TMPDIR="$st_dir/$i" SELFTEST_MARKS=1 bash "$0" --only "$p" > "$st_dir/$p.log" 2>&1 </dev/null; echo $? > "$st_dir/$p.rc" ) &
+      ( TMPDIR="$st_dir/$i" SELFTEST_MARKS=1 bash "$0" --only "$p" > "$st_dir/$p.log" 2>&1 </dev/null; echo $? > "$st_dir/$p.rc"; st_leftovers "$st_dir/$p.ps" ) &
     done
     wait
     set +m
-    [ -z "${SELFTEST_LOG:-}" ] || for p in $names; do cat "$st_dir/$p.log"; done > "$SELFTEST_LOG"
+    [ -z "$st_log" ] || for p in $names; do cat "$st_dir/$p.log"; done > "$st_log"
     for p in $names; do
       rc="$(cat "$st_dir/$p.rc" 2>/dev/null)"; why=""
       counts="$(awk -v me="$p" '$1 == "@@part" { if (cur == me) { print $3 - a, $4 - b; exit } cur = $2; a = $3; b = $4 }' "$st_dir/$p.log" 2>/dev/null)"
@@ -12305,6 +12321,17 @@ sp_red "a process with no total line" 'ok two; exit 0' "no total line"
 sp_red "a part with no result" ':' "no result"
 sp_fake 'ok two'; sed -i 's/print s\[i\]; done\[s\[i\]\] = 1 }; /&done["b"] = 1; /' "$SP/scripts/selftest.sh"
 sp_run; [ "$sp_rc" -eq 1 ] && [[ "$sp_out" == *"RED b: it ran in no process"* && "$sp_out" == *"--only b"* ]]; sp_t "side by side: a part that is in no process" $?
+sp_fake 'ok two'; sed -i 's/^# --- \[c\] c$/# --- [b] later/' "$SP/scripts/selftest.sh"
+sp_run; [ "$sp_rc" -eq 1 ] && [ "$sp_out" = "RED: more than one part is named: b" ]; sp_t "side by side: a name used by two parts is red" $?
+sp_fake 'ok "two${SELFTEST_LOG:-}"'; rm -f "$SP/log"; SELFTEST_LOG="$SP/log" bash "$SP/scripts/selftest.sh" >/dev/null 2>&1; sp_out="$(cat "$SP/log" 2>/dev/null)"
+grep -qx '  PASS  two' <<<"$sp_out" && grep -qx '  PASS  three' <<<"$sp_out"; sp_t "side by side: SELFTEST_LOG keeps every part's output, and no part sees it" $?
+# what a part leaves running ends with that part, also a process that ignores TERM
+rm -rf "$SP/pids"; mkdir "$SP/pids"
+sp_fake 'sleep 60 >/dev/null 2>&1 & echo $! > "$SP_PIDS/1"; (trap "" TERM; : > "$SP_PIDS/deaf"; exec sleep 60 >/dev/null 2>&1) & echo $! > "$SP_PIDS/2"; while [ ! -e "$SP_PIDS/deaf" ]; do sleep 0.02; done; ok two'
+SP_PIDS="$SP/pids" sp_run
+sp_alive() { local f; sp_left=""; for f in "$SP"/pids/[0-9]; do # a zombie has ended; it only waits to be collected
+  [[ "$(ps -o stat= -p "$(cat "$f")")" == [!Z]* ]] && sp_left="$sp_left $(cat "$f")"; done; }
+sp_alive; [ "$sp_rc" -eq 0 ] && [ "$sp_out" = "3 passed, 0 failed" ] && [ -s "$SP/pids/2" ] && [ -z "$sp_left" ]; sp_t "side by side: what a finished part left running is stopped:$sp_left" $?
 # a stop: TERM and Ctrl-C end the part, its child, a child in its own session and one that ignores TERM
 sp_fake 'sleep 60 & echo $! > "$SP_PIDS/1"; setsid sleep 60 & echo $! > "$SP_PIDS/2"; (trap "" TERM INT; exec sleep 60) & echo $! > "$SP_PIDS/3"; : > "$SP_PIDS/up"; wait'
 for sp_sig in TERM INT; do
@@ -12312,8 +12339,7 @@ for sp_sig in TERM INT; do
   set -m; SP_PIDS="$SP/pids" TMPDIR="$SP/tmp" bash "$SP/scripts/selftest.sh" > "$SP/stop.log" 2>&1 & sp_bg=$!; set +m # -m: Ctrl-C is not ignored in it
   sp_i=0; while [ ! -e "$SP/pids/up" ] && kill -0 "$sp_bg" 2>/dev/null && [ $((sp_i += 1)) -le 600 ]; do sleep 0.05; done
   kill "-$sp_sig" "$sp_bg"; wait "$sp_bg"; sp_rc=$?
-  sp_left=""; for sp_f in "$SP"/pids/[123]; do # a zombie has ended; it only waits to be collected
-    [[ "$(ps -o stat= -p "$(cat "$sp_f")")" == [!Z]* ]] && sp_left="$sp_left $(cat "$sp_f")"; done
+  sp_alive
   sp_out="rc=$sp_rc left:$sp_left temp: $(ls -A "$SP/tmp") $(cat "$SP/stop.log")"
   [ -e "$SP/pids/up" ] && [ "$sp_rc" -eq "$([ $sp_sig = TERM ] && echo 143 || echo 130)" ] && [ -z "$sp_left" ] && [ -z "$(ls -A "$SP/tmp")" ]; sp_t "side by side: $sp_sig stops all it started and removes its temp folder" $?
 done

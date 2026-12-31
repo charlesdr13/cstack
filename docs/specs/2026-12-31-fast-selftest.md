@@ -18,6 +18,8 @@ Goal: `bash scripts/selftest.sh` gives the same checks and the same verdict in u
 
 - The floor is processor time (about 1900 processor-seconds a run), not one slow part. With 4 cores it takes about 8 minutes.
 - The merge cases give `ship.sh` 120 seconds where they gave it 3. They end on its verdict; the limit only ends a hang. The cases that test the time limit itself keep their own.
+- A process that leaves its part's process group (`setsid`) and outlives the part is not stopped with the run.
+- `SELFTEST_LOG=<file>` saves the full output of a run; R3 is checked with it.
 
 ## Not asked
 
