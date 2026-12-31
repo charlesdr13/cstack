@@ -19,11 +19,15 @@ Accepted limits:
 
 ## Sign-off
 
-- [ ] **R1**
-- [ ] **R2**
-- [ ] **R3**
-- [ ] **R4**
-- [ ] **R5**
-- [ ] **R6**
-- [ ] **R7**
-- [ ] **R8**
+Code at aa4eaa6: the fifth isolated review found nothing blocking; the merge parts of the self-test, run by the builder, 526 passed, 0 failed. A separate checker took out each new hold on the commit before it (bca0b79).
+
+- [x] **R1** compared with master: only the usage line prints something new without the flag
+- [x] **R2** each hold has a case that goes red when the hold is taken out, except the ones under "Not covered"
+- [x] **R3** cases for an `s/` branch, a receipt on the folder, inside it and in a nested worktree, and `--commander`
+- [x] **R4** cases for missing, empty, broken and unterminated logs, a review without a head, and failing commands
+- [x] **R5** case "a commit pushed while the tests are awaited" goes red without the coverage check
+- [x] **R6** cases for the merge line and the ship record
+- [x] **R7** the checker compared README, fast-flow and charles-flow with the code: nothing promised that is not there
+- [x] **R8** the commander gate decides and prints the same; the other files are not in the diff
+
+Not covered by a case of their own: the failing `jq` and `realpath` reads, the reviewed worktree's own log when the main log lacks the receipt, a receipt of this run without a folder, "cannot record", and the marker's removal.
