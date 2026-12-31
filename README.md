@@ -265,9 +265,9 @@ cannot verify itself cannot honestly say it is finished.
 
 ## Ship to merged
 
-After green, the flow commits on a feature branch and only then runs the one review, of that commit
-(`--base`): the review records `HEAD`, so code committed afterwards holds the merge. It then signs off,
-commits the plan, opens the PR and runs `scripts/ship.sh`. It merges when a mechanical gate passes
+The flow commits on a feature branch, runs the one review of that commit (`--base`), then green: the
+review records `HEAD`, so code committed afterwards holds the merge. It then signs off, commits the plan,
+pushes, opens the PR and runs `scripts/ship.sh`. It merges when a mechanical gate passes
 (CI green on the exact head commit, branch clean, review `open: 0` of the code
 being merged, no later review left unfinished, no risky paths, no deploy on merge) and otherwise stops with one `HOLD: <condition>`
 line. Deploys stay your call. Where a workflow deploys and the base branch's

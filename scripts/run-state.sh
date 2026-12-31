@@ -361,15 +361,17 @@ phase)
       exit 2
     fi
   fi
+  seen="" # a review record says how many passed reviews it came after: ship.sh holds once there are more
   if [ "${canonical:-}" = review ]; then
     grep -qE '(^|; )open: [0-9]+[[:space:]]*$' <<<"${proof##*$'\n'}" || { echo "run-state.sh: review proof must end in '<verdict>; open: <n>'" >&2; exit 2; }
     # a chat run has no separate builder by design (ship.sh --chat-built)
     [ "$flow" = chat ] || charles_has_worktree_implement "$DIR" "$(basename "$d")" || { echo "run-state.sh: dispatch the implement lane (cstack:claude-implementer) in a linked worktree before the review phase" >&2; exit 2; }
+    seen="$(charles_review_passes "$DIR" "$(basename "$d")")" || seen=""
   fi
   # insert under ## Phases so phases stay in order and items stay below
   tmp="$(mktemp)"
-  awk -v p="- [$(date -u +%H:%M)Z] ${phase}" -v pr="$proof" '
-    /^## Open items/ && !done { if (pr != "") printf "%s\n  ```\n%s\n  ```\n", p, pr; else print p; print ""; done=1 }
+  awk -v p="- [$(date -u +%H:%M)Z] ${phase}" -v pr="$proof" -v seen="$seen" '
+    /^## Open items/ && !done { if (pr != "") printf "%s\n  ```\n%s\n  ```\n", p, pr; else print p; if (seen != "") print "  reviews-seen: " seen; print ""; done=1 }
     { print }' "$d/RUN.md" > "$tmp" && mv "$tmp" "$d/RUN.md"
   echo "recorded phase: $phase"
   charles_handout

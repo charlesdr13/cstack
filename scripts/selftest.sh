@@ -7245,8 +7245,8 @@ ship_new() { # fresh repo + run + config + gh state
   printf '# plan\n\nmerge: go\n\n## Sign-off\n\n- [x] fixture\n' > "$S/repo/docs/specs/p.md"
   RUNID="$(bash "$RS" init "$S/repo" feature g --spec docs/specs/p.md)"; RUNMD="$S/repo/.charles/runs/$RUNID/RUN.md"
   jq -nc --arg r "$RUNID" --arg d "$S/gone-wt" '{event:"end",lane:"implement",rc:0,flow_run_id:$r,run:"im-1",dir:$d}' >> "$S/repo/.charles/dispatches.jsonl"
-  bash "$RS" phase "$S/repo" --run "$RUNID" review "PASS; open: 0" >/dev/null 2>&1
   jq -nc --arg r "$RUNID" --arg h "$SHIP_H" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-1",head:$h}, {event:"end",lane:"review",rc:0,flow_run_id:$r,run:"rv-1"}' >> "$S/repo/.charles/dispatches.jsonl"
+  bash "$RS" phase "$S/repo" --run "$RUNID" review "PASS; open: 0" >/dev/null 2>&1
   printf 'enabled = true\n# comment\nallow = ["example-org/*"]\n' > "$S/cfg/cstack/automerge.toml"
   jq -n --arg h "$SHIP_H" '{state:"OPEN",isDraft:false,isCrossRepository:false,author:{login:"me"},reviewDecision:"",baseRefName:"main",headRefOid:$h,mergeStateStatus:"CLEAN",mergeCommit:null,
     statusCheckRollup:[{__typename:"CheckRun",status:"COMPLETED",conclusion:"SUCCESS",name:"selftest",workflowName:"ci"},{__typename:"CheckRun",status:"COMPLETED",conclusion:"SKIPPED",name:"opt",workflowName:"ci"},{__typename:"StatusContext",state:"SUCCESS",context:"vercel"}]}' > "$S/pr.json"
@@ -7684,6 +7684,8 @@ nr_later() { # nr_later LABEL ROWS-FILTER: rows added after the passing review h
 nrl=0
 nr_later "a later review still running" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-2"}'
 nr_later "a later review that failed" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-2"}, {event:"end",lane:"review",rc:1,flow_run_id:$r,run:"rv-2"}'
+nr_later "a later review under the id of the passed one, still running" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-1"}'
+nr_later "a later failed end under the id of the passed one" '{event:"end",lane:"review",rc:1,flow_run_id:$r,run:"rv-1"}'
 nr_later "a later review error with no start" '{event:"end",lane:"review",rc:143,flow_run_id:$r,run:"rv-0"}'
 ship_new nv_nl9; jq -nc --arg r "$RUNID" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-0"}' > "$S/d"; cat "$S/repo/.charles/dispatches.jsonl" >> "$S/d"; mv "$S/d" "$S/repo/.charles/dispatches.jsonl"
 jq -nc '{event:"start",lane:"review",flow_run_id:"other",run:"rv-3"}' >> "$S/repo/.charles/dispatches.jsonl"
@@ -7694,6 +7696,22 @@ nr_no "a failing read of the last review" "the last review records no commit"
 ship_new nv_un; nr_commit src/new.txt
 jq -nc --arg r "$RUNID" --arg h "$NRH" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-2",head:$h}, {event:"end",lane:"review",rc:0,flow_run_id:$r,run:"rv-2"}' >> "$S/repo/.charles/dispatches.jsonl"
 nr_no "a later review that nobody recorded" "a review ran that is not recorded: record its result"
+# two totals are not enough: review 1 recorded twice, review 2 passes its lane and nobody records it
+nr_rev() { jq -nc --arg r "$RUNID" --arg h "$1" --arg v "$2" '{event:"start",lane:"review",flow_run_id:$r,run:$v,head:$h}, {event:"end",lane:"review",rc:0,flow_run_id:$r,run:$v}' >> "$S/repo/.charles/dispatches.jsonl"; }
+nr_rec() { bash "$RS" phase "$S/repo" --run "$RUNID" review "$1" >/dev/null 2>&1; }
+ship_new nv_twice; nr_rec "PASS; open: 0"; nr_commit src/new.txt; nr_rev "$NRH" rv-2
+nr_no "an unrecorded review behind a twice-recorded one" "a review ran that is not recorded: review again and record its result"
+nr_rev "$NRH" rv-3; nr_rec "PASS; open: 0"; ship_case "and reviewed again and recorded it merges" "MERGE $NRH" 0
+ship_new nv_normal; nr_commit src/new.txt; nr_rev "$NRH" rv-2; nr_rec "PASS; open: 0"
+ship_case "review, record, review, record merges" "MERGE $NRH" 0
+ship_new nv_late; nr_commit src/new.txt; nr_rev "$SHIP_H" rv-2; nr_rev "$NRH" rv-3; nr_rec "PASS; open: 0"
+nr_no "two passed reviews and one record for them" "a review ran that is not recorded"
+# a record from before the marker, or typed by hand, names no review
+ship_new nv_old; sed -i '/^  reviews-seen: /d' "$RUNMD"; nr_no "a record that does not say what it saw" "a review ran that is not recorded: review again and record its result"
+nr_rev "$SHIP_H" rv-2; nr_rec "PASS; open: 0"; ship_case "a run with such a record merges after one more recorded review" "MERGE $SHIP_H" 0
+# an end row that cannot be read is named, not counted as no review
+ship_new nv_torn_end; sed -i '3s/}//' "$S/repo/.charles/dispatches.jsonl"
+nr_no "a torn end row of the review" "cannot read every line of $S/repo/.charles/dispatches.jsonl: line 3 is broken"
 ship_new nv_other; jq -nc '{event:"end",lane:"review",rc:0,flow_run_id:"other",run:"rv-9"}' >> "$S/repo/.charles/dispatches.jsonl"
 ship_case "another run's unrecorded review does not hold" "MERGE $SHIP_H" 0
 ship_new nv_torn; printf '\n{"event":"start","lane":"review","run":"rv-2"\n' >> "$S/repo/.charles/dispatches.jsonl"
@@ -7706,7 +7724,7 @@ nr_no "a line that is no record" "cannot read every line of $S/repo/.charles/dis
 # only the start row of the run that passed, written before its pass, says what was reviewed
 ship_new nv_id; nr_commit src/new.txt
 jq -nc --arg r "$RUNID" --arg h "$NRH" '{event:"start",lane:"review",flow_run_id:$r,run:"rv-1",head:$h}' >> "$S/repo/.charles/dispatches.jsonl"
-nr_no "a start row after the pass under the same id" "src/new.txt changed after the last review"
+nr_no "a start row after the pass under the same id" "a later review did not finish: review again"
 ship_new nv_id2; nr_commit src/new.txt
 { jq -nc --arg h "$NRH" '{event:"start",lane:"review",flow_run_id:"other",run:"rv-1",head:$h}'; } > "$S/row"
 jq -c --slurpfile x "$S/row" 'if .event == "end" and .lane == "review" then $x[0], . else . end' "$S/repo/.charles/dispatches.jsonl" > "$S/d" && mv "$S/d" "$S/repo/.charles/dispatches.jsonl"
