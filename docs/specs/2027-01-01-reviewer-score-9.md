@@ -20,14 +20,17 @@ Aim: 100% of new reviews have a reviewer name and an outcome for every Critical 
 - A revert after the run was closed shows only when `warcamp-roster.py reviews <repo>` runs again with origin fetched.
 - A line that was changed and then changed back counts as unchanged.
 - Only Claude reviews are kept, as before. Reviews by other engines are not in the file.
-- A fault found by a later round is missed only when it is Critical or Required, and only the latest earlier round that saw every one of its lines as they are now can be blamed. Nobody is blamed for a fault, and it is named under problems, when any earlier round of the run cannot be judged (also when its record was lost), saw only part of the lines and has a finding in that file, or has a finding without a readable place while it saw any of the lines. A round that reported it clears everyone, without a problem line.
+- A fault found by a later round is missed only when it is Critical or Required, and only the latest earlier round that saw every one of its lines as they are now can be blamed. Nobody is blamed for a fault, and it is named under problems, when any earlier round of the run cannot be judged (its record was lost, or another engine did it), saw only part of the lines and has a finding in that file, or has a doubtful finding while it saw any of the lines. A round that reported it clears everyone, without a problem line.
 - A revert counts only for a merge that ship.sh recorded in that run. It is tied to the last review before the first such record. A merge made another way is not counted and not named; a captain cannot merge another way.
 - When the last review before a revert or reopen did not pass or is not on record, nobody is blamed and it is named under problems.
 - At a run close the line that the score step was skipped or ran too long is not shown; a run by hand shows it. The file can be written again at any time.
 - A kept review that ended with an error is not listed: it graded nothing.
 - RUN.md does not hold the place of a reopen, so a reopen is compared by time. A review whose record was lost takes its time from its end event, or from its id when there is none.
 - An outcome line in another form than `finding <n>: proven` or `finding <n>: wrong` leaves the finding unknown. It is named under problems when it holds the word finding, a number and proven or wrong.
-- A line is readable only as a whole number or `a-b` with a not above b. A file is readable only when it is exactly one that round saw. So a finding with a short file name, several lines or no line leaves doubt. That makes some real misses count for nobody; that is meant.
+- A finding is doubtful when its file is not exactly one that round saw, or when it is in the same file without a readable line. A line is readable only as a whole number or `a-b` with a not above b. A finding in another file that round saw is about something else, with or without a line. Doubt makes some real misses count for nobody; that is meant.
+- A file renamed between two rounds counts as not seen: nobody is blamed and it is not named.
+- A review recorded again after a reopen can be tied to that reopen.
+- A rare case that is not listed here and blames the wrong review is fixed in a later piece: nothing reads the blame yet.
 - A run with no kept review at all is not in the file.
 - The same fault proven by two later rounds with different start lines can count twice.
 - Nothing reads the file yet to choose, rank or judge anyone. That is the next job.

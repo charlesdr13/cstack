@@ -919,13 +919,13 @@ def seen_cmd(_args):
 
 
 def kept_seen(value):
-    """The end event's `seen` with every entry of the wrong shape left out."""
-    if not isinstance(value, dict):
-        return {}
-    return {name: v for name, v in value.items()
-            if isinstance(v, list) and len(v) == 2 and isinstance(v[0], str) and re.fullmatch(r"[0-9a-f]{4,64}", v[0])
-            and isinstance(v[1], list)
-            and all(isinstance(x, list) and len(x) == 2 and all(type(n) is int for n in x) for x in v[1])}
+    """The end event's `seen`, or {} when any entry has the wrong shape: that round cannot be judged."""
+    good = isinstance(value, dict) and all(
+        isinstance(v, list) and len(v) == 2 and isinstance(v[0], str) and re.fullmatch(r"[0-9a-f]{4,64}", v[0])
+        and isinstance(v[1], list)
+        and all(isinstance(x, list) and len(x) == 2 and all(type(n) is int for n in x) for x in v[1])
+        for v in value.values())
+    return value if good else {}
 
 
 def log_of(repo, name, problems):
@@ -977,7 +977,7 @@ def review_phases(md):
     return phases, ships
 
 
-def place_of(finding, seen, roots=()):
+def place_of(finding, seen, roots):
     """(path as the diffs name it, first line, last line); the lines None when the finding names none."""
     name = text(finding, "file")
     suffix = re.search(r":(\d+)(?:-(\d+))?(?::\d+)*$", name)
@@ -1022,12 +1022,10 @@ def later_misses(repo, rounds, problems):
             if f["outcome"] != "proven" or f["severity"] not in SERIOUS or not at:
                 continue
             what = "%s finding %d" % (later["review"], f["n"])
-            name, first, last = place_of(f, later["seen"], later.get("roots", ()))
+            name, first, last = place_of(f, later["seen"], later["roots"])
             blob = later["seen"].get(name, [None])[0]
-            if blob is None and later["commit"]:
-                blob = (git(repo, "rev-parse", "--verify", "-q", "%s:%s" % (later["commit"], name)) or "").strip()
             if first is None or not blob:
-                problems.append("%s: no readable file or line, so nobody is blamed" % what)
+                problems.append("%s: no line in a known file, so nobody is blamed" % what)
                 continue
             passed = None
             for early in rounds[:at]:
@@ -1039,8 +1037,8 @@ def later_misses(repo, rounds, problems):
                     continue  # saw none of it: neither to blame nor to clear anyone
                 else:
                     whole = len(lines) == last - first + 1
-                    said = [place_of(g, early["seen"], early.get("roots", ())) for g in early["findings"]]
-                    unplaced = any(other not in early["seen"] or start is None for other, start, _ in said)
+                    said = [place_of(g, early["seen"], early["roots"]) for g in early["findings"]]
+                    unplaced = any(other not in early["seen"] or other == name and start is None for other, start, _ in said)
                     mine = [(start, end) for other, start, end in said if other == name]
                     if whole and any(start is not None and any(start <= n <= end for n in lines) for start, end in mine):
                         passed = None  # reported
@@ -1062,7 +1060,7 @@ def score(repo):
     """Every finished review of the run root `repo`, its findings' outcomes and the faults it passed."""
     problems, reviews, ends = [], {}, {}
     for r in log_of(repo, "dispatches.jsonl", problems):
-        if text(r, "event") == "end" and text(r, "lane") == "review":
+        if text(r, "event") == "end" and text(r, "lane") == "review" and r.get("rc") == 0:
             ends.setdefault(text(r, "run"), r)
     for r in log_of(repo, "records.jsonl", problems):
         run = text(r, "run")
@@ -1075,23 +1073,24 @@ def score(repo):
         reviews[run] = {
             "review": run, "flow_run_id": text(r, "flow_run_id") or None, "round": r.get("round"),
             "reviewer": text(r, "reviewer") or None,
-            "commit": text(r, "commit"), "ts": text(r, "ts"), "unread": unread,
+            "ts": text(r, "ts"), "unread": unread,
             "seen": kept_seen(end.get("seen")), "missed": [], "roots": [text(end, "dir"), repo],
             "findings": [] if unread else [
                 {"n": n, "severity": f.get("severity"), "title": f.get("title"), "file": f.get("file"),
                  "line": f.get("line"), "outcome": "unknown"} for n, f in enumerate(findings, 1)]}
 
-    # only reviews of this version on have `seen`: older ones never had a record to lose
-    for run, end in ends.items():
-        if "seen" in end and end.get("rc") == 0 and run not in reviews:
-            problems.append("review %s: no record of it was kept, so it is not scored" % run)
-            reviews[run] = {"review": run, "flow_run_id": text(end, "flow_run_id") or None, "round": None,
-                            "ts": text(end, "ts"), "unread": True, "seen": {}, "findings": [], "missed": []}
-
     flows = {}
     for review in reviews.values():
         if review["flow_run_id"]:
             flows.setdefault(review["flow_run_id"], []).append(review)
+    # a review that ended with no record (another engine's, or a lost one) is a round nobody can judge
+    for run, end in ends.items():
+        if run not in reviews:
+            if "seen" in end:  # only reviews of this version on have it: older ones never had a record to lose
+                problems.append("review %s: no record of it was kept, so it is not scored" % run)
+            flows.get(text(end, "flow_run_id"), []).append(
+                {"review": run, "round": None, "ts": text(end, "ts"), "unread": True, "seen": {}, "findings": [],
+                 "missed": [], "roots": []})
     landed, reverted = merges(repo)
     for flow, rounds in sorted(flows.items()):
         rounds.sort(key=lambda v: (v["ts"], v["round"] if type(v["round"]) is int else 0))

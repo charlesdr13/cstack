@@ -3957,6 +3957,14 @@ cp "$SR/.charles/records.jsonl" "$SC/whole"; cp "$SR/.charles/dispatches.jsonl" 
 jq -c --arg a "$sc_a" 'select(.run == $a and .event == "end") | .run = "lost" | .ts = "2000-01-01T00:00:00Z"' "$SC/whole.d" >> "$SR/.charles/dispatches.jsonl"
 sc_score; sc_q '[.reviews[].missed[]] == [] and ([.problems[] | select(test("lost cannot be judged"))] | length) > 0'
 sc_t "an earlier round whose record was lost stops the blame" $?
+sc_other() { # sc_other RC : another engine's review between nothing and the rest, with no record and no seen
+  cp "$SC/whole.d" "$SR/.charles/dispatches.jsonl"
+  jq -c --arg a "$sc_a" --argjson rc "$1" 'select(.run == $a and .event == "end") | del(.seen) | .run = "other" | .engine = "codex" | .rc = $rc | .ts = "2000-01-01T00:00:00Z"' "$SC/whole.d" >> "$SR/.charles/dispatches.jsonl"
+  sc_score
+}
+sc_other 0; sc_q '[.reviews[].missed[]] == [] and ([.problems[] | select(test("other cannot be judged"))] | length) > 0 and ([.problems[] | select(test("no record of it"))] == [])'
+sc_t "an earlier review with no record and nothing kept of what it saw stops the blame" $?
+sc_other 1; sc_q '([.reviews[].missed[]] | length) == 1 and .problems == []'; sc_t "a review that failed is not a round" $?
 cp "$SC/whole" "$SR/.charles/records.jsonl"; cp "$SC/whole.d" "$SR/.charles/dispatches.jsonl"; sc_score
 jq -e --arg a "$sc_a" -s 'map(select(.event == "end" and .run == $a)) | .[0] | (has("reviewer") | not) and (.seen | length) == 1' "$SR/.charles/dispatches.jsonl" >/dev/null \
   && [ "$(jq -r --arg a "$sc_a" 'select(.run == $a) | .reviewer' "$SR/.charles/records.jsonl")" = "plain reviewer" ]
@@ -4013,23 +4021,23 @@ python3 -I - "$REPO_ROOT/scripts/warcamp-roster.py" "$SR" <<'PY'
 import itertools, runpy, subprocess, sys
 m = runpy.run_path(sys.argv[1])
 seen = {"a:b c.py": ["abcd", [[1, 9]]]}
-assert m["place_of"]({"file": "a:b c.py", "line": 3}, seen) == ("a:b c.py", 3, 3)
-assert m["place_of"]({"file": "b/a:b c.py:4-6", "line": None}, seen) == ("a:b c.py", 4, 6)
-assert m["place_of"]({"file": "a:b c.py:3-8", "line": 3}, seen) == ("a:b c.py", 3, 8)
-assert m["place_of"]({"file": "a:b c.py:3:5", "line": None}, seen) == ("a:b c.py", 3, 3)
-assert m["place_of"]({"file": "new", "line": "7-9"}, seen) == ("new", 7, 9)
+assert m["place_of"]({"file": "a:b c.py", "line": 3}, seen, []) == ("a:b c.py", 3, 3)
+assert m["place_of"]({"file": "b/a:b c.py:4-6", "line": None}, seen, []) == ("a:b c.py", 4, 6)
+assert m["place_of"]({"file": "a:b c.py:3-8", "line": 3}, seen, []) == ("a:b c.py", 3, 8)
+assert m["place_of"]({"file": "a:b c.py:3:5", "line": None}, seen, []) == ("a:b c.py", 3, 3)
+assert m["place_of"]({"file": "new", "line": "7-9"}, seen, []) == ("new", 7, 9)
 assert m["place_of"]({"file": "/w t/a:b c.py", "line": 3}, seen, ["/other", "/w t"]) == ("a:b c.py", 3, 3)
 repo = sys.argv[2]
 blob = subprocess.check_output(["git", "-C", repo, "hash-object", "-w", "--stdin"], input=b"x\n" * 9).decode().strip()
 # C. later round: B proves line 5 of hooks/x.sh. Each row: what earlier rounds said as (file, line), who is blamed, problem lines.
 X, Y = "hooks/x.sh", "y.sh"
 def review(name, *findings, seen=(X, Y)):
-    return {"review": name, "commit": "", "unread": False, "seen": {f: [blob, [[1, 9]]] for f in seen}, "roots": ["/w t"],
+    return {"review": name, "unread": False, "seen": {f: [blob, [[1, 9]]] for f in seen}, "roots": ["/w t"],
             "findings": [{"n": 1, "severity": "Required", "title": "same", "file": f, "line": l, "outcome": "proven"} for f, l in findings]}
 rows = [
     ("nothing said", [()], ["A"], 0),
     ("another file it saw, same line and title", [((Y, 5),)], ["A"], 0),
-    ("another file it saw, no line", [((Y, None),)], [], 1),
+    ("another file it saw, no line", [((Y, None),)], ["A"], 0),
     ("this file, other lines", [((X, "7-9"),)], ["A"], 0),
     ("this file by ./ and the root", [(("./" + X, 7), ("/w t/" + X, 8), ("b/" + X + ":9", None))], ["A"], 0),
     ("this file, the line", [((X, 5),)], [], 0),
@@ -4060,7 +4068,7 @@ for name, later, blamed in (("unchanged", review("B", (X, "6-8")), ["A"]), ("one
         later["seen"][X] = [new if name == "one line changed" else blob, [[1, 12]]]
     assert [run for run, _ in m["later_misses"](repo, [review("A"), later], [])] == blamed, name
 for line in ("8-3", "5, 9", "3\u20138", "5 ", 0, -1, 5.0, True):
-    assert m["place_of"]({"file": "n:4", "line": line}, {}) == ("n", None, None), line
+    assert m["place_of"]({"file": "n:4", "line": line}, {}, []) == ("n", None, None), line
 # a round that cannot be judged, or that saw part of the lines and may have reported, stops the blame
 def seen_to(name, last, *said):
     return dict(review(name, *said), seen={X: [blob, [[1, last]]], Y: [blob, [[1, 9]]]})
@@ -4080,26 +4088,42 @@ for said, shown in (((Y, 1), 7), ((X, 5), 2)):  # part seen, another file; none 
     assert [run for run, _ in m["later_misses"](repo, [review("A"), middle, review("B", (X, "3-8"))], [])] == ["A"], said
 # every pair of earlier rounds against one later fault, checked only for what must hold whoever is blamed
 twelve = subprocess.check_output(["git", "-C", repo, "hash-object", "-w", "--stdin"], input=b"x\n" * 12).decode().strip()
-saws = {"unreadable": [[1, 12]], "none": [[10, 12]], "part": [[1, 5]], "all": [[1, 12]]}
-says = {"nothing": [], "overlap": [(X, 5)], "elsewhere": [(X, 11)], "no line": [(X, None)], "5, 9": [(X, "5, 9")], "other file": [(Y, 5)]}
-def made(name, saw, say, outcome="unknown"):
+saws = {"no record and no seen": None, "unreadable": [[1, 12]], "none": [[10, 12]], "part": [[1, 5]], "all": [[1, 12]]}
+says = {"nothing": [], "overlap": [(X, 5)], "elsewhere": [(X, 11)], "no line": [(X, None)], "5, 9": [(X, "5, 9")], "other file": [(Y, 5)],
+        "other file, no line": [(Y, None)]}
+def made(name, saw, say):
     v = review(name, *says[say])
     v.update(unread=saw == "unreadable", seen={X: [twelve, saws[saw]], Y: [twelve, [[1, 12]]]})
+    if saws[saw] is None:
+        v.update(unread=True, seen={}, findings=[])
     for g in v["findings"]:
-        g["outcome"] = outcome
+        g["outcome"] = "unknown"
     return v
+def stops(saw, say):
+    if saw in ("no record and no seen", "unreadable") or saw == "part" and say in ("overlap", "elsewhere", "no line", "5, 9"):
+        return "doubt"
+    if saw == "all" and say in ("overlap", "no line", "5, 9"):
+        return "reported" if say == "overlap" else "doubt"
 states, blames = list(itertools.product(saws, says)), 0
 for first, second, line in itertools.product(states, states, ("3-8", None, "5, 9")):
     later = review("B", (X, line), seen=())
-    later["seen"] = {X: [twelve, [[1, 12]]]}
-    for run, _ in m["later_misses"](repo, [made("A", *first), made("A2", *second), later], []):
-        blames += 1
-        assert line == "3-8" and dict(A=first, A2=second)[run][0] == "all", (first, second, line, run)
-        for saw, say in (first, second):
-            assert saw != "unreadable" and not (saw in ("part", "all") and say in ("overlap", "no line", "5, 9")), (first, second, run)
+    later["seen"], problems = {X: [twelve, [[1, 12]]]}, []
+    got = [run for run, _ in m["later_misses"](repo, [made("A", *first), made("A2", *second), later], problems)]
+    case, stop = (first, second, line, got, problems), next(filter(None, (stops(*first), stops(*second))), None)
+    if line != "3-8" or stop:
+        assert got == [], case
+        assert problems or (line == "3-8" and stop == "reported"), case
+    else:  # the latest round that saw every line, and no other
+        assert got == (["A2"] if second[0] == "all" else ["A"] if first[0] == "all" else []), case
+    blames += len(got)
 assert blames
 assert m["seen_of"]('diff --git a/x b/x\nindex 11..2222 100644\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n a\n+++ b/fake\n') == {"x": ["2222", [[1, 2]]]}
 assert m["kept_seen"]({"x": ["--output=f", []], "y": ["abcd", [[1]]], "z": 1}) == {}
+good = ["abcd", [[1, 2]]]
+assert m["kept_seen"]({"a": good}) == {"a": good} and m["kept_seen"]({"a": good, "b": 1}) == {}
+later = review("B", ("docs/" + X, 5))  # a name the later round was not shown is not looked up anywhere
+problems = []
+assert m["later_misses"](repo, [review("A"), later], problems) == [] and "no line in a known file" in problems[0]
 PY
 sc_t "later round: the table; paths with a colon or a space, a diff line that looks like a header, a wrong-shaped entry" $?
 # small runs made by hand, for the tables below: one run `f`, one merge `feat (#7)` that was reverted
