@@ -153,7 +153,8 @@ def decide(repo, project, key, piece, facts, trees, why, seen):
         card = cards.load(project, key)
         if card is None:
             return dict(entry, **unknown("there is no card"))
-        entry.update(stage=text(card, "stage"), commit=text(card, "commit"), run=text(card, "run"))
+        # next's own line goes with every entry, whole: `lines` are cut
+        entry.update(stage=text(card, "stage"), commit=text(card, "commit"), run=text(card, "run"), command=text(card, "next"))
         fact = piece["start"] and facts.get(branch)
         # judged only when the card says what `next` found in this pass
         if not done(entry["stage"]) and card.get("source") == "next" and not fact:
@@ -193,8 +194,7 @@ def decide(repo, project, key, piece, facts, trees, why, seen):
                 else [found.get("filled") or found["command"]]
             found = ask("this piece is about %s: what do you decide?" % ", ".join(touched),
                         [*filter(None, would), *["deleted: " + name for name in deleted], *found.get("lines", [])])
-        # next's own line goes with every entry, whole: `lines` are cut
-        return dict(entry, **dict({"command": text(now, "next")}, **found))
+        return dict(entry, **found)
     except Exception as e:  # one bad card must not cost the others their line, and is never guessed
         return dict(entry, **unknown(str(e) if isinstance(e, cards.Damaged) else "%s: %s" % (type(e).__name__, e)))
 
@@ -283,7 +283,7 @@ def parsed(line):
 def main():
     os.environ["GIT_OPTIONAL_LOCKS"] = "0"  # `git status` must not rewrite the index
     sys.stdout.reconfigure(errors="replace")
-    top = argparse.ArgumentParser(prog="shipyard mover")
+    top = argparse.ArgumentParser(prog="warcamp-mover.py")
     sub = top.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("log")
     p.add_argument("repo")

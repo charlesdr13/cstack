@@ -11927,7 +11927,7 @@ cd_new mv-merged; wn_pr MERGED "$(wc_head)"; mv_ask "merged, run open" "by hand 
 printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; mv_step "done: nothing to do" none "this piece is done"
 cd_new mv-stopped; wn_start 2026-01-01T00:09:00Z; mv_ask "a stopped sailor" "soldier stopped"
 cd_new mv-nothing; sl_git -C "$W/wt" reset -q --hard origin/main; sed -i '/"lane":"review"/d' "$W/proj/.charles/dispatches.jsonl"; mv_ask "no commits" "no commits beyond"
-cd_new mv-gh; : > "$W/gh-fail"; mv_is "what next cannot read is not judged" '.kind == "captain" and (.judged | not)'
+cd_new mv-gh; : > "$W/gh-fail"; mv_is "what next cannot read is not judged" '.kind == "captain" and (.judged | not) and (.command // "") != ""'
 rm "$W/gh-fail"
 
 cd_new mv-long; sed -i 's/open: 0/open: 1/' "$W/proj/.charles/runs/r1/RUN.md"; wc_add end implement im2 r1 '{soldier:"rex",rc:0}'

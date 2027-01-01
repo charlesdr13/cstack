@@ -810,7 +810,7 @@ After the cards, `next` writes down in `~/.local/state/warcamp/<project>/mover.j
 none of it: a step that needs no judgment with its command, or a decision for the captain with the question and
 the lines to answer it (card id, stage, commit, time; one line per new state). A piece about money, sign-in, stored
 data, deleting, messages to people or access (judged by its words and changed file names, not the diff's lines), and
-a dispute between sailor and reviewer, is always the captain's. What it cannot judge is the captain's and counted
+a dispute between sailor and reviewer, is always the captain's. What it cannot judge is the captain's and marked
 apart. The merge is always the captain's: the script never writes `--commander` or `--approved`.
 The log only collects for now. A step keeps `next`'s line in `command`; what to run instead of it is in `filled`.
 
