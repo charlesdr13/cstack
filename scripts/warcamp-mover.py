@@ -2,7 +2,7 @@
 """warcamp-mover.py log <repo dir> --facts DIR | compare [<repo dir>] (run as `shipyard mover compare [<dir>]`)
 
 For each card it writes down, without doing it, the next step that needs no judgment, or the decision that is the
-captain's, in ~/.warcamp/<project>/mover.jsonl. The stage and the step are `shipyard next`'s own: its facts and
+captain's, in ~/.local/state/warcamp/<project>/mover.jsonl (card.state_dir). The stage and the step are `shipyard next`'s own: its facts and
 the card made of them. `log` runs at the end of `next`; `compare` says what was really done after each line.
 """
 import argparse
@@ -75,8 +75,9 @@ def done(stage):
 def judge(card, folder):
     """The step or the decision for a card `next` has just confirmed."""
     found = by_stage(card, folder)
+    template = found.pop("template", None) or found.get("filled") or found.get("command")  # before the piece's own words
     # one check for every stage: what still has a <blank> to fill is not a step
-    if found["kind"] == "step" and found["act"] != "none" and PLACEHOLDER.search(found.get("filled") or found["command"]):
+    if found["kind"] == "step" and found["act"] != "none" and PLACEHOLDER.search(template):
         return ask("the command has a blank only you can fill: what goes in it?", [found["command"]])
     return found
 
@@ -125,8 +126,9 @@ def by_stage(card, folder):
     if stage.startswith("reviewed and not pushed") and said.startswith("shipyard push ") and " --title " in said:
         goal = roster.printable(str(card.get("goal") or ""), 2000)
         body = " ".join(shlex.quote(v) for v in [goal, *("- " + str(m) for m in card.get("must") or [])])
-        return step(said, "push", 'f=$(mktemp) && printf \'%%s\\n\' %s > "$f" && %s --title %s --body-file "$f"'
-                    % (body, said.split(" --title ", 1)[0], shlex.quote(goal[:70])))
+        push = said.split(" --title ", 1)[0]
+        return dict(step(said, "push", 'f=$(mktemp) && printf \'%%s\\n\' %s > "$f" && %s --title %s --body-file "$f"'
+                         % (body, push, shlex.quote(goal[:70]))), template=push)
     if re.fullmatch(r"pull request #\d+ open, checks (running|passed)", stage) and "/ship.sh " in said:
         # the merge carries the captain's own word (--commander): the script never writes it
         return ask("is a revert enough to undo this?", [said])
@@ -146,7 +148,9 @@ def by_stage(card, folder):
 def decide(repo, project, key, piece, facts, trees, why, seen):
     """One log entry, without its time."""
     branch = text(piece["start"] or {}, "branch")
-    entry = {"id": key, "stage": "", "commit": "", "branch": branch, "dir": trees.get(branch, ""), "run": ""}
+    tip = roster.git(repo, "rev-parse", "--verify", "-q", "refs/heads/" + branch) if branch else None
+    entry = {"id": key, "stage": "", "commit": "", "head": (tip or "").strip(), "branch": branch,
+             "dir": trees.get(branch, ""), "run": ""}
     try:
         card = cards.load(project, key)
         if card is None:
@@ -207,7 +211,7 @@ def cut(lines, key):
 
 
 def log_path(project):
-    return os.path.join(roster.HOME, project, "mover.jsonl")
+    return os.path.join(cards.state_dir(project), "mover.jsonl")
 
 
 @contextlib.contextmanager
@@ -249,7 +253,8 @@ def log(repo, project, facts):
         if entry["kind"] == "captain":
             entry["lines"] = cut(entry["lines"], key)
         entries.append(entry)
-    folder = os.path.join(roster.HOME, project)
+    folder = cards.state_dir(project)
+    os.makedirs(folder, exist_ok=True)
     with locked(folder):
         for name in os.listdir(folder):  # only a killed writer leaves one: they are made under this lock
             if name.startswith(".tmp-mover-"):
@@ -285,44 +290,52 @@ def seconds(stamp):
 
 
 def events(repo, project, line, seen):
-    """(time, action) of everything on record that was done to this piece."""
+    """(time, action, while a reviewer or sailor ran) of everything on record that was done to this piece."""
     dispatches, queue, landed, pushed, ref = seen
     branch, folder, run = text(line, "branch"), text(line, "dir"), text(line, "run")
 
     def mine(r):
         return (branch and r.get("branch") == branch) or (folder and r.get("dir") == folder)
 
-    ends = {r.get("run"): seconds(r.get("ts")) for r in dispatches
-            if r.get("event") == "end" and r.get("lane") == "implement"}
-    turns = []  # the sailor's own time: what is committed in it is not the captain's
+    ends = {(r.get("lane"), r.get("run")): seconds(r.get("ts")) for r in dispatches if r.get("event") == "end"}
+    turns, running, found = [], [], []  # turns: the sailor's own time, what is committed in it is not the captain's
     for r in dispatches:
-        act, when = None, seconds(r.get("ts"))
-        if r.get("event") == "start" and r.get("lane") == "review" and mine(r):
-            act = "review"
-        elif r.get("event") == "start" and r.get("lane") == "implement" and r.get("soldier") and mine(r):
-            # a first turn starts by the hand-out; a later one because the captain sent something
-            act = "send" if turns else None
+        act, when, lane = None, seconds(r.get("ts")), r.get("lane")
+        if r.get("event") == "start" and lane in ("review", "implement") and mine(r):
+            if lane == "review":
+                act = "review"
+            elif r.get("soldier"):
+                # a first turn starts by the hand-out; a later one because the captain sent something
+                act = "send" if turns else None
+            else:
+                continue
             if when is not None:
-                turns.append((when, ends.get(r.get("run")) or float("inf")))
+                end = ends.get((lane, r.get("run")))
+                # with no end it counts as running for 2 hours, as `next` reads it
+                running.append((when, end or when + 7200))
+                if lane == "implement":
+                    turns.append((when, end or float("inf")))
         elif r.get("event") == "warcamp" and r.get("action") in ("pushed", "refused") and mine(r):
             act = "push"
         if act:
-            yield when, act
+            found.append((when, act))
     for r in queue:  # a start is not read: the hand-out also makes them by itself
         if r.get("id") == line["id"] and r.get("event") == "drop":
-            yield seconds(r.get("at")), "drop"
+            found.append((seconds(r.get("at")), "drop"))
     if re.fullmatch(r"[A-Za-z0-9][\w.-]*", run):
         closed = re.search(r"^closed: (\S+)$", roster.maybe(os.path.join(repo, ".charles", "runs", run, "RUN.md")), re.M)
         if closed:
-            yield seconds(closed.group(1)), "close"
+            found.append((seconds(closed.group(1)), "close"))
     if branch:
-        seen_by_line = ["^" + line["commit"]] if re.fullmatch(r"[0-9a-f]{40,64}", text(line, "commit")) else []
+        # what the branch held when the line was written was not done after it, whatever the clock says
+        seen_by_line = ["^" + line["head"]] if re.fullmatch(r"[0-9a-f]{40,64}", text(line, "head")) else []
         out = roster.git(repo, "log", "--format=%ct", "refs/heads/" + branch, "^" + ref, *seen_by_line, "--")
         for when in map(int, (out or "").split()):
             if not any(a <= when < b for a, b in turns):
-                yield when, "commit"
-        for _, when in landed.get(pushed.get(branch), []):
-            yield when, "ship"
+                found.append((when, "commit"))
+        found += [(when, "ship") for _, when in landed.get(pushed.get(branch), [])]
+    # strictly after a start: starting the reviewer or sailor is not acting while it runs
+    return [(when, act, when is not None and any(a < when < b for a, b in running)) for when, act in found]
 
 
 def verdict(line, later, done):
@@ -330,10 +343,9 @@ def verdict(line, later, done):
     begin, end = seconds(line.get("time")), seconds(later.get("time")) if later else None
     act = line.get("act")
     skip = {"commit"} if act == "review" else set()
-    # the turn `next` saw running, started in the line's own second, was not sent after it
-    running = (begin, "send") if line.get("stage") == "soldier working" else None
-    window = sorted((t, a) for t, a in done if t is not None and begin is not None and t >= begin
-                    and (end is None or t <= end) and a not in skip and (t, a) != running)
+    # nothing records a wait: only what was done before the reviewer or sailor had finished speaks against it
+    window = sorted((t, a) for t, a, during in done if t is not None and begin is not None and t >= begin
+                    and (end is None or t <= end) and a not in skip and (during or act != "wait"))
     did = window[0][1] if window else "no record"
     if line.get("kind") != "step":
         return did, "captain" if line.get("judged") else "cannot judge"

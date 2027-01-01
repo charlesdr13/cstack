@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """warcamp-card.py show <repo dir> <id> (run as `shipyard card <id> [<dir>]`) | refresh <repo dir> [--facts DIR] [--next]
 
-One card per queued piece, ~/.warcamp/<project>/.cards/<id>.json: all a captain with no memory needs to take the
-next step. It is rebuilt from the queue, the run's RUN.md and review records, and what `shipyard next` worked
+One card per queued piece, ~/.local/state/warcamp/<project>/.cards/<id>.json (state_dir): all a captain with no memory
+needs to take the next step. It is rebuilt from the queue, the run's RUN.md and review records, and what `shipyard next` worked
 out (--facts); nothing on it is typed a second time.
 """
 import argparse
@@ -39,8 +39,16 @@ def project_of(repo):
     return main, project if path and os.path.realpath(path) == os.path.realpath(main) else None
 
 
+def state_dir(project):
+    """This machine's folder for what describes its own worktrees: cards, the mover's log. ~/.warcamp is synced
+    between machines; a run with its own WARCAMP_HOME keeps them in that home."""
+    own = os.path.realpath(roster.HOME) != os.path.realpath(os.path.expanduser("~/.warcamp"))
+    base = os.path.join(roster.HOME, ".state") if own else os.path.expanduser("~/.local/state/warcamp")
+    return os.path.join(base, project)
+
+
 def card_path(project, key):
-    return os.path.join(roster.HOME, project, ".cards", key + ".json")
+    return os.path.join(state_dir(project), ".cards", key + ".json")
 
 
 def load(project, key):
@@ -55,6 +63,18 @@ def load(project, key):
     except (OSError, ValueError, RecursionError):
         raise Damaged("cannot read card %s: %s is damaged; left as it is" % (key, path))
     return card
+
+
+def left_behind(project, key):
+    """The card 3.39.0 wrote in the synced folder, only to build the first one here; never written. One that
+    cannot be used counts as none."""
+    try:
+        card = json.loads(roster.read(os.path.join(roster.HOME, project, ".cards", key + ".json")))
+    except (OSError, ValueError, RecursionError):
+        return None
+    good = isinstance(card, dict) and card.get("id") == key \
+        and all(isinstance(card.get(k, ""), str) for k in ("branch", "stage", "next", "commit", "run", "source", "updated"))
+    return card if good else None
 
 
 def read_facts(folder):
@@ -226,22 +246,23 @@ def refresh(repo, project, facts, only=None):
     cards, damaged, failed = {}, [], []
     os.makedirs(os.path.dirname(card_path(project, "x")), exist_ok=True)
     # one writer at a time, so a pass that read an older card cannot write it over a newer one
-    with hand.locked(os.path.join(project, ".cards", ".lock")):
+    with hand.locked(os.path.join(state_dir(project), ".cards", ".lock")):  # absolute, so not under HOME
         # read under the lock, so a writer that waited does not write what it saw before the wait
         seen, why = look(repo, project)
         for key, p in hand.pieces(project).items():
             if only not in (None, key):
                 continue
             try:
-                old = load(project, key)
+                mine = load(project, key)
+                old = mine or left_behind(project, key)
                 fact = p["start"] and facts.get(text(p["start"], "branch"))
                 # a `next` that waited for the lock holds older news than the card
-                if fact and old and str(old.get("updated")) > fact["at"]:
-                    cards[key] = old
+                if fact and mine and str(mine.get("updated")) > fact["at"]:
+                    cards[key] = mine
                     continue
                 card, fact = current(repo, p, fact, old, why.get(key), seen)
                 cards[key] = card
-                same = {k: v for k, v in (old or {}).items() if k != "updated"} \
+                same = {k: v for k, v in (mine or {}).items() if k != "updated"} \
                     == {k: v for k, v in card.items() if k != "updated"}
                 if fact or not same:  # what next has confirmed is as of when it read it
                     card = dict(card, updated=fact["at"] if fact else card.get("updated") or hand.now())
@@ -294,7 +315,11 @@ def main():
     p.add_argument("repo")
     p.add_argument("--facts")
     p.add_argument("--next", action="store_true")
+    sub.add_parser("dir").add_argument("project")  # state_dir, for shell
     args = top.parse_args()
+    if args.cmd == "dir":
+        print(state_dir(args.project))
+        return 0
     # a refresh rides on another command's output: what goes wrong with it is said beside that, not in it
     out = sys.stderr if args.cmd == "refresh" else sys.stdout
     try:
