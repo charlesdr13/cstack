@@ -797,11 +797,22 @@ reached and what stopped it; reviewers grade the requirements only. `next` names
 `WARCAMP_CARDS=on` (or `1`; off by default) `queue` refuses such a piece. `order` (optional) holds the words that
 ordered the piece.
 
-Each piece has one card, `~/.warcamp/<project>/.cards/<id>.json`: goal, order, files, proof commands, stage and
+Each piece has one card, `~/.local/state/warcamp/<project>/.cards/<id>.json`: goal, order, files, proof commands, stage and
 its commit, open review findings, decisions (the run's items and recorded review lines), who holds it and the next
 step. `queue`, `handout` and `next` rewrite it from the list, the run and what `next` works out, switch on or off;
 `shipyard card <id>` prints it as of the time on its first line. A card that cannot be read is reported and left as
 it is (delete it to have it rebuilt).
+Cards and the log below describe one machine's worktrees, so they stay out of `~/.warcamp`, which people sync (with
+your own `WARCAMP_HOME` they are in its `.state/`). A card 3.39.0 left there is read once, to build the first one
+here, and never written.
+
+After the cards, `next` writes down in `~/.local/state/warcamp/<project>/mover.jsonl` what it would do for each one, and does
+none of it: a step that needs no judgment with its command, or a decision for the captain with the question and
+the lines to answer it (card id, stage, commit, time; one line per new state). A piece about money, sign-in, stored
+data, deleting, messages to people or access (judged by its words and changed file names, not the diff's lines), and
+a dispute between sailor and reviewer, is always the captain's. What it cannot judge is the captain's and marked
+apart. The merge is always the captain's: the script never writes `--commander` or `--approved`.
+The log only collects for now. A step keeps `next`'s line in `command`; what to run instead of it is in `filled`.
 
 A recruit is a lasting soldier with a person's name (folder `abel-tasman`, account `soldier-abel-tasman`;
 `deckhand-<n>` when the names run out). When it returns, the piece's files are added to its `## Yours` (at

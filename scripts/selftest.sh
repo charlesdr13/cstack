@@ -11641,6 +11641,7 @@ sy_done "sync: out still works after gc --prune=now; bad usage exits 2"
 
 # --- [cards: queue shipyard-next] one card per piece, the target block, WARCAMP_CARDS (cd_): made-up names, no network ---------
 cd_card() { ho_w card "$@"; }
+cd_dir() { echo "$1/.state/proj"; }  # a home's machine folder, by the rule and not by the code
 cd_block='{"aim":"200 files/s","must":["a"],"settle_for":"50 files/s","target":"500 files/s, 20 today","must_not_break":"order é \"q\"","proof":"count the files","floor":"one disk read"}'
 cd_five="settle_for, target, must_not_break, proof, floor"
 
@@ -11681,27 +11682,27 @@ ho_out="$(cd_card two "$ho_p")"; ho_has "cards: a piece waiting for another has 
 ho_new; ho_add "$(ho_piece one app/one | jq -c '. + {order:"make it\nfast \u001b[31m"}')"
 ho_out="$(cd_card one "$ho_p")"; ho_has "card: goal, order, files, proof commands, sailor and next step" "piece proj/one  (as of 2" "goal: do one" "ordered with: make it fast  [31m" "files: app/one" $'proof commands:\n  - true' "sailor: ann" "stage: started, no result yet" "next: wait for ann: call t3_thread_wait on its thread" "open findings: none"
 [[ "$ho_out" != *$'\e'* ]]; ho_t "card: no escape reaches the terminal" $?
-[ "$(jq -r .id "$ho_wh/proj/.cards/one.json")" = one ]; ho_t "card: queueing writes it to disk" $?
+[ "$(jq -r .id "$(cd_dir "$ho_wh")/.cards/one.json")" = one ]; ho_t "card: queueing writes it to disk" $?
 ho_out="$(ho_w queue "$ho_p" --drop one)"; ho_wait; ho_out="$(cd_card one "$ho_p")"; ho_has "card: a dropped piece says so" "stage: dropped" "holds it: nobody"
-rm -r "$ho_wh/proj/.cards"; ho_out="$(cd_card one "$ho_p")"; ho_has "card: one queued before cards is made when asked for" "stage: dropped"
+rm -r "$(cd_dir "$ho_wh")/.cards"; ho_out="$(cd_card one "$ho_p")"; ho_has "card: one queued before cards is made when asked for" "stage: dropped"
 ho_out="$(cd_card nope "$ho_p")"; [ $? -eq 1 ] && [[ "$ho_out" == "REFUSED: nope is not on the list"* ]]; ho_t "card: an unknown id is refused" $?
 ho_out="$(cd_card one "$HO")"; [ $? -eq 1 ] && [[ "$ho_out" == "REFUSED: "* ]]; ho_t "card: outside a repository is refused" $?
 sl_git init -q -b main "$HO/other dir/proj"; sl_git -C "$HO/other dir/proj" commit -q --allow-empty -m x; ho_out="$(cd_card one "$HO/other dir/proj")"; [ $? -eq 1 ] && [[ "$ho_out" == "REFUSED: "* ]]; ho_t "card: another repo of the same name gets nothing" $?
 rm -rf "$HO/other dir"
 
 # R3: damaged, half written, two writers
-cd_f="$ho_wh/proj/.cards/one.json"
+cd_f="$(cd_dir "$ho_wh")/.cards/one.json"
 for cd_v in '{"id":"one","goal":' '[]' '{"id":"one-more"}' ''; do
   printf '%s' "$cd_v" > "$cd_f"; ho_out="$(cd_card one "$ho_p")"; cd_rc=$?; ho_n="$(ho_w next "$ho_p")"; ho_w handout >/dev/null; ho_wait
   [ "$cd_rc" -eq 1 ] && [[ "$ho_out" == "FAILED: cannot read card one: "* && "$ho_n" == *"cannot read card one: "*"left as it is"* ]] && [ "$(cat "$cd_f")" = "$cd_v" ]
   ho_t "card: a damaged one '$cd_v' is reported and left as it is" $?
 done
-rm "$cd_f"; echo '{"id":"on' > "$ho_wh/proj/.cards/.tmp-left"; ho_out="$(cd_card one "$ho_p")"; ho_has "card: a leftover half-written file does not count" "goal: do one"
+rm "$cd_f"; echo '{"id":"on' > "$(cd_dir "$ho_wh")/.cards/.tmp-left"; ho_out="$(cd_card one "$ho_p")"; ho_has "card: a leftover half-written file does not count" "goal: do one"
 ho_new; ho_add "$(ho_piece one app/one)"; mkdir -p "$HO/f a" "$HO/f b"
 for cd_v in a b; do printf '%s\0' "state $cd_v $(printf '%0100000d' 0)" "step $cd_v" /w s/ann-one h "" "" ann > "$HO/f $cd_v/card.1"; done
 # a reader that keeps looking while the writers run, for at most 60 s
 rm -f "$HO/reader.stop"
-python3 -I - "$ho_wh/proj/.cards/one.json" "$HO/reader" <<'EOF2' &
+python3 -I - "$(cd_dir "$ho_wh")/.cards/one.json" "$HO/reader" <<'EOF2' &
 import json, os, sys, time
 card, mark, bad = sys.argv[1], sys.argv[2], 0
 end = time.time() + 60
@@ -11720,7 +11721,7 @@ for i in $(seq 8); do
   wait $cd_w
 done
 : > "$HO/reader.stop"; wait "$cd_r"; cd_bad="$(cat "$HO/reader")"; [ "$cd_bad" != 0 ] || cd_bad=""
-ho_out="$cd_bad $(jq -r '.stage[:7] + "|" + .next' "$ho_wh/proj/.cards/one.json")"; [ -z "$cd_bad" ] && [[ "$ho_out" =~ "state a|step a" || "$ho_out" =~ "state b|step b" ]]; ho_t "card: two writers at once leave one whole card" $?
+ho_out="$cd_bad $(jq -r '.stage[:7] + "|" + .next' "$(cd_dir "$ho_wh")/.cards/one.json")"; [ -z "$cd_bad" ] && [[ "$ho_out" =~ "state a|step a" || "$ho_out" =~ "state b|step b" ]]; ho_t "card: two writers at once leave one whole card" $?
 
 # the aim: from the card alone, the next step in each state, as `next` works it out
 cd_new() { # wn_new's piece, queued as `parser`
@@ -11778,7 +11779,7 @@ cd_review 3 "lost row"
 cd_found "fewer listed than open is said" $'  - 3 open; the last list names only 1\n  - Required: lost row (a:1)'
 cd_review 0; cd_found "nothing is open after open: 0" ""
 
-cd_new time; sed -i 's/open: 0/open: 1/' "$W/proj/.charles/runs/r1/RUN.md"; wn_next; cd_f="$W/wh/proj/.cards/parser.json"
+cd_new time; sed -i 's/open: 0/open: 1/' "$W/proj/.charles/runs/r1/RUN.md"; wn_next; cd_f="$(cd_dir "$W/wh")/.cards/parser.json"
 cd_was="$(jq -S . "$cd_f")"; sleep 1; sed -i 's/open: 1/open: 0/' "$W/proj/.charles/runs/r1/RUN.md"; cd_pass
 wc_out="$(jq -S . "$cd_f")"; [ "$wc_out" = "$cd_was" ]; wc_t "card: a pass without next's facts keeps stage, findings, decisions and time together" $?
 sed -i 's/open: 0/open: 1/' "$W/proj/.charles/runs/r1/RUN.md"; wn_next; cd_was="$(jq -r .updated "$cd_f")"; sleep 1; wn_next
@@ -11800,22 +11801,22 @@ cd_gone() { # the worktree goes, then two passes of the hand-out
   wc_out="$(env WARCAMP_HOME="$W/wh" bash "$WCS" card parser "$W/proj" 2>&1)"
 }
 cd_new done-gone; wn_pr MERGED "$(wc_head)"; printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; wn_next
-cd_f="$W/wh/proj/.cards/parser.json"; [ "$(jq -r .stage "$cd_f")" = done ] && cd_gone
+cd_f="$(cd_dir "$W/wh")/.cards/parser.json"; [ "$(jq -r .stage "$cd_f")" = done ] && cd_gone
 [[ "$wc_out" == *"stage: done: merged"*"next: nothing: this piece is done" ]]; wc_t "card: done stays done once the worktree is gone" $?
-cd_new open-gone; wn_pr MERGED "$(wc_head)"; wn_next; cd_f="$W/wh/proj/.cards/parser.json"; [[ "$(jq -r .stage "$cd_f")" == "merged (#7)"* ]] && cd_gone
+cd_new open-gone; wn_pr MERGED "$(wc_head)"; wn_next; cd_f="$(cd_dir "$W/wh")/.cards/parser.json"; [[ "$(jq -r .stage "$cd_f")" == "merged (#7)"* ]] && cd_gone
 [[ "$wc_out" == *"stage: done: merged"*"next: nothing: this piece is done" ]]; wc_t "card: merged with the run open stays merged once the worktree is gone" $?
 cd_new done-unread; wn_pr MERGED "$(wc_head)"; printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; wn_next; touch "$W/gh-fail"; wn_next
 wc_out="$(env WARCAMP_HOME="$W/wh" bash "$WCS" card parser "$W/wt" 2>&1)"; [[ "$wc_out" == *"stage: done"* ]]; wc_t "card: a GitHub that cannot be read does not undo done" $?
 cd_new unsure-gone; wn_next; cd_gone
 [[ "$wc_out" == *"stage: its worktree is gone"*"next: first find out whether it merged (gh pr list --head feat --state all) or is still worked on"* ]]; wc_t "card: a gone worktree asks to check before a redo" $?
-cd_new older; wn_next; cd_f="$W/wh/proj/.cards/parser.json"; cd_was="$(cat "$cd_f")"; mkdir "$W/old-facts"
+cd_new older; wn_next; cd_f="$(cd_dir "$W/wh")/.cards/parser.json"; cd_was="$(cat "$cd_f")"; mkdir "$W/old-facts"
 printf '%s\0' "soldier working" "wait for rex" "$W/wt" feat h r1 "" rex > "$W/old-facts/card.1"; touch -d '2000-01-01' "$W/old-facts/card.1"
 env WARCAMP_HOME="$W/wh" python3 -I "$WN_ROOT/scripts/warcamp-card.py" refresh "$W/wt" --facts "$W/old-facts"
 wc_out="$(cat "$cd_f")"; [ "$wc_out" = "$cd_was" ]; wc_t "card: facts older than the card leave it" $?
 touch "$W/old-facts/card.1"; sleep 1; env WARCAMP_HOME="$W/wh" python3 -I "$WN_ROOT/scripts/warcamp-card.py" refresh "$W/wt" --facts "$W/old-facts"
 wc_out="$(cat "$cd_f")"; [ "$(jq -r .stage "$cd_f")" = "soldier working" ] && [ "$(jq -r .updated "$cd_f")" = "$(date -u -r "$W/old-facts/card.1" +%Y-%m-%dT%H:%M:%SZ)" ]; wc_t "card: newer facts are taken, dated when next read them" $?
 
-ho_new; ho_add "$(ho_piece one app/one)"; rm -r "$ho_wh/proj/.cards"; : > "$ho_wh/proj/.cards"; cd_bad=""
+ho_new; ho_add "$(ho_piece one app/one)"; rm -r "$(cd_dir "$ho_wh")/.cards"; : > "$(cd_dir "$ho_wh")/.cards"; cd_bad=""
 for cd_v in "next $ho_p" "handout" "queue $ho_p --drop one"; do
   ho_out="$(env HOME="$HO/home" PATH="$HO/bin:$PATH" WARCAMP_HOME="$ho_wh" WARCAMP_C13_SETTINGS="$HO/settings.json" WARCAMP_J5="$HO/bin/j5" \
     WARCAMP_HANDOUT_LIMITS="1 100 20" T3CODE_THREAD_ID=cap-1 timeout 100 bash "$WCS" $cd_v 2>/dev/null)"; [[ "$ho_out" != *"cards not written"* && "$ho_out" != *"File exists"* ]] || cd_bad="$cd_bad stdout:$cd_v"
@@ -11845,6 +11846,191 @@ ho_new; cd_w="$WCS"; WCS="$HO/k/warcamp.sh"; ho_out="$(ho_piece one app/one | jq
 [ "$(ho_chats)" -eq 1 ]; ho_t "cards: queue killed while writing cards still starts the piece" $?
 rm -f "$ho_wh/lock-seen"; WCS="$HO/k/warcamp.sh"; ho_w handout >/dev/null; WCS="$cd_w"
 ho_out="$(cat "$ho_wh/lock-seen")"; [ "$ho_out" = "free free" ]; ho_t "cards: a pass writes them without either hand-out lock" $?
+
+# R10: this machine's folder; a card left in the synced one by 3.39.0 is read once and never written
+cd_old() { # cd_old STAGE [BRANCH]: the piece's worktree is gone, only an old card says STAGE
+  cd_new "old-$((cd_k+=1))"; sed -i 's/"lane":"implement",/"lane":"implement","branch":"feat",/' "$W/proj/.charles/dispatches.jsonl"
+  sl_git -C "$W/proj" worktree remove --force "$W/wt"; mkdir -p "$W/wh/proj/.cards"; cd_was="$W/wh/proj/.cards/parser.json"
+  jq -nc --arg s "$1" '{id:"parser",branch:"feat",stage:$s,next:"nothing: this piece is done",commit:"abc123",run:"r1",source:"next",updated:"2999-01-01T00:00:00Z"}' > "$cd_was"
+}
+cd_k=0
+cd_says() { # cd_says LABEL JQ: after a pass, the card of this machine is this
+  cd_pass2; wc_out="$(cat "$(cd_dir "$W/wh")/.cards/parser.json" 2>&1)"; jq -e "$2" <<<"$wc_out" >/dev/null 2>&1; wc_t "card: $1" $?
+}
+cd_pass2() { env WARCAMP_HOME="$W/wh" python3 -I "$WN_ROOT/scripts/warcamp-card.py" refresh "$W/proj" >"$W/cd.said" 2>&1; }
+cd_old_snap() { find "$W/wh/proj/.cards" -printf '%y %p %s %T@\n' | sort; find "$W/wh/proj/.cards" -type f -exec sha256sum {} + | sort; }
+cd_old done; cd_says "a finished piece with only an old card stays finished, with its commit and run" '.stage == "done: merged" and .commit == "abc123" and .run == "r1"'
+jq -c '.commit = "fff999"' "$cd_was" > "$W/q"; cp "$W/q" "$cd_was"; cd_says "a new card wins over the old one" '.commit == "abc123"'
+cd_old done; echo '{"event":"drop","id":"parser"}' >> "$W/wh/proj/queue.jsonl"; cd_says "a dropped piece keeps the old card's commit and run" '.stage == "dropped" and .commit == "abc123" and .run == "r1"'
+cd_new old-later; mkdir -p "$W/wh/proj/.cards"; jq -nc '{id:"parser",branch:"feat",stage:"done",next:"x",source:"next",updated:"2999-01-01T00:00:00Z"}' > "$W/wh/proj/.cards/parser.json"; wn_next
+wc_out="$(cat "$(cd_dir "$W/wh")/.cards/parser.json" 2>&1)"; jq -e '.stage == "reviewed and not pushed"' <<<"$wc_out" >/dev/null 2>&1; wc_t "card: an old card dated later does not stop next writing the new one" $?
+cd_old done; echo '{"id":' > "$cd_was"; cd_says "a damaged old card counts as none" '.stage == "its worktree is gone"'
+[[ "$(cat "$W/cd.said")" != *"cannot read"* ]]; wc_t "card: and is not reported as a damaged card" $?
+cd_old done; jq -c '.commit = 5' "$cd_was" > "$W/q"; cp "$W/q" "$cd_was"; cd_says "an old card with a wrong kind of value counts as none" '.stage == "its worktree is gone"'
+cd_old done; cd_pass2; cp "$(cd_dir "$W/wh")/.cards/parser.json" "$cd_was"; rm "$(cd_dir "$W/wh")/.cards/parser.json"; cd_says "an old card equal to the new one is still written here" '.commit == "abc123"'
+if [ "$(id -u)" -eq 0 ]; then echo "  SKIP  card: an unreadable old card: root reads it anyway"
+else cd_old done; chmod 000 "$cd_was"; cd_says "an unreadable old card counts as none" '.stage == "its worktree is gone"'; chmod 600 "$cd_was"
+fi
+cd_old done; mv "$cd_was" "$W/wh/proj/.cards/parser.conflict-box-1.json"; cd_says "a sync copy of an old card is not read" '.stage == "its worktree is gone"'
+cd_old done; cd_before="$(cd_old_snap)"; wn_next "$W/proj"; env WARCAMP_HOME="$W/wh" bash "$WCS" card parser "$W/proj" >/dev/null 2>&1
+[ "$(cd_old_snap)" = "$cd_before" ] && [ -f "$(cd_dir "$W/wh")/.cards/parser.json" ] && [ -f "$(cd_dir "$W/wh")/mover.jsonl" ]; wc_t "card: after next the old folder is byte for byte the same" $?
+cd_new own-home; mkdir "$W/home"; cd_h="$HOME"; export HOME="$W/home"; wn_next; export HOME="$cd_h"
+[ ! -e "$W/home/.local/state/warcamp" ] && [ -f "$(cd_dir "$W/wh")/.cards/parser.json" ] && [ ! -e "$W/wh/proj/.cards" ]; wc_t "card: with its own WARCAMP_HOME the real folder is not touched" $?
+cp -r "$W/wh" "$W/home/.warcamp"; rm -rf "$W/home/.warcamp/.state"
+for cd_v in "" "$W/home/.warcamp"; do
+  env HOME="$W/home" WARCAMP_HOME="$cd_v" python3 -I "$WN_ROOT/scripts/warcamp-card.py" refresh "$W/wt"
+  [ -f "$W/home/.local/state/warcamp/proj/.cards/parser.json" ] && [ ! -e "$W/home/.warcamp/proj/.cards" ] && [ ! -e "$W/home/.warcamp/.state" ]; wc_t "card: the usual home (WARCAMP_HOME='${cd_v##*/}') puts cards in this machine's state folder" $?
+done
+
+# --- [mover: cards] the next steps written down and never done (mv_): made-up names, no network ---------
+mv_line() { jq -sc --arg i "${1:-parser}" 'map(select(.id == $i)) | last' "$(cd_dir "$W/wh")/mover.jsonl" 2>/dev/null; }
+mv_n() { wc -l < "$(cd_dir "$W/wh")/mover.jsonl"; }
+mv_is() { # mv_is LABEL JQ: after next's pass, the last line of the card is this
+  wn_next; wc_out="$(mv_line)"; jq -e "$2" <<<"$wc_out" >/dev/null 2>&1; wc_t "mover: $1" $?
+}
+mv_step() { mv_is "$1" ".kind == \"step\" and .act == \"$2\" and ((.filled // .command) | contains(\"$3\"))"; }
+mv_ask() { mv_is "$1" ".kind == \"captain\" and .judged and ((.question + \" \" + (.lines | join(\" \"))) | contains(\"$2\"))"; }
+mv_facts() { jq -j --arg w "$W/wt" --arg h "$(wc_head)" '[.stage, .next, $w, "feat", $h, .run, "", "rex"] | map(. + "\u0000") | add' "$(cd_dir "$W/wh")/.cards/parser.json" > "$W/facts/card.1"; }
+mv_py() { env WARCAMP_HOME="$W/wh" PATH="$W/bin:$PATH" python3 -I "$WN_ROOT/scripts/warcamp-mover.py" "$@" 2>&1; }
+
+# R1, R3, R8: each stage `next` names
+cd_new mv-working; wn_start "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; mv_step "a working sailor is waited for, in next's own words" wait "wait for rex: call t3_thread_wait on its thread"
+[ "next: $(jq -r .command <<<"$wc_out")" = "$(wn_next; grep '^next: ' <<<"$wc_out")" ]; wc_t "mover: the command is next's line itself" $?
+wc_out="$(mv_line)"; jq -e --arg h "$(wc_head)" '.id == "parser" and .stage == "soldier working" and .commit == $h and (.time | test("^2.*Z$"))' <<<"$wc_out" >/dev/null; wc_t "mover: card id, stage, commit and time" $?
+[ "$(mv_n)" = 1 ]; wc_t "mover: the same state seen twice is one line" $?
+cd_new mv-dirty; echo x > "$W/wt/src/new é.txt"; mv_step "uncommitted work inside the piece is committed" commit "git -C $W/wt add -A"
+echo x > "$W/wt/stray.txt"; mv_ask "a changed file outside the piece" "stray.txt"
+cd_new mv-noreview; wn_drop '/"lane":"review"/d'; mv_step "never reviewed" review "charles-base: origin/main"
+rm -r "$W/proj/.charles/runs/r1"; mv_ask "a review that needs a plan written" "blank only you can fill"
+cd_new mv-late; wn_seen; wc_commit src/late.txt; mv_step "a commit moved after the review" review "cstack:claude-reviewer"
+jq -e --arg h "$(wc_head)" '.commit == $h and (.stage | contains("changed after the last review"))' <<<"$(mv_line)" >/dev/null; wc_t "mover: and the line names the new commit" $?
+cd_new mv-running; wc_add start review rv2 r1 "{ts:\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"; mv_step "a running review" wait "wait for the reviewer"
+cd_new mv-open; sed -i 's/open: 0/open: 2/' "$W/proj/.charles/runs/r1/RUN.md"; mv_step "open findings go to the sailor" send "send every proven finding to rex"
+sed -i 's/0 dropped; open: 2/1 dropped; open: 2/' "$W/proj/.charles/runs/r1/RUN.md"; mv_ask "a dropped finding is a dispute" "dropped"
+cd_new mv-rework; sed -i 's/open: 0/open: 1/' "$W/proj/.charles/runs/r1/RUN.md"; wc_add end implement im2 r1 '{soldier:"rex",rc:0}'; mv_ask "the sailor answered open findings" "dispute"
+cd_new mv-after; wc_add end implement im2 r1 '{soldier:"rex",rc:0}'; mv_step "sailor work after a clean review" review "cstack:claude-reviewer"
+cd_new mv-third; wn_third; mv_ask "the third round" "stop patching"
+cd_new mv-unrec; wc_add start review rv2 r1; wc_add end review rv2 r1 '{rc:0}'; mv_ask "a review not recorded, its list not kept" "proven"
+jq -nc '{kind:"review",run:("rv1","rv2"),flow_run_id:"r1",findings:[{severity:"Required",title:"empty row",file:"src/a",line:3}]}' > "$W/proj/.charles/records.jsonl"
+mv_is "its findings are to be sent on, beside next's own line" '.kind == "captain" and (.filled | contains("every Critical and Required finding of run r1"))'
+[ "next: $(jq -r .command <<<"$wc_out")" = "$(wn_next; grep '^next: ' <<<"$wc_out")" ]; wc_t "mover: unrecorded review, the command is the line of next" $?
+wc_add end implement im2 r1 '{soldier:"rex",rc:0}'; mv_ask "the sailor answered an unrecorded review" "dispute"
+cd_new mv-unpushed; mv_step "reviewed, not pushed" push "shipyard push $W/wt --title 'read every row' --body-file"
+jq -e --arg h "$(wc_head)" '. as $l | all("id", "branch", "dir", "run", "head", "kind", "act", "command", "filled", "time"; . as $k | $l | has($k)) and .head == $h' <<<"$(mv_line)" >/dev/null; wc_t "mover: the line keeps the fields a later count needs" $?
+bash -n <<<"$(jq -r .filled <<<"$wc_out")"; wc_t "mover: the push command is whole shell" $?
+cd_new mv-pending; wn_pr OPEN "$(wc_head)" "[$(wn_check build IN_PROGRESS)]"; mv_ask "checks running: the merge is the captain's" "is a revert enough to undo this?"
+mv_is "and its ship.sh line leaves the reason open" '.lines | any(contains("ship.sh") and contains("--commander \"<why a revert puts everything back>\""))'
+cd_new mv-red; wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED FAILURE)]"; mv_ask "a red test" "checks failed (build)"
+cd_new mv-green; wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED SUCCESS)]"; mv_ask "checks passed: the merge is the captain's" "is a revert enough to undo this?"
+cd_new mv-nochecks; wn_pr OPEN "$(wc_head)"; mv_step "no checks yet" wait "shipyard next"
+cd_new mv-merged; wn_pr MERGED "$(wc_head)"; mv_ask "merged, run open" "by hand before the run is closed"
+printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; mv_step "done: nothing to do" none "this piece is done"
+cd_new mv-stopped; wn_start 2026-01-01T00:09:00Z; mv_ask "a stopped sailor" "soldier stopped"
+cd_new mv-nothing; sl_git -C "$W/wt" reset -q --hard origin/main; sed -i '/"lane":"review"/d' "$W/proj/.charles/dispatches.jsonl"; mv_ask "no commits" "no commits beyond"
+cd_new mv-gh; : > "$W/gh-fail"; mv_is "what next cannot read is not judged" '.kind == "captain" and (.judged | not) and (.command // "") != ""'
+rm "$W/gh-fail"
+
+cd_new mv-long; sed -i 's/open: 0/open: 1/' "$W/proj/.charles/runs/r1/RUN.md"; wc_add end implement im2 r1 '{soldier:"rex",rc:0}'
+jq -nc '{kind:"review",run:"rv1",flow_run_id:"r1",findings:[range(20) | {severity:"Required",title:("row \(.)" + (if . == 0 then " " + "x" * 2100 else "" end)),file:"src/a",line:1}]}' > "$W/proj/.charles/records.jsonl"
+mv_is "a cut list and a cut line say so" '(.lines | length) == 13 and (.lines[-1] | contains("more lines: shipyard card parser")) and any(.lines[]; endswith("(cut: shipyard card parser)"))'
+cd_new mv-two; : > "$W/gh-fail"; wn_next; rm "$W/gh-fail" "$(cd_dir "$W/wh")/mover.jsonl"; mkdir "$W/none"
+exec {mv_fd}< "$(cd_dir "$W/wh")"; flock "$mv_fd"   # another writer holds the log
+mv_py log "$W/proj" --facts "$W/none" {mv_fd}<&- >/dev/null & mv_p=$!
+sleep 1; [ ! -e "$(cd_dir "$W/wh")/mover.jsonl" ] && kill -0 "$mv_p"; wc_t "mover: a second writer waits its turn" $?
+flock -u "$mv_fd"; exec {mv_fd}<&-; wait "$mv_p"; [ "$(mv_n)" = 1 ]; wc_t "mover: and then writes its line" $?
+
+cd_new mv-broken; mkdir -p "$(cd_dir "$W/wh")/mover.jsonl"; wn_has "a log that cannot be written is said, and next goes on" "next: shipyard push" "next steps not logged" "FAILED: "
+
+# fix round 1: one check for each of these, at every stage
+cd_new mv-gone-file; rm "$W/wt/src/api.txt"; mv_ask "an uncommitted deletion is the captain's" "about deleting"
+cd_new mv-loose-name; echo x > "$W/wt/src/password.txt"; mv_ask "an uncommitted file name is read too" "about sign-in"
+cd_new mv-past; wc_add start review rv2 r1 "{ts:\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"; wn_seen; wc_commit src/mailer.txt; mv_ask "a commit past the reviewed one is read too" "about messages to people"
+cd_new mv-drop-moved; wn_seen; sed -i "s/0 dropped; open: 0/1 dropped; open: 0/" "$W/proj/.charles/runs/r1/RUN.md"; wc_commit src/late.txt; mv_ask "a dropped finding and a moved commit" "dispute"
+cd_new mv-drop-push; sed -i "s/0 dropped; open: 0/1 dropped; open: 0/" "$W/proj/.charles/runs/r1/RUN.md"; mv_ask "a dropped finding before the push" "dispute"
+cd_new mv-drop-unrec; sed -i "s/0 dropped; open: 0/1 dropped; open: 0/" "$W/proj/.charles/runs/r1/RUN.md"; wc_add start review rv2 r1; wc_add end review rv2 r1 '{rc:0}'; mv_ask "a dropped finding and an unrecorded review" "dispute"
+mv_out="$(python3 -I -B - "$WN_ROOT/scripts/warcamp-mover.py" <<'EOF2'
+import importlib.util as u, sys
+s = u.spec_from_file_location("m", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m)
+print("".join("[%s]" % w for w in ("add OAuth2 callback", "emailing every member", "mail the buyer", "purchase the domain", "move rows to sqlite") if not m.about([w])), end="")
+for stage in ("soldier working", "review running", "findings open"):
+    r = m.judge({"stage": stage, "next": "send every proven finding to <who>"}, "")
+    if r["kind"] != "captain":
+        print("[blank: %s]" % stage, end="")
+EOF2
+)"; wc_out="$mv_out"; [ -z "$mv_out" ]; wc_t "mover: word stems, and no step with a blank at any stage" $?
+if [ "$(id -u)" -eq 0 ]; then echo "  SKIP  mover: a card that was not refreshed: root writes it anyway"
+else cd_new mv-stale; wn_seen; wn_next; wc_commit src/late.txt; chmod 555 "$(cd_dir "$W/wh")/.cards"; wn_next; chmod 755 "$(cd_dir "$W/wh")/.cards"; wc_out="$(mv_line)"; jq -e '.kind == "captain" and (.judged | not)' <<<"$wc_out" >/dev/null; wc_t "mover: a card that was not refreshed is not judged" $?
+fi
+cd_new mv-locked; echo x > "$W/wt/src/new.txt"; wn_next; mkdir "$W/facts"; mv_facts
+jq -nc '({event:"piece",id:"other",goal:"count",aim:"small",files:["src/"],prove:["true"],sailor:"rex",captain:"cap"})' >> "$W/wh/proj/queue.jsonl"
+mkdir "$(cd_dir "$W/wh")/.cards/other.json"; rm "$(cd_dir "$W/wh")/mover.jsonl"; : > "$(cd_dir "$W/wh")/.tmp-mover-left"; : > "$(cd_dir "$W/wh")/.tmp-other"
+printf '#!/bin/sh\necho "$*" >> "%s/git.log"\nexec "%s" "$@"\n' "$W" "$(command -v git)" > "$W/bin/git"; chmod +x "$W/bin/git"
+exec {mv_fd}< "$(cd_dir "$W/wh")"; flock "$mv_fd"
+mv_py log "$W/proj" --facts "$W/facts" {mv_fd}<&- >/dev/null & mv_p=$!
+for i in $(seq 100); do grep -q x01 "$W/git.log" 2>/dev/null && break; sleep 0.1; done
+kill -0 "$mv_p" && grep -q x01 "$W/git.log"; wc_t "mover: git is read before the lock is taken" $?
+flock -u "$mv_fd"; exec {mv_fd}<&-; wait "$mv_p"; rm "$W/bin/git"
+wc_out="$(mv_line other)"; jq -e '.judged | not' <<<"$wc_out" >/dev/null && [ -n "$(mv_line parser)" ]; wc_t "mover: one card that cannot be read does not stop the others" $?
+wc_out="$(ls -A "$(cd_dir "$W/wh")")"; [[ "$wc_out" != *.tmp-mover-* && "$wc_out" == *.tmp-other* ]]; wc_t "mover: its own leftovers are cleaned, nobody else's" $?
+
+# the captain's own words in a goal are no blank to fill
+cd_new mv-angle; jq -c 'if .event == "piece" then .goal = "read every <id>" | .must = ["keep <name>"] else . end' "$W/wh/proj/queue.jsonl" > "$W/q"; cp "$W/q" "$W/wh/proj/queue.jsonl"; mv_step "a goal with <id> in it still makes a whole push" push "--title 'read every <id>'"
+
+# the stages that need no worktree, and the rest
+mv_q() { jq -c "$1" "$W/wh/proj/queue.jsonl" > "$W/q"; cp "$W/q" "$W/wh/proj/queue.jsonl"; }
+mv_ghost='if .event == "start" then .branch = "ghost" else . end'
+cd_new mv-queued; mv_q 'select(.event == "piece")'; mv_step "a queued piece is handed out" handout "shipyard handout"
+cd_new mv-unsure; mv_q "$mv_ghost | select(.event != \"seated\")"; mv_step "start not confirmed" handout "shipyard handout"
+cd_new mv-failed; mv_q '.'; echo '{"event":"failed","id":"parser","at":"2026-01-01T00:00:00Z"}' >> "$W/wh/proj/queue.jsonl"; mv_step "start failed" handout "shipyard handout"
+jq -e '.stage == "start failed" and (.command | contains("tries it again"))' <<<"$wc_out" >/dev/null; wc_t "mover: and next's line is kept" $?
+cd_new mv-idle; mv_q "$mv_ghost"; echo '{"event":"idle","id":"parser","why":"no tools"}' >> "$W/wh/proj/queue.jsonl"; mv_ask "failed to start" "failed to start"
+cd_new mv-nowt; mv_q "$mv_ghost"; wc_add start implement im5 r1 '{soldier:"rex",branch:"ghost"}'; mv_ask "its worktree is gone" "worktree is gone"
+cd_new mv-dropped; echo '{"event":"drop","id":"parser"}' >> "$W/wh/proj/queue.jsonl"; mv_step "a dropped piece" none "it was dropped"
+cd_new mv-closed; printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; mv_ask "run closed, not merged" "run closed, not merged"
+cd_new mv-shipping; wn_pr OPEN "$(wc_head)" "[$(wn_check build IN_PROGRESS)]"; echo $$ > "$W/proj/.charles/ship-7.lock"; mv_step "ship.sh is already on it" wait "ship.sh is already on it"
+
+for mv_v in "refund the buyer|money" "fix sign-in|sign-in" "migrate the database|stored data" "delete old rows|deleting" "email every member|messages to people" "give admins the page|access"; do
+  cd_new mv-subject; jq -c --arg g "${mv_v%|*}" 'if .event == "piece" then .goal = $g else . end' "$W/wh/proj/queue.jsonl" > "$W/q"; cp "$W/q" "$W/wh/proj/queue.jsonl"
+  mv_ask "'${mv_v%|*}' is the captain's" "about ${mv_v#*|}"
+done
+cd_new mv-deleted; sl_git -C "$W/wt" rm -q src/api.txt; sl_git -C "$W/wt" commit -qm less; mv_ask "a branch that deletes a file" "deleted: src/api.txt"
+
+# R5, R8: no card, a damaged one, an old one
+cd_new mv-card; mkdir "$W/none"; wn_next; mv_f="$(cd_dir "$W/wh")/.cards/parser.json"; rm "$mv_f"; mv_py log "$W/proj" --facts "$W/none" >/dev/null
+wc_out="$(mv_line)"; jq -e '(.judged | not) and .lines == ["there is no card"]' <<<"$wc_out" >/dev/null; wc_t "mover: a missing card is not judged" $?
+echo '{"id":' > "$mv_f"; mv_py log "$W/proj" --facts "$W/none" >/dev/null; wc_out="$(mv_line)"; jq -e '(.judged | not) and (.lines[0] | contains("damaged"))' <<<"$wc_out" >/dev/null; wc_t "mover: a damaged card is not judged" $?
+rm "$mv_f"; wn_next; mv_py log "$W/proj" --facts "$W/none" >/dev/null; wc_out="$(mv_line)"; jq -e '(.judged | not) and (.lines[0] | contains("did not read"))' <<<"$wc_out" >/dev/null; wc_t "mover: a card next did not confirm is not judged" $?
+
+# R2: only the log changes
+cd_new mv-only; echo x > "$W/wt/src/new.txt"; wn_next; mkdir "$W/facts"; rm "$(cd_dir "$W/wh")/mover.jsonl"
+mv_facts
+touch -d '2001-01-01' "$W/wt/src/api.txt"   # a stale index, which `git status` would rewrite
+mv_snap() { find "$W" -printf '%y %p %s %T@\n' | grep -vE "^d |/mover\.jsonl " | sort; find "$W" -type f ! -name mover.jsonl -exec sha256sum {} + | sort; }
+mv_was="$(mv_snap)"; wc_out="$(mv_py log "$W/proj" --facts "$W/facts")"; [ "$(mv_snap)" = "$mv_was" ] && [ "$(mv_n)" = 1 ]; wc_t "mover: only the log changed" $?
+
+# R6: killed in the middle of a write
+cat > "$W/kill.py" <<'EOF2'
+import os, runpy, signal, sys
+os.fsync = lambda fd: os.kill(os.getpid(), signal.SIGKILL)
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+EOF2
+echo x > "$W/wt/stray.txt"; mv_was="$(cat "$(cd_dir "$W/wh")/mover.jsonl")"
+env WARCAMP_HOME="$W/wh" python3 -I "$W/kill.py" "$WN_ROOT/scripts/warcamp-mover.py" log "$W/proj" --facts "$W/facts" >/dev/null 2>&1; mv_rc=$?
+[ "$mv_rc" -eq 137 ] && [ "$(cat "$(cd_dir "$W/wh")/mover.jsonl")" = "$mv_was" ]; wc_t "mover: a kill mid-write loses no earlier line" $?
+mv_py log "$W/proj" --facts "$W/facts" >/dev/null; mv_py log "$W/proj" --facts "$W/facts" >/dev/null
+[ "$(mv_n)" = 2 ] && [ "$(head -n 1 "$(cd_dir "$W/wh")/mover.jsonl")" = "$mv_was" ]; wc_t "mover: and the next run writes the line once" $?
+printf '{"id":"par' >> "$(cd_dir "$W/wh")/mover.jsonl"; rm "$W/wt/stray.txt"; mv_py log "$W/proj" --facts "$W/facts" >/dev/null
+wc_out="$(cat "$(cd_dir "$W/wh")/mover.jsonl")"; [ "$(mv_n)" = 4 ] && [ "$(jq -cR 'fromjson?' "$(cd_dir "$W/wh")/mover.jsonl" | wc -l)" = 3 ]; wc_t "mover: a half line is left alone and does not spoil the next" $?
+
+# no logged line anywhere above carries the captain's word filled in
+wc_out="$(cat $(for d in "$WC"/wn-cd-mv-*/wh; do echo "$(cd_dir "$d")/mover.jsonl"; done) 2>/dev/null | jq -rR 'fromjson? | (.command // empty), (.filled // empty), (.lines // [])[]')"
+[[ "$wc_out" == *'--commander "<why'* ]] && ! grep -qE -- '--approved|--commander([^ ]| +([^"]|"[^<]))' <<<"$wc_out"; wc_t "mover: no logged command fills in --commander or --approved" $?
+
+# the stages before a worktree
+ho_new; ho_add "$(ho_piece one app/one)" "$(ho_piece two app/one)"; mkdir -p "$HO/none"
+WARCAMP_HOME="$ho_wh" python3 -I "${WCS%/*}/warcamp-mover.py" log "$ho_p" --facts "$HO/none"; ho_out="$(cat "$(cd_dir "$ho_wh")/mover.jsonl")"
+jq -se '(map(select(.id == "one")) | last | .act == "wait") and (map(select(.id == "two")) | last | .act == "wait" and (.stage | startswith("queued, waiting")))' <<<"$ho_out" >/dev/null; ho_t "mover: a started piece waits, and so does a queued one that waits for another" $?
 
 # --- [captain-page] captain's page (pg_, R1-R4): temp WARCAMP_HOME, no network ---------------------------------
 PG="$BOX/pg_"; pg_root="$(cd "$(dirname "$0")/.." && pwd)"; pg_wh="$PG/wh"; pg_p="$PG/proj"; mkdir -p "$pg_wh/proj" "$pg_wh/.hidden" "$pg_p/sub" "$PG/out"

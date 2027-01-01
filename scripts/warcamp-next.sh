@@ -305,6 +305,9 @@ if [ -f "${WARCAMP_HOME:-$HOME/.warcamp}/${ROOT##*/}/queue.jsonl" ]; then
   timeout -k 1 5 python3 -I "$SCRIPT_DIR/warcamp-card.py" refresh "$ROOT" --facts "$TMP" --next 2>"$TMP/cards.err" >"$TMP/cards" \
     || echo "cards not written" >>"$TMP/cards.err"
   clean < "$TMP/cards"; clean < "$TMP/cards.err" >&2
+  # writes down the next steps, does none of them (warcamp-mover.py)
+  timeout -k 1 5 python3 -I "$SCRIPT_DIR/warcamp-mover.py" log "$ROOT" --facts "$TMP" >/dev/null 2>"$TMP/mover.err" \
+    || { clean < "$TMP/mover.err"; echo "next steps not logged"; } >&2
 fi
 for ((i = 1; i <= m; i++)); do
   wait "${mpids[i]}"; rc=$?
