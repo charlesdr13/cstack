@@ -178,7 +178,8 @@ def check(new, known, sailors):
         must = p.get("must")
         need("must" not in p and SMALL.fullmatch(aim.strip()) or isinstance(must, list) and must
              and all(one_line(m) and m.splitlines() == [m] for m in must),
-             "must lists one line per provable thing, unless aim is small, " + EXAMPLE)
+             "must lists one line per provable thing%s, %s"
+             % ("" if SMALL.fullmatch(aim.strip()) else ", unless aim is small", EXAMPLE))
         need(isinstance(p.get("files"), list) and p["files"] and all(map(literal, p["files"])),
              "files must list literal repo paths, or folders ending in /")
         need(isinstance(p.get("prove"), list) and p["prove"]
@@ -677,6 +678,17 @@ def requirements(p):
     return [("R%d" % n, m) for n, m in enumerate(must, 1)] if isinstance(must, list) else []
 
 
+def kept(spec, wanted):
+    """A plan that is there must hold each queued line, ticked or not: the reviewer grades that file."""
+    with open(spec, encoding="utf-8", errors="replace", newline="\n") as f:
+        there = {re.sub(r"^- \[[xX]\]", "- [ ]", line.rstrip("\r\n")) for line in f}
+    lacks = [(n, line) for n, line in ((n, "- [ ] **%s** %s" % (n, words)) for n, words in wanted) if line not in there]
+    if lacks:
+        raise Refused("the plan lacks %s: %s (in %s, left as it is)" % (", ".join(n for n, _ in lacks), lacks[0][1], spec))
+    print("KEPT %s" % spec)
+    return 0
+
+
 def plan(args):
     """Writes docs/specs/<date>-<id>.md from the queued row of the piece on this worktree's branch.
     --command only prints that path and the commands `shipyard next` shows for it."""
@@ -710,13 +722,11 @@ def plan(args):
     with tempfile.NamedTemporaryFile(dir=folder, prefix=".tmp-") as f:
         f.write(text.encode("utf-8", "replace"))
         f.flush()
-        os.fsync(f.fileno())
         os.chmod(f.name, 0o644)
         try:
             os.link(f.name, spec)  # whole or not at all, and never over a plan that is there
         except FileExistsError:
-            print("KEPT %s" % spec)
-            return 0
+            return kept(spec, requirements(p))
     print("PLAN %s" % spec)
     return 0
 

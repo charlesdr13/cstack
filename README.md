@@ -751,7 +751,7 @@ prints it when run in the project's folder or one of its git worktrees.
 of lines, each one thing a test or command can prove, what may not break included; a piece that is not small is
 refused without it. The sailor sees them as R1..Rn and reports a proof for each. `scripts/warcamp-plan.sh <worktree>`
 writes `docs/specs/<date>-<id>.md` there from the queued piece (goal, aim, the same R lines, Sign-off) and keeps a
-plan that exists; `next` prints that command before the first review. `handout` starts
+plan that exists, refusing one that lacks a queued line; `next` prints that command before the first review. `handout` starts
 each piece the moment it can run, with the ship's past mistakes in its first message, and prints what it
 started and why the rest waits. A piece that names a
 soldier goes to it or, when that one is busy, to a numbered twin. A piece that names none goes to the
