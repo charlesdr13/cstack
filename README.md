@@ -827,13 +827,17 @@ It prints ids and counts only. What it cannot read is `unknown`, and unknown nev
   pull request). A sailor's or helper's chat is not one, nor is a chat whose first folder is a worktree and not a repo's
   main folder, or is gone. A call that names no job and runs `shipyard`
   is split among the open jobs that chat steers.
+- A call made inside a job's folder that names no job is that job's. A job that did not merge takes a share only until its
+  drop or its last run's close, else until its last record. Fetch first: reverts are read from the local origin branch.
+- A number is unknown when an unreadable line or a cleared log could make it smaller: steps and tokens need a chat log
+  reaching back to the job's start; rounds need every finished review recorded in the run.
 - Tokens are `cache_read_input_tokens`: each model message counted once, split like its tool calls, and a message of
   words only goes where the message before it went.
 - Named right compares each step line of the mover's log with git, the run and the logs, never with chat text: same,
   different or no record. Commit, send, review, push, merge and close can be judged; any doubt is no record.
 - Only a job that ended without a merge and whose card lacked an answer failed for missing information.
-- The target is the one number in the card's `target` answer, the number reached the one on the report's last "reached"
-  line; none, several, or a line that says it was not reached or measured, is unknown.
+- The target is the one number in the card's `target` answer, the number reached the one on the report's last "number reached"
+  line; none, several, one with a size suffix, or a line that says it was not reached or measured, is unknown.
 - A fault after merge is one the logs show: a revert, a reopen, a later review finding.
 
 A recruit is a lasting soldier with a person's name (folder `abel-tasman`, account `soldier-abel-tasman`;

@@ -13136,7 +13136,7 @@ call(15, "echo deckhand-o0 src/o0.py; shipyard next", 9999)  # a sailor's name a
 open(logs + "/bystander.jsonl", "w").write(json.dumps(chat.pop()) + "\n")
 call(15, "echo s/deckhand-o0-o0", 9999, side=True)
 chat.sort(key=lambda r: r["timestamp"])
-add(logs + "/captain.jsonl", {"type": "custom-title"}, *chat)
+add(logs + "/captain.jsonl", {"type": "custom-title"}, {"type": "user", "timestamp": z(-600)}, *chat)
 add(logs + "/resumed.jsonl", *chat[:5])
 CTPY
 ct_new() { # ct_new NAME [KNOB=N ...]
@@ -13348,13 +13348,16 @@ spec = importlib.util.spec_from_file_location("t", sys.argv[1]); t = importlib.u
 job = dict(words=["parser"], names=re.compile(r"(?<![\w./-])parser(?![\w/-]|\.\w)"), number="7", real="/r")
 said = lambda text, cwd="/r": t.names(dict(all=text, cwd=cwd), job)
 line = lambda s: (t.REACHED.findall(s) or [None])[-1]
-for s, want in (("Number reached: 150 files. Missing check.", "150"), ("**Number reached:** 1.8", "1.8"), ("reached 2,000 rows", "2,000"),
+for s, want in (("Number reached: 150 files. Missing check.", "150"), ("**Number reached:** 1.8", "1.8"), ("Number reached: 2,000 rows", "2,000"),
+                ("Reached step 4 without errors", None), ("I reached 5 files", None), ("Number reached: 10k", None),
                 ("Number reached: not measured, the target was 200 files", None), ("Number reached: from 19 minutes to 1.8", None),
                 ("Number reached: 150, up from 90", None), ("Number reached: 200 was not reached", None),
                 ("Number reached: 200, I couldn't measure it", None), ("Number reached: p95 unchanged", None)):
     assert t.reached_in(s) == want, (s, t.reached_in(s))
 assert t.reached_in("Number reached: 5\nNumber reached: not measured") is None and t.reached_in("no such line") is None
-assert t.one_number("p95 no slower than today") is None and t.one_number("p95 under 200ms") == "200" and t.one_number("v1.2") is None
+assert t.one_number("p95 no slower than today") is None and t.one_number("p95 under 200 ms") == "200" and t.one_number("v1.2") is None
+for s in ("under 10k tokens", "1.5M rows", "1e6", "200ms", "10_000", "10 thousand rows", "~200", "-5", "3x faster"):
+    assert t.one_number(s) is None, s
 assert t.hit([(t.math.inf * -1, 0)], 5, 9) is False
 import tempfile, os
 f = tempfile.mkstemp()[1]
@@ -13398,6 +13401,71 @@ ct_new locked; mkdir "$CTW/chats/shut"; chmod 0 "$CTW/chats/shut"
 if [ -r "$CTW/chats/shut" ]; then echo "  SKIP  card-trial: this user can read a folder with no rights"
 else ct_run; ct_has "an unreadable chat folder is said" "unreadable spot(s) in the captain's chats"; ct_last "and nothing is kept over it" drop; fi
 chmod 700 "$CTW/chats/shut"
+
+# ---- nothing missing, broken, late or never closed makes a number smaller without saying so
+ct_chat() { # ct_chat TIME CWD COMMAND TOKENS: one more call of the captain
+  jq -nc --arg t "$1" --arg w "$2" --arg c "$3" --argjson k "$4" '{type:"assistant",timestamp:$t,cwd:$w,
+    message:{id:("zz"+$t),role:"assistant",content:[{type:"tool_use",id:("uz"+$t),name:"Bash",input:{command:$c}}],usage:{cache_read_input_tokens:$k}}}' >> "$CTW/chats/p/captain.jsonl"
+}
+ct_ev() { printf '%s\n' "$@" >> "$CTM/.charles/dispatches.jsonl"; }
+ct_proj() { grep -E "^with +proj/$1 " <<<"$ct_out" | grep -qF -- "$2"; ct_t "$3" $?; }
+
+ct_new tornlate; ct_ev '{"ts":"2027-01-19T00:00:00Z","event":"start","lane":"implement","run":"z","branch":"else"}' '{"torn'; ct_run
+ct_proj n3 "faults-after-merge=unknown " "a broken log line after the merge leaves the later faults unknown"
+ct_last "and nothing is kept over it" drop
+
+# jobs that ended, or only stopped leaving records, take no share of later calls
+ct_new stale
+for ct_j in closed quiet; do
+  printf '%s\n' '{"event":"piece","id":"'$ct_j'","goal":"g","aim":"small","files":["a"],"at":"2027-01-05T00:00:00Z"}' \
+    '{"event":"start","id":"'$ct_j'","sailor":"x","branch":"s/x-'$ct_j'","at":"2027-01-05T00:00:00Z"}' >> "$CTW/wh/proj/queue.jsonl"
+  ct_ev '{"ts":"2027-01-05T00:10:00Z","event":"start","lane":"review","run":"r-'$ct_j'","branch":"s/x-'$ct_j'","flow_run_id":"run-'$ct_j'"}'
+  mkdir "$CTM/.charles/runs/run-$ct_j"; ct_chat "2027-01-05T00:0${#ct_j}:00Z" "$CTM" "git log s/x-$ct_j" 1
+done
+printf '# Run\n\n## Outcome\n\nABANDONED\n\n## Abandoned\n\nclosed: 2027-01-05T01:00:00Z\n' > "$CTM/.charles/runs/run-closed/RUN.md"
+printf '# Run\n' > "$CTM/.charles/runs/run-quiet/RUN.md"
+# a line written long after the close does not open the job again
+echo '{"id":"closed","kind":"captain","time":"2027-01-30T00:00:00Z"}' >> "$CTS/mover.jsonl"; ct_run
+ct_proj n3 "steps=3 " "a closed run and a job gone quiet take no share later"
+
+# a call made inside the job's folder is the job's, unless it names another
+ct_new inside; ct_chat 2027-01-10T06:15:00Z "$CTW/trees/deckhand-n3" "git commit -qm x" 500
+ct_chat 2027-01-10T06:16:00Z "$CTW/trees/deckhand-n3" "shipyard card o0" 500; ct_run
+ct_proj n3 "steps=4 " "a call from inside the job's folder counts for it"
+ct_has "and one there about another job does not" "captain tool calls that were no job's: 2"
+
+# finished reviews the run never recorded; one that failed, stopped or never ended is not one
+ct_new twice; ct_ev '{"ts":"2027-01-10T04:52:00Z","event":"end","lane":"review","run":"rv-n2","rc":0}' \
+  '{"ts":"2027-01-10T05:00:00Z","event":"start","lane":"review","run":"rv2","flow_run_id":"run-n2"}' \
+  '{"ts":"2027-01-10T05:10:00Z","event":"end","lane":"review","run":"rv2","rc":0}' \
+  '{"ts":"2027-01-10T06:52:00Z","event":"end","lane":"review","run":"rv-n3","rc":0}' \
+  '{"ts":"2027-01-10T07:00:00Z","event":"start","lane":"review","run":"rv3","branch":"s/deckhand-n3-n3","flow_run_id":"run-n3"}' \
+  '{"ts":"2027-01-10T07:01:00Z","event":"end","lane":"review","run":"rv3","rc":143}' \
+  '{"ts":"2027-01-10T07:02:00Z","event":"start","lane":"review","run":"rv4","branch":"s/deckhand-n3-n3","flow_run_id":"run-n3"}'; ct_run
+ct_proj n2 "rounds=unknown faults-review=unknown " "two finished reviews and one recorded round is unknown"
+ct_proj n3 "rounds=1 faults-review=1 " "a failed and a never-ended review do not count"
+
+# the latest turn's report was not kept: the earlier number is not the answer
+ct_new report; ct_ev '{"ts":"2027-01-10T00:46:00Z","event":"start","lane":"implement","run":"im2","branch":"s/deckhand-n0-n0","soldier":"deckhand-n0"}' \
+  '{"ts":"2027-01-10T00:47:00Z","event":"end","lane":"implement","run":"im2","rc":0}'; ct_run
+ct_proj n0 "reached=unknown " "a later turn with no kept report leaves the number unknown"
+
+# a broken line of the list or the log inside a job's time: its start, names or folder may be in it
+ct_new hidden; sed -i '/"id": "o3", "sailor"/i {"torn' "$CTW/wh/proj/queue.jsonl"; ct_run
+grep -qE '^without +proj/o3 +steps=unknown .* tokens=unknown minutes=unknown ' <<<"$ct_out"; ct_t "a broken list line before a job's start: its steps, tokens and time are unknown" $?
+ct_new hidlog; sed -i '/"run": "rv-o3"/i {"torn' "$CTM/.charles/dispatches.jsonl"; ct_run
+grep -qE '^without +proj/o3 +steps=unknown .* tokens=unknown ' <<<"$ct_out"; ct_t "a broken log line in a job's time: its steps and tokens are unknown" $?
+
+# chat logs that no longer reach back to a job's start have been cleared away
+ct_new cleared; sed -i '/T\|/{/"type": "user"/d}' "$CTW/chats/p/captain.jsonl"; rm "$CTW/chats/p/"sailor* "$CTW/chats/p/bystander.jsonl"; ct_run
+grep -qE '^without +proj/o0 +steps=unknown .* tokens=unknown ' <<<"$ct_out"; ct_t "a job older than every chat log has unknown steps" $?
+
+# skipped chats that named a job are counted, and partial counts say so
+ct_new skipped; jq -nc '{type:"assistant",timestamp:"2027-01-01T00:15:00Z",cwd:"/gone/tree",message:{id:"g",content:[{type:"tool_use",id:"ug",input:{command:"git log s/deckhand-o0-o0"}}]}}' > "$CTW/chats/p/gone.jsonl"; ct_run
+ct_has "a skipped chat that named a job is counted" "skipped chats (begun in a worktree or a folder now gone) that named a counted job: 1"
+ct_has "the mover total says how many jobs it is from" "no record, from 10 of 20 jobs"
+printf '{"torn\n' >> "$CTW/chats/p/captain.jsonl"; ct_run
+ct_has "with an unreadable chat line the count of no job's calls is a floor" "captain tool calls that were no job's: at least "
 
 ct_new dear read=5000; ct_run
 ct_last "more tokens with cards is drop" drop
