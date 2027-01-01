@@ -12447,7 +12447,7 @@ fc_ev() { # fc_ev FLOW REVIEW-RUN HEAD RC [FINDINGS-JSON]: a review's start and 
      | ., (. + {event:"end",rc:$rc} + (if $x == null then {} else {review:{verdict:"GAPS FOUND",findings:$x}} end))' >> "$FCR/.charles/dispatches.jsonl"
 }
 fc_f() { jq -nc --arg t "$1" --arg r "$2" --arg f "${3:-app}" '{severity:"Required",title:$t,file:$f,line:1,repro:$r}'; }
-fc_all="[$(fc_f 'é real' '`grep -q fixed app`' "$FCR/app:1"),$(fc_f passes true),$(fc_f 'always fails' false),$(fc_f none 'none (by eye)'),$(fc_f slow 'sleep 30'),$(fc_f missing 'grep -q fixed app || no-such-command-fc'),{\"severity\":\"Nit\",\"title\":\"nit\",\"file\":null,\"line\":null,\"repro\":null}]"
+fc_all="[$(fc_f 'é real' '`grep -q fixed app`' "$FCR/app:9"),$(fc_f passes true app:7 | jq -c '.line = null'),$(fc_f 'always fails' false),$(fc_f none 'none (by eye)'),$(fc_f slow 'sleep 30'),$(fc_f missing 'grep -q fixed app || no-such-command-fc'),{\"severity\":\"Nit\",\"title\":\"nit\",\"file\":null,\"line\":null,\"repro\":null}]"
 fc_run r-ok '1 proven, 0 dropped; open: 0' "$fc_merge"
 printf '{"base":"%s","merge_commit":null}\n' "$fc_base" > "$FCR/.charles/runs/r-ok/mission.json"
 fc_ev r-ok rv-ok "$fc_head" 0 "$fc_all"
@@ -12476,7 +12476,7 @@ printf '#!/usr/bin/env bash\necho "$*" >> "%s/bwrap.log"\nwhile [ $# -gt 0 ]; do
 fc_py() { fc_out="$(PATH="$FC/bin:$PATH" TMPDIR="$FC/tmp" python3 "$FCS" "$@" 2>&1)"; fc_rc=$?; }
 fc_before="$(fc_hash)"
 fc_py --out "$FCO" --chats "$FC/chats" "$FCR"; fc_sum="$fc_out"
-fc_want='cases: 3
+fc_want='cases: 4
 cases with a real finding: 0
 skipped runs: 6
   RUN.md names a review, but there is no review event or saved review: 1
@@ -12491,20 +12491,20 @@ skipped runs: 6
     repo/s-gone
   unsafe run id: 1
     repo/../evil
-past runs: 9'
-# r-cut is a case too, with its findings unread
-fc_want="${fc_want/cases: 3/cases: 4}"; fc_want="${fc_want/past runs: 9/past runs: 10}"
+past runs: 10
+reviews outside any run (not counted): 1'
 [ "$fc_rc" -eq 0 ] && [ "$fc_sum" = "$fc_want" ]; fc_t "every run is a case or listed with its reason, and they add up" $?
 fc_case() { echo "$FCO"/repo-*/"$1"; }
 fc_q() { fc_out="$(cat "$(fc_case "$1")/case.json")"; jq -e --arg b "$fc_base" --arg h "$fc_head" --arg m "$fc_merge" --arg repo "$FCR" "$2" <<<"$fc_out" >/dev/null; }
 fc_q r-ok '.repo == $repo and .run == "r-ok" and .base == $b and .reviewed == $h and .merge_commit == $m and .plan == {path:"docs/p q.md",text:"# plan é\n"}
   and (.diff | contains("+broken")) and .proof == ["1 proven, 0 dropped; open: 0"] and (.findings | length) == 7 and all(.findings[]; .state == "unknown")
   and (.findings[0] | .severity == "Required" and .title == "é real" and .file == "app" and .line == 1 and .repro == "`grep -q fixed app`")
-  and .findings[6].severity == "Nit" and .unread_reviews == []'; fc_t "a case holds the commits, the plan at the reviewed commit and every finding, states unknown" $?
+  and (.findings[1] | .file == "app" and .line == 7) and .findings[6].severity == "Nit" and .unread_reviews == []'; fc_t "a case holds the commits, the plan at the reviewed commit and every finding, states unknown" $?
 fc_q r-saved '.findings[0].title == "saved" and .base == $b and .merge_commit == $m and .plan == {path:"docs/p q.md",text:"# plan é\n"}' \
   && fc_q r-chat '.findings[0].title == "from chat" and .base == null and .merge_commit == null' \
   && fc_q r-cut '.findings == null and .unread_reviews == ["rv-chat-2"]'; fc_t "saved reviews and chats are read; a cut report is unread, not empty" $?
 fc_py --out "$FC/nochat" "$FCR"; fc_out="$(cat "$FC"/nochat/repo-*/r-chat/case.json)"; jq -e '.findings == null' <<<"$fc_out" >/dev/null; fc_t "chats are read only with --chats" $?
+[ "$(fc_hash)" = "$fc_before" ]; fc_t "the first builds changed no source" $?
 fc_git worktree add -q "$FC/wt 2" "$fc_head"; fc_py --out "$FC/fromwt" --chats "$FC/chats" "$FC/wt 2" "$FCR"
 fc_out="$(diff -r "$FCO" "$FC/fromwt" 2>&1)"; fc_t "a linked worktree is read as its main checkout, once" $?; fc_git worktree remove "$FC/wt 2"; fc_before="$(fc_hash)"
 cp -r "$FCO" "$FC/first"; fc_py --out "$FCO" --chats "$FC/chats" "$FCR"; fc_out="$(diff -r "$FC/first" "$FCO" 2>&1)"; fc_t "two runs on the same data give the same bytes" $?
@@ -12514,6 +12514,8 @@ fc_no() { fc_py --out "$1" "$FCR"; [ "$fc_rc" -eq 2 ] && [[ "$fc_out" == *"nothi
 ln -s "$FCR/docs" "$FC/link"; mkdir -p "$FCR/private/kept"; echo x > "$FCR/private/kept/f"; fc_git add -f private/kept/f
 fc_no "$FCR/cases" && fc_no "$FCR" && fc_no "$FCR/.git/cases" && fc_no "$FC/link/cases" && fc_no "$FCR/private/kept" \
   && [ ! -e "$FCR/cases" ] && [ ! -e "$FCR/.git/cases" ] && [ ! -e "$FCR/docs/cases" ] && [ "$(ls "$FCR/private/kept")" = f ]; fc_t "an --out that git does not ignore is refused and nothing is written" $?
+fc_no "$FCR/.charles/runs" && fc_no "$FCR/.charles" && fc_no "$FCR/.charles/new" && [ ! -e "$FCR/.charles/new" ] \
+  && [ -z "$(find "$FCR/.charles" -name case.json)" ]; fc_t "an --out inside the source's .charles is refused" $?
 fc_git rm -qf private/kept/f; fc_py --out "$FCR/private/new é" "$FCR"; [ "$fc_rc" -eq 0 ] && [ -d "$FCR/private/new é" ]; fc_t "an ignored folder in a repo is accepted" $?
 rm -rf "$FCR/private"
 mkdir -p "$FC/trap/$(basename "$(dirname "$(fc_case r-ok)")")"; ln -s "$FCR/docs" "$FC/trap/$(basename "$(dirname "$(fc_case r-ok)")")/r-ok"
@@ -12523,7 +12525,7 @@ fc_before="$(fc_hash)"; fc_py --recheck "$(fc_case r-ok)" --timeout 2
 [ "$fc_rc" -eq 0 ] && [ "$(grep -o '^finding [0-9]: [a-z]*' <<<"$fc_out" | awk '{print $3}' | tr '\n' ' ')" = "real unknown unknown unknown unknown unknown unknown " ]
 fc_t "recheck: real only when the repro fails at the reviewed commit and passes at the merge" $?
 fc_q r-ok '[.findings[].state] == ["real","unknown","unknown","unknown","unknown","unknown","unknown"]' \
-  && grep -q 'over the time limit' "$(fc_case r-ok)/recheck-5.txt" && grep -q 'exit 127' "$(fc_case r-ok)/recheck-6.txt" && [ ! -e "$(fc_case r-ok)/recheck-4.txt" ]; fc_t "recheck: states and output are saved" $?
+  && grep -q 'over the time or output limit' "$(fc_case r-ok)/recheck-5.txt" && grep -q 'exit 127' "$(fc_case r-ok)/recheck-6.txt" && [ ! -e "$(fc_case r-ok)/recheck-4.txt" ]; fc_t "recheck: states and output are saved" $?
 fc_out="$(cat "$FC/bwrap.log")"; [[ "$fc_out" == *"--unshare-all --die-with-parent --new-session --ro-bind / / "*"--tmpfs /run"* ]]; fc_t "recheck: every repro is run without network on a read-only disk" $?
 fc_out="$(ls -A "$FC/tmp")"; [ -z "$fc_out" ] && [ "$(fc_hash)" = "$fc_before" ]; fc_t "recheck: its checkouts are removed and the source is untouched" $?
 cp "$(fc_case r-ok)/case.json" "$FC/rechecked.json"; fc_py --out "$FCO" --chats "$FC/chats" "$FCR"
@@ -12533,6 +12535,27 @@ fc_print() { # fc_print BYTES -> the saved output of a repro that prints that ma
   fc_py --recheck "$(fc_case r-ok)"; fc_out="$(head -n 2 "$(fc_case r-ok)/recheck-1.txt" | tr -d '\0')"
 }
 fc_print 100000; [[ "$fc_out" != *"[cut:"* ]] && fc_print 100001 && [[ "$fc_out" == *"[cut: the first 1 bytes are not kept]"* ]]; fc_t "recheck: output over the limit says it was cut" $?
+fc_big() { # fc_big BYTES STATE: a repro that prints that many where the fault shows ends in that state
+  jq --arg r "grep -q fixed app || { head -c $1 /dev/zero; false; }" '.findings = [.findings[0] | .repro = $r]' "$FC/rechecked.json" > "$(fc_case r-ok)/case.json"
+  fc_py --recheck "$(fc_case r-ok)"; [[ "$fc_out" == "finding 1: $2 "* ]]
+}
+fc_big 49999999 real && fc_big 50000001 unknown && [ "$(stat -c %s "$(fc_case r-ok)/recheck-1.txt")" -lt 200000 ]; fc_t "recheck: a repro stopped at the output limit is unknown, one under it is judged" $?
+# a made-up home with made-up keys, and one tool on PATH
+FCH="$FC/home é"; mkdir -p "$FCH/.claude" "$FCH/.ssh" "$FCH/bin" "$FCH/keys/bin"
+for fc_k in .claude/.credentials.json .ssh/id_rsa keys/bin/server.pem; do echo made-up-secret > "$FCH/$fc_k"; done
+printf '#!/bin/sh\necho tool-ran\n' > "$FCH/bin/fc-tool"; chmod +x "$FCH/bin/fc-tool"
+fc_out="$(HOME="$FCH" PATH="$FCH/bin:$FCH/keys/bin:$FCH/.ssh:$FCH:/usr/bin:/bin" python3 -I -B - "$FCS" "$FCH" 2>&1 <<'PY'
+import importlib.util, os, pwd, sys
+spec = importlib.util.spec_from_file_location("f", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+home, real = os.path.realpath(sys.argv[2]), os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+a = m.sandbox("/x/side", "/x/objects")
+hidden = [a[i + 1] for i, v in enumerate(a) if v == "--tmpfs"]
+bound = [a[i + 2] for i, v in enumerate(a) if v in ("--ro-bind", "--bind")]
+assert home in hidden and real in hidden, hidden
+assert [b for b in bound if b.startswith(home)] == [home + "/bin"], bound
+assert a.index(home) < a.index(home + "/bin") and a.index(real) < a.index("/x/side"), a
+PY
+)"; fc_t "recheck: the sandbox hides the home folder and gives back only tool folders with no key file" $?
 jq '.findings = [.findings[0] | .repro = "echo $$ > \"'"$FC"'/pid\"; sleep 60"]' "$FC/rechecked.json" > "$(fc_case r-ok)/case.json"
 PATH="$FC/bin:$PATH" TMPDIR="$FC/tmp" python3 "$FCS" --recheck "$(fc_case r-ok)" >/dev/null 2>&1 & fc_bg=$!
 for _ in $(seq 200); do [ -s "$FC/pid" ] && break; sleep 0.05; done
@@ -12541,10 +12564,14 @@ fc_out="rc=$fc_rc $(ls -A "$FC/tmp")"; [ -s "$FC/pid" ] && [ "$fc_rc" -eq 143 ] 
 printf '#!/usr/bin/env bash\nexit 1\n' > "$FC/bin/bwrap"; rm -f "$(fc_case r-saved)/recheck.json"
 fc_py --recheck "$(fc_case r-saved)"; [ "$fc_rc" -eq 2 ] && [[ "$fc_out" == *"nothing was run"* ]] && [ ! -e "$(fc_case r-saved)/recheck.json" ]; fc_t "recheck: no sandbox, nothing runs" $?
 if bwrap --unshare-all --ro-bind / / true >/dev/null 2>&1; then
-  fc_net='python3 -c "import socket; socket.create_connection((\"1.1.1.1\", 53), 3)" || echo no-net; touch "'"$FCR"'/hit" || echo no-write; false'
+  fc_net='python3 -c "import socket; socket.create_connection((\"1.1.1.1\", 53), 3)" || echo no-net; touch "'"$FCR"'/hit"; echo x >> "'"$FCR"'/app"; echo tried; false'
   jq --arg r "$fc_net" '.findings = [.findings[0] | .repro = $r]' "$FC/rechecked.json" > "$(fc_case r-ok)/case.json"
-  fc_out="$(python3 "$FCS" --recheck "$(fc_case r-ok)" 2>&1; cat "$(fc_case r-ok)/recheck-1.txt")"
-  grep -q '^no-net$' <<<"$fc_out" && grep -q '^no-write$' <<<"$fc_out" && [ ! -e "$FCR/hit" ]; fc_t "recheck: the real sandbox has no network and cannot write the source" $?
+  # a path under /tmp or the home folder is an empty stand-in inside the sandbox, so a write there may succeed: the real source is what counts
+  fc_before="$(fc_hash)"; fc_out="$(python3 "$FCS" --recheck "$(fc_case r-ok)" 2>&1; cat "$(fc_case r-ok)/recheck-1.txt")"
+  grep -q '^no-net$' <<<"$fc_out" && grep -q '^tried$' <<<"$fc_out" && [ ! -e "$FCR/hit" ] && [ "$(fc_hash)" = "$fc_before" ]; fc_t "recheck: the real sandbox has no network and cannot write the source" $?
+  jq --arg r 'fc-tool; cat "'"$FCH"'/.claude/.credentials.json" "'"$FCH"'/.ssh/id_rsa" "'"$FCH"'/keys/bin/server.pem"; false' '.findings = [.findings[0] | .repro = $r]' "$FC/rechecked.json" > "$(fc_case r-ok)/case.json"
+  HOME="$FCH" PATH="$FCH/bin:$FCH/keys/bin:$PATH" python3 "$FCS" --recheck "$(fc_case r-ok)" >/dev/null 2>&1; fc_out="$(cat "$(fc_case r-ok)/recheck-1.txt")"
+  grep -q '^tool-ran$' <<<"$fc_out" && ! grep -q made-up-secret <<<"$fc_out"; fc_t "recheck: a repro cannot read the home folder's keys, and can run a tool from it" $?
 else
   echo "  SKIP  fault-cases: bwrap cannot make a sandbox here; the real no-network check did not run"
 fi

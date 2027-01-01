@@ -572,8 +572,9 @@ It ends with the number of cases and every run that is not one, by reason.
 A finding's state is `unknown` unless a record says otherwise; the old records
 only count proven findings, they do not name them. `--recheck <case folder>` runs
 each finding's repro (a shell command a model wrote) in throwaway checkouts of
-the reviewed and the merge commit, under `bwrap`: no network, the disk read-only
-except the checkout. `real` means it failed at the first and passed at the
+the reviewed and the merge commit, under `bwrap`: no network, the home folder
+hidden (its tool folders on `PATH` stay, unless they hold a key file), the disk
+read-only except the checkout. `real` means it failed at the first and passed at the
 second. Without a working `bwrap` nothing runs.
 
 ## UI polish is a router, not a flow

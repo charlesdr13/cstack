@@ -19,6 +19,8 @@ Aim: every past run is either a case or listed with the reason it is not; two ru
 - R2: no record names a dropped finding today, so "dropped" is not written yet. The counts are never used to work out which one it was.
 - A run with several reviews is one case: its reviewed commit is that of the first review with findings, and each finding carries its own.
 - A repro that only prints a wrong result and exits 0 stays unknown.
+- R5: a repro cannot read the home folder, because its output is saved. Only PATH folders under home without a key file come back. A tool that needs files beside its PATH folder is then missing, and its finding stays unknown.
+- R5: a repro whose output reaches the size limit is unknown. One that hits the limit on another file and hides the exit code is not detected.
 
 ## Verification
 

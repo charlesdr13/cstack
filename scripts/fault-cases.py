@@ -7,7 +7,8 @@ until a record says otherwise; no old record does, only --recheck writes one. Ev
 and the output is private: a folder inside a git repo that does not ignore it is refused.
 
 --recheck runs each finding's repro (model-written shell) in throwaway checkouts of the reviewed and the
-merge commit, under bwrap: no network, the disk read-only except the checkout. Without bwrap nothing runs.
+merge commit, under bwrap: no network, no home folder, the disk read-only except the checkout. Without bwrap
+nothing runs.
 """
 import argparse
 import contextlib
@@ -15,7 +16,9 @@ import hashlib
 import importlib.util
 import json
 import os
+import pwd
 import re
+import resource
 import signal
 import subprocess
 import sys
@@ -30,6 +33,9 @@ roster = reflect.roster
 git, text, maybe = roster.git, roster.text, roster.maybe
 
 KEPT = 100_000  # bytes of a repro's output that are saved
+MOST = 50_000_000  # bytes any one file of a running repro may reach
+KEYS = re.compile(r"\.env(\..*)?|\.netrc|\.npmrc|\.?credentials(\.json|\.toml)?|auth\.json|hosts\.yml"
+                  r"|id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key|p12|pfx)")
 SEVERITIES = ("Critical", "Required", "Nit")
 
 
@@ -198,7 +204,10 @@ def commit(repo, sha):
 def finding(repo, review, f):
     # findings_of makes the file relative to the review's folder; a made-up title keeps it from dropping the entry
     where = reflect.findings_of(repo, "", {"dir": review["dir"], "review": {"findings": [{"title": "-", "file": f.get("file")}]}})
-    return {"severity": f["severity"], "title": f.get("title"), "file": where[0]["file"] or None, "line": f.get("line"),
+    line, at = f.get("line"), re.search(r":(\d+)", f.get("file") or "")  # findings_of cuts "path:line" to the path
+    if line is None and at:
+        line = int(at.group(1))
+    return {"severity": f["severity"], "title": f.get("title"), "file": where[0]["file"] or None, "line": line,
             "repro": f.get("repro"), "state": "unknown", "review": review["run"], "reviewed": review["head"]}
 
 
@@ -281,6 +290,11 @@ def main_checkout(path):
 def build(out, repos, chat_folder):
     out = os.path.realpath(out)
     why = refusal(out)
+    if not why:  # ignored by git, but a source all the same
+        for repo in [*repos, *map(main_checkout, repos)]:
+            records = os.path.realpath(os.path.join(repo, ".charles"))
+            if os.path.commonpath([records, out]) == records:
+                why = "%s is inside the records that are read" % out
     if why:
         die(why + "; nothing was written")
     if chat_folder and not os.path.isdir(chat_folder):
@@ -295,9 +309,9 @@ def build(out, repos, chat_folder):
         runs = {text(r, "flow_run_id") for r in records} | {r["flow"] for r in reviews.values()}
         with contextlib.suppress(FileNotFoundError):
             runs |= set(roster.folders(os.path.join(repo, ".charles", "runs")))
-        outside += sum(not r["flow"] for r in reviews.values())
-        name = "%s-%s" % (os.path.basename(repo), hashlib.sha256(os.fsencode(repo)).hexdigest()[:8])
         # "soldier:<name>" is the log's stand-in for a sailor's turn, not a run
+        outside += sum(not r["flow"] or r["flow"].startswith("soldier:") for r in reviews.values())
+        name = "%s-%s" % (os.path.basename(repo), hashlib.sha256(os.fsencode(repo)).hexdigest()[:8])
         for run in sorted(r for r in runs if r and not r.startswith("soldier:")):
             label = roster.printable("%s/%s" % (os.path.basename(repo), run), 200)
             if run.startswith(".") or "/" in run or "\0" in run:
@@ -330,21 +344,42 @@ def build(out, repos, chat_folder):
 
 # ---- recheck ---------------------------------------------------------------------------------------
 
-def sandbox(tmp, side, objects):
-    """No network, no other process, nothing writable but this checkout and its own /tmp."""
+def keyless(folder):
+    return not any(KEYS.fullmatch(n) for _, dirs, files in os.walk(folder) for n in dirs + files)
+
+
+def sandbox(side, objects):
+    """No network, no other process, nothing writable but this checkout and its own /tmp, and no home folder."""
+    homes = {os.path.realpath(h) for h in (os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir)
+             if os.path.isdir(h)}
+    if "/" in homes:
+        die("the home folder is /, which cannot be hidden; nothing was run")
+    path = os.environ.get("PATH", os.defpath)
+    # shortcut: only the PATH folders themselves come back, so a tool that needs files beside them (node's lib,
+    # rustup's toolchains) is missing and its repro stays unknown; bind those when real cases need them
+    tools = []
+    for folder in dict.fromkeys(os.path.normpath(p) for p in path.split(os.pathsep) if os.path.isabs(p)):
+        real = os.path.realpath(folder)
+        if (os.path.isdir(real) and any((p + "/").startswith(h + "/") for h in homes for p in (folder, real))
+                and not any((h + "/").startswith(real.rstrip("/") + "/") for h in homes) and keyless(real)):
+            tools += ["--ro-bind", real, folder]
     return ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--ro-bind", "/", "/", "--dev", "/dev",
-            "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run", "--ro-bind", objects, objects, "--bind", side, side,
-            "--chdir", side, "--clearenv", "--setenv", "PATH", os.environ.get("PATH", os.defpath),
+            "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run", *(a for h in sorted(homes) for a in ("--tmpfs", h)),
+            *tools, "--ro-bind", objects, objects, "--bind", side, side,
+            "--chdir", side, "--clearenv", "--setenv", "PATH", path,
             "--setenv", "HOME", "/tmp", "--setenv", "LANG", "C.UTF-8", "--"]
 
 
 def run_repro(command, limit, log):
-    """The exit code, or None when it ran over the time limit."""
+    """The exit code, or None when it ran over the time limit or filled its output limit."""
     with open(log, "wb") as f:
         child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT,
-                                 start_new_session=True)
+                                 start_new_session=True,
+                                 preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (MOST, MOST)))
         try:
-            return child.wait(timeout=limit)
+            code = child.wait(timeout=limit)
+            # the writer gets SIGXFSZ, but `yes; false` would hide that: the full file is what shows it
+            return None if os.fstat(f.fileno()).st_size >= MOST else code
         except subprocess.TimeoutExpired:
             return None
         finally:
@@ -379,9 +414,9 @@ def check(repo, objects, f, merge, limit):
             if (git(tmp, "clone", "-q", "--shared", "--no-checkout", repo, side) is None
                     or git(side, "-c", "core.hooksPath=/dev/null", "checkout", "-q", "--detach", sha) is None):
                 return "unknown", "cannot check out the %s commit" % label, output
-            code = run_repro(sandbox(tmp, side, objects) + ["bash", "-c", repro], limit, log)
+            code = run_repro(sandbox(side, objects) + ["bash", "-c", repro], limit, log)
             output += b"== %s %s: %s\n" % (label.encode(), sha.encode(),
-                                           b"over the time limit" if code is None else b"exit %d" % code) + tail(log) + b"\n"
+                                           b"over the time or output limit" if code is None else b"exit %d" % code) + tail(log) + b"\n"
             codes.append(code)
             # 126/127: the command could not run; below 0 or 128 and up: killed
             if code is None or not 0 <= code < 126:
@@ -405,10 +440,10 @@ def recheck(folder, limit):
     common = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if common is None:
         die("%s is not a git repo" % repo)
-    objects = os.path.realpath(common.rstrip("\n"))
+    objects = os.path.realpath(os.path.join(common.rstrip("\n"), "objects"))
     with tempfile.TemporaryDirectory(prefix="fault-cases-") as probe:
         try:
-            works = subprocess.run(sandbox(probe, probe, objects) + ["true"], capture_output=True, timeout=60).returncode == 0
+            works = subprocess.run(sandbox(probe, objects) + ["true"], capture_output=True, timeout=60).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             works = False
     if not works:
