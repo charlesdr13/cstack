@@ -11868,7 +11868,9 @@ cd_old done; echo '{"id":' > "$cd_was"; cd_says "a damaged old card counts as no
 [[ "$(cat "$W/cd.said")" != *"cannot read"* ]]; wc_t "card: and is not reported as a damaged card" $?
 cd_old done; jq -c '.commit = 5' "$cd_was" > "$W/q"; cp "$W/q" "$cd_was"; cd_says "an old card with a wrong kind of value counts as none" '.stage == "its worktree is gone"'
 cd_old done; cd_pass2; cp "$(cd_dir "$W/wh")/.cards/parser.json" "$cd_was"; rm "$(cd_dir "$W/wh")/.cards/parser.json"; cd_says "an old card equal to the new one is still written here" '.commit == "abc123"'
-cd_old done; chmod 000 "$cd_was"; cd_says "an unreadable old card counts as none" '.stage == "its worktree is gone"'; chmod 600 "$cd_was"
+if [ "$(id -u)" -eq 0 ]; then echo "  SKIP  card: an unreadable old card: root reads it anyway"
+else cd_old done; chmod 000 "$cd_was"; cd_says "an unreadable old card counts as none" '.stage == "its worktree is gone"'; chmod 600 "$cd_was"
+fi
 cd_old done; mv "$cd_was" "$W/wh/proj/.cards/parser.conflict-box-1.json"; cd_says "a sync copy of an old card is not read" '.stage == "its worktree is gone"'
 cd_old done; cd_before="$(cd_old_snap)"; wn_next "$W/proj"; env WARCAMP_HOME="$W/wh" bash "$WCS" card parser "$W/proj" >/dev/null 2>&1
 [ "$(cd_old_snap)" = "$cd_before" ] && [ -f "$(cd_dir "$W/wh")/.cards/parser.json" ] && [ -f "$(cd_dir "$W/wh")/mover.jsonl" ]; wc_t "card: after next the old folder is byte for byte the same" $?
@@ -11955,7 +11957,9 @@ for stage in ("soldier working", "review running", "findings open"):
         print("[blank: %s]" % stage, end="")
 EOF2
 )"; wc_out="$mv_out"; [ -z "$mv_out" ]; wc_t "mover: word stems, and no step with a blank at any stage" $?
-cd_new mv-stale; wn_seen; wn_next; wc_commit src/late.txt; chmod 555 "$(cd_dir "$W/wh")/.cards"; wn_next; chmod 755 "$(cd_dir "$W/wh")/.cards"; wc_out="$(mv_line)"; jq -e '.kind == "captain" and (.judged | not)' <<<"$wc_out" >/dev/null; wc_t "mover: a card that was not refreshed is not judged" $?
+if [ "$(id -u)" -eq 0 ]; then echo "  SKIP  mover: a card that was not refreshed: root writes it anyway"
+else cd_new mv-stale; wn_seen; wn_next; wc_commit src/late.txt; chmod 555 "$(cd_dir "$W/wh")/.cards"; wn_next; chmod 755 "$(cd_dir "$W/wh")/.cards"; wc_out="$(mv_line)"; jq -e '.kind == "captain" and (.judged | not)' <<<"$wc_out" >/dev/null; wc_t "mover: a card that was not refreshed is not judged" $?
+fi
 cd_new mv-locked; echo x > "$W/wt/src/new.txt"; wn_next; mkdir "$W/facts"; mv_facts
 jq -nc '({event:"piece",id:"other",goal:"count",aim:"small",files:["src/"],prove:["true"],sailor:"rex",captain:"cap"})' >> "$W/wh/proj/queue.jsonl"
 mkdir "$(cd_dir "$W/wh")/.cards/other.json"; rm "$(cd_dir "$W/wh")/mover.jsonl"; : > "$(cd_dir "$W/wh")/.tmp-mover-left"; : > "$(cd_dir "$W/wh")/.tmp-other"
@@ -12021,7 +12025,7 @@ wc_out="$(cat "$(cd_dir "$W/wh")/mover.jsonl")"; [ "$(mv_n)" = 4 ] && [ "$(jq -c
 
 # R7: what was done after each line
 mv_cmp() { wc_out="$(env WARCAMP_HOME="$W/wh" bash "$WCS" mover compare "$W/proj" 2>&1)"; wc_rc=$?; [[ "$wc_out" == *"$2"* ]]; wc_t "mover compare: $1" $?; }
-mv_later() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+mv_later() { date -u -d '+5 sec' +%Y-%m-%dT%H:%M:%SZ; }  # the line's own second proves no order
 cd_new mv-same; wn_next; mv_cmp "an empty record gives 0 same" "steps: 0 same, 0 different, 1 no record; nothing to do: 0; captain decisions: 0; cannot judge: 0"
 wc_add warcamp x y z "{event:\"warcamp\",action:\"pushed\",pr:\"u/pull/7\",ts:\"$(mv_later)\"}"; mv_cmp "the push it named was made" "would: push | did: push | same"
 cd_new mv-diff; wn_next; wc_add start implement im3 r1 "{soldier:\"rex\",ts:\"$(mv_later)\"}"; mv_cmp "something else was done" "would: push | did: send | different"
@@ -12041,6 +12045,101 @@ cd_new mv-followed; wc_add start review rv2 r1 "{ts:\"$(mv_ago)\"}"; wn_next; wc
 mv_cmp "a wait that was followed is no difference" "would: wait | did: no record | no record"
 cd_new mv-early; wc_add start review rv2 r1 "{ts:\"$(mv_ago)\"}"; wn_next; wc_add warcamp x y z "{event:\"warcamp\",action:\"pushed\",ts:\"$(mv_later)\"}"
 mv_cmp "acting while the reviewer still runs is a difference" "would: wait | did: push | different"
+# compare says "different" only when the disk shows another thing was done; any doubt is "no record"
+wc_out="$(python3 -I -B - "$WN_ROOT/scripts/warcamp-mover.py" "$W/table" 2>&1 <<'EOF2'
+import importlib.util as u, os, subprocess, sys, time
+s = u.spec_from_file_location("m", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m)
+T = 1790000000
+stamp = lambda n: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(T + n))
+
+def repo(state, commit):
+    """main a; feat b (the line's head); maybe a commit after the line; then what became of the branch"""
+    d = os.path.join(sys.argv[2], "%s-%d" % (state, commit))
+    os.makedirs(os.path.join(d, ".charles", "runs", "r"))
+    def g(*a, at=0):
+        env = dict(os.environ, GIT_COMMITTER_DATE="%d +0000" % (T + at), GIT_AUTHOR_DATE="%d +0000" % (T + at))
+        return subprocess.run(["git", "-C", d, "-c", "user.name=x", "-c", "user.email=x@x", "-c", "core.hooksPath=/dev/null", *a],
+                              env=env, check=True, capture_output=True, text=True).stdout.strip()
+    new = lambda msg, at: g("commit", "-q", "--allow-empty", "-m", msg, at=at)
+    g("init", "-q", "-b", "main"); new("a", -300); g("checkout", "-q", "-b", "feat"); new("b", -200)
+    head = g("rev-parse", "HEAD")
+    if commit:
+        new("c", 10)
+    if state in ("squash", "merged", "deleted", "rebased", "main merged in"):
+        g("checkout", "-q", "main"); new("other", 20)
+    if state in ("squash", "deleted"):
+        new("feat (#7)", 30)
+    if state == "merged":
+        g("merge", "-q", "--no-ff", "-m", "Merge (#7)", "feat", at=30)
+    if state == "fast-forwarded":
+        g("checkout", "-q", "main"); g("merge", "-q", "--ff-only", "feat")
+    if state == "deleted":
+        g("branch", "-q", "-D", "feat")
+    if state == "rebased":
+        g("checkout", "-q", "feat"); g("rebase", "-q", "main", at=40)
+    if state == "main merged in":
+        g("checkout", "-q", "feat"); g("merge", "-q", "--no-ff", "-m", "main in", "main", at=40)
+    return d, head
+
+def said(d, head, act, did, running=False, at=10, extra=()):
+    turn = [dict(event="start", lane="implement", run="i0", soldier="rex", branch="feat", ts=stamp(-500)),
+            dict(event="end", lane="implement", run="i0", ts=stamp(-400))]
+    if running:
+        turn.append(dict(event="start", lane="review", run="v0", branch="feat", ts=stamp(-60)))
+    q, landed, pushed = [], {}, {}
+    if did == "review":
+        turn.append(dict(event="start", lane="review", run="v", branch="feat", head=head, ts=stamp(at)))
+    if did == "send":
+        turn.append(dict(event="start", lane="implement", run="i1", soldier="rex", branch="feat", ts=stamp(at)))
+    if did == "push":
+        turn.append(dict(event="warcamp", action="pushed", branch="feat", head=head, ts=stamp(at)))
+    if did == "ship":
+        landed, pushed = {"7": [("x", T + at)]}, {"feat": "7"}
+    with open(os.path.join(d, ".charles", "runs", "r", "RUN.md"), "w") as f:
+        f.write("closed: %s\n" % stamp(at) if did == "close" else "")
+    line = dict(id="p", branch="feat", dir="/wt", head=head, run="r", kind="step", act=act, time=stamp(0))
+    seen = (turn + list(extra), q, landed, pushed, "refs/heads/main")
+    return m.verdict(line, None, m.events(d, "x", line, seen))[1]
+
+# where git can no longer tell which commits came after the line
+LOST = ("fast-forwarded", "deleted", "rebased")
+
+def wanted(state, act, did, running):
+    lost = state in LOST and not (state == "fast-forwarded" and did != "commit")  # with no new commit nothing is lost
+    if did == "nothing" or (did == "commit" and (lost or act == "review")):
+        return "no record"
+    if act == "wait":
+        return "different" if running else "no record"
+    if lost and act != "review" and did not in ("push", "review"):  # those two name the head they were made on
+        return "no record"
+    return "same" if did == act else "different"
+
+bad, cells = [], 0
+for state in ("open", "squash", "merged", "main merged in") + LOST:
+    repos = {c: repo(state, c) for c in (False, True)}
+    for did in ("nothing", "commit", "send", "review", "push", "ship", "close"):
+        for act, running in [(a, False) for a in ("commit", "send", "review", "push", "ship", "close", "wait")] + [("wait", True)]:
+            d, head = repos[did == "commit"]
+            got, want, cells = said(d, head, act, did, running), wanted(state, act, did, running), cells + 1
+            if got != want:
+                bad.append("%s: would %s%s, did %s: %s, not %s" % (state, act, " (reviewer running)" if running else "", did, got, want))
+d, head = repo("untouched", False)  # open, the branch as the line saw it
+# in the very second of the line it is not known which came first
+for did, act in (("push", "push"), ("push", "review"), ("send", "wait")):
+    got, cells = said(d, head, act, did, running=act == "wait", at=0), cells + 1
+    if got != "no record":
+        bad.append("same second: would %s, did %s: %s" % (act, did, got))
+# a folder used again for another branch is another piece
+got, cells = said(d, head, "push", "nothing", extra=[dict(event="start", lane="review", run="z", branch="next-job", dir="/wt", ts=stamp(10))]), cells + 1
+if got != "no record":
+    bad.append("another branch in the folder: %s" % got)
+# a lane that started after the awaited one ended was not waited for
+got, cells = said(d, head, "wait", "nothing", extra=[dict(event="start", lane="review", run=r, branch="feat", ts=stamp(n)) for r, n in (("v1", 11), ("v2", 12))]), cells + 1
+if got != "no record":
+    bad.append("later reviewers: %s" % got)
+print("\n".join(bad[:25] + ["%d of %d cells wrong" % (len(bad), cells)]))
+EOF2
+)"; [[ "$wc_out" == "0 of "* ]]; wc_t "mover compare: every act on an open, merged, rewritten and deleted branch" $?
 cd_new mv-counted; : > "$W/gh-fail"; wn_next; rm "$W/gh-fail"; wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED FAILURE)]"; wn_next
 mv_cmp "captain decisions and what cannot be judged are counted apart" "steps: 0 same, 0 different, 0 no record; nothing to do: 0; captain decisions: 1; cannot judge: 1"
 echo 'not json' >> "$(cd_dir "$W/wh")/mover.jsonl"; mv_cmp "a damaged line is said" "damaged log lines, not compared: 1"

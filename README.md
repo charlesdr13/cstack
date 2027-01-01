@@ -815,8 +815,9 @@ a dispute between sailor and reviewer, is always the captain's. What it cannot j
 apart. The merge is always the captain's: the script never writes `--commander` or `--approved`. `shipyard mover
 compare` says for each line what was done next, from the dispatch log, the list, the run and git: same, different,
 or no record (never counted as a match).
-A wait is "different" only if something was done while the reviewer or sailor still ran. Compare cannot see waiting, a hand-out, recording a review, a message that has not yet started the sailor's turn, or
-a merge not yet fetched. A step keeps `next`'s line in `command`; what to run instead of it is in `filled`.
+A wait is "different" only if something was done while the reviewer or sailor still ran. Compare cannot see waiting, a hand-out, recording a review, a message that has not yet started the sailor's turn, a
+merge not yet fetched, or commits on a branch since deleted, rebased, amended or fast-forwarded; what happened in the
+line's own second has no known order. A step keeps `next`'s line in `command`; what to run instead of it is in `filled`.
 
 A recruit is a lasting soldier with a person's name (folder `abel-tasman`, account `soldier-abel-tasman`;
 `deckhand-<n>` when the names run out). When it returns, the piece's files are added to its `## Yours` (at
