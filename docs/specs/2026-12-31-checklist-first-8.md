@@ -30,3 +30,20 @@ What a review checks, the merge guard, the captain block, the question check, th
 `bash scripts/selftest.sh`
 
 ## Sign-off
+
+Checked on 16e8d22 by a separate checker in fresh clones, unless a line names 732d790, the commit before the one review fix.
+
+- [x] **R1** `must` is taken and checked; nine odd lines (quotes, backticks, `$(...)`, 3000 characters, accents) are kept as written and nothing in them ran.
+- [x] **R2** A new piece that is not small is refused without `must` or `aim`, with a valid example in the refusal; small needs neither (732d790, and the self-test on 16e8d22).
+- [x] **R3** On a copy of six real queues `show` and `show --json` are byte-identical to the base, and `next` differs only in the Rules line.
+- [x] **R4** The message shows R1..Rn and asks for a proof per line (732d790, and the self-test on 16e8d22).
+- [x] **R5** The script writes the plan and never changes one that exists. A plan that lacks a queued line is refused with that line named; ticked boxes and added lines are kept.
+- [x] **R6** `next` prints the whole command. Run on a plan with an easier line it stops and starts no run. `run-state.sh` and the review lane are unchanged.
+- [x] **R7** The R lines in the message and in the plan are identical for the nine odd lines (`cmp`).
+- [x] **R8** Only the JSON example and step 2 changed in `rules/commander.md`; the word limit check passes.
+- [x] **R9** 3.36.0 in both files.
+
+Whole self-test: 2487 passed, 0 failed, 176 s. With `omp` and `gitleaks` hidden, as on GitHub: 2454 passed, 0 failed, 171 s, two SKIP lines.
+Reviews: two. The first found one fault (a plan without the queued lines was accepted), fixed in 16e8d22. The second named a compiled Python file that was a leftover in the folder and never in a commit; removed.
+
+Left for later: the script does not compare the goal, the aim or a second line with the same number in a plan that exists; it refuses a line that lost only a trailing space; `next` does not show why the plan script failed.
