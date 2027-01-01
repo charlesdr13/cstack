@@ -11660,10 +11660,13 @@ ho_out="$(jq -sc . <<<"$(ho_piece one app/one)" | WARCAMP_CARDS=on ho_queue "$ho
 ho_new; ho_out="$(jq -sc . <<<"$(ho_piece one app/one "$cd_block")" | WARCAMP_CARDS=on ho_queue "$ho_p" --file -)"; ho_has "cards on: a bigger piece with all five is queued" "STARTED proj/one"
 [[ "$(cat "$HO/bin/msg")" == *$'Aim this high, never wider: no extra features, no more spend.\nsettle_for: 50 files/s\ntarget: 500 files/s, 20 today\nmust_not_break: order é "q"\nproof: count the files\nfloor: one disk read\nEnd your report with the number you reached and, if it is short of the target, which stopped you: unclear goal, missing check or real limit.\n'* ]]
 ho_t "cards: the sailor's message shows the five answers and asks for the number and the reason" $?
+[[ "$(cat "$HO/bin/msg")" == *$'no new scope.\n'* && "$(cat "$HO/bin/msg")" != *"Report the number you reached"* ]]; ho_t "cards: with a target block the number and the reason are asked once" $?
+ho_before="$(ho_snap)"; ho_out="$(ho_piece two app/two '{"order":["x"]}' | jq -c '[.]' | ho_w queue "$ho_p" --file -)"
+[ "$ho_out" = "REFUSED: two: order must be text" ] && [ "$(ho_snap)" = "$ho_before" ]; ho_t "queue refuses an order that is not text" $?
 
 # R8, R5: a list from before cards, and the one line of next
 ho_new; echo "$ho_p" > "$ho_wh/proj/path"
-jq -nc '{event:"piece",at:"t",id:("one","two"),goal:"do it",aim:(if input_line_number == 0 then "9 files" else "9 files" end),files:["app/one"],prove:["true"],sailor:"ann",captain:"agent:j5:a2a:cap-1"}' > "$ho_q"
+jq -nc '{event:"piece",at:"t",id:("one","two"),goal:"do it",aim:"9 files",files:["app/one"],prove:["true"],sailor:"ann",captain:"agent:j5:a2a:cap-1"}' > "$ho_q"
 for cd_v in "" on; do
   ho_out="$(WARCAMP_CARDS=$cd_v ho_w next "$ho_p")"; [ "$(grep -c '^targets missing: ' <<<"$ho_out")" = 1 ] && grep -qxF "targets missing: one ($cd_five); two ($cd_five)" <<<"$ho_out" && [[ "$ho_out" != *REFUSED* ]]
   ho_t "cards ${cd_v:-off}: next names an old list's missing answers in one line" $?
@@ -11749,6 +11752,72 @@ printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; wn_next; w
 [[ "$wc_out" == *"stage: done"*"next: nothing: this piece is done" ]]; wc_t "card names the next step: 10 done" $?
 cd_new kept; wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED FAILURE)]"; wn_next; ho_w_out="$(env WARCAMP_HOME="$W/wh" python3 -I "$WN_ROOT/scripts/warcamp-card.py" refresh "$W/wt")"
 wc_out="$(env WARCAMP_HOME="$W/wh" bash "$WCS" card parser "$W/wt" 2>&1)"; [[ "$wc_out" == *"stage: pull request #7 open, checks failed (build)"* ]]; wc_t "card: a pass without next's facts keeps the stage next found" $?
+
+# review 1: what is open, one time for one state, and what the card script may print
+cd_pass() { env WARCAMP_HOME="$W/wh" python3 -I "$WN_ROOT/scripts/warcamp-card.py" refresh "$W/wt" "$@"; }
+cd_show() { wc_out="$(env WARCAMP_HOME="$W/wh" bash "$WCS" card parser "$W/wt" 2>&1)"; }
+cd_review() { # cd_review OPEN-COUNT TITLE...: records review $cd_n of run r1 as `open: OPEN-COUNT`, with these Required findings
+  local open="$1"; shift; cd_n=$((cd_n+1))
+  sed -i "s/^## Open items/- [00:3${cd_n}Z] review\n  \`\`\`\n  0 proven, 0 dropped; open: $open\n  \`\`\`\n\n&/" "$W/proj/.charles/runs/r1/RUN.md"
+  jq -nc --arg r "rv$cd_n" '{kind:"review",run:$r,flow_run_id:"r1",findings:[$ARGS.positional[]|{severity:"Required",title:.,file:"a",line:1}]}' --args "$@" >> "$W/proj/.charles/records.jsonl"
+}
+cd_open() { sed -n '/^open findings/,/^decided/{/^  - /p}' <<<"$wc_out"; }
+cd_found() { # cd_found LABEL WANTED: after next's pass the card's open findings are exactly these lines
+  wn_next; cd_show; [ "$(cd_open)" = "$2" ]; wc_t "card: $1" $?
+}
+cd_new counts; cd_n=1; : > "$W/proj/.charles/records.jsonl"
+jq -nc '{kind:"review",run:"rv1",flow_run_id:"r1",findings:[{severity:"Required",title:"lost row",file:"a",line:1}]}' >> "$W/proj/.charles/records.jsonl"
+sed -i 's/open: 0/open: 1/' "$W/proj/.charles/runs/r1/RUN.md"
+cd_review 1
+cd_found "an open finding the last review did not restate still shows" $'  - 1 open; from an earlier review:\n  - Required: lost row (a:1)'
+cd_review 1 "lost row" "no such fault"
+cd_found "one of two refuted is said by count, not shown as both open" $'  - 1 open of these 2 reported\n  - Required: lost row (a:1)\n  - Required: no such fault (a:1)'
+cd_review 3 "lost row"
+cd_found "fewer listed than open is said" $'  - 3 open; the last list names only 1\n  - Required: lost row (a:1)'
+cd_review 0; cd_found "nothing is open after open: 0" ""
+
+cd_new time; sed -i 's/open: 0/open: 1/' "$W/proj/.charles/runs/r1/RUN.md"; wn_next; cd_f="$W/wh/proj/.cards/parser.json"
+cd_was="$(jq -S . "$cd_f")"; sleep 1; sed -i 's/open: 1/open: 0/' "$W/proj/.charles/runs/r1/RUN.md"; cd_pass
+wc_out="$(jq -S . "$cd_f")"; [ "$wc_out" = "$cd_was" ]; wc_t "card: a pass without next's facts keeps stage, findings, decisions and time together" $?
+sed -i 's/open: 0/open: 1/' "$W/proj/.charles/runs/r1/RUN.md"; wn_next; cd_was="$(jq -r .updated "$cd_f")"; sleep 1; wn_next
+wc_out="$cd_was $(jq -r .updated "$cd_f")"; [[ "$(jq -r .updated "$cd_f")" > "$cd_was" ]]; wc_t "card: next gives an unchanged card a new time" $?
+jq -nc '{kind:"review",run:"rv1",flow_run_id:"r1",findings:[{severity:"Required",title:"lost row",file:"a",line:1}]}' > "$W/proj/.charles/records.jsonl"; wn_next
+cp "$W/wh/proj/queue.jsonl" "$W/q"; cd_head="$(wc_head)"
+echo '{"event":"drop","id":"parser"}' >> "$W/wh/proj/queue.jsonl"; cd_pass; cd_pass; cd_show
+[[ "$wc_out" == *"stage: dropped"*"commit: $cd_head"*"Required: lost row"* ]]; wc_t "card: a dropped piece keeps its commit and open findings" $?
+cp "$W/q" "$W/wh/proj/queue.jsonl"; sed -i 's/"lane":"implement",/"lane":"implement","branch":"feat",/' "$W/proj/.charles/dispatches.jsonl"; wn_next; sl_git -C "$W/proj" worktree remove --force "$W/wt"
+for cd_v in 1 2; do env WARCAMP_HOME="$W/wh" python3 -I "$WN_ROOT/scripts/warcamp-card.py" refresh "$W/proj"; done
+wc_out="$(env WARCAMP_HOME="$W/wh" bash "$WCS" card parser "$W/proj" 2>&1)"
+[[ "$wc_out" == *"stage: its worktree is gone"*"commit: $cd_head"*"Required: lost row"* ]]; wc_t "card: a gone worktree keeps its commit and open findings" $?
+
+ho_new; ho_add "$(ho_piece one app/one)"; rm -r "$ho_wh/proj/.cards"; : > "$ho_wh/proj/.cards"; cd_bad=""
+for cd_v in "next $ho_p" "handout" "queue $ho_p --drop one"; do
+  ho_out="$(env HOME="$HO/home" PATH="$HO/bin:$PATH" WARCAMP_HOME="$ho_wh" WARCAMP_C13_SETTINGS="$HO/settings.json" WARCAMP_J5="$HO/bin/j5" \
+    WARCAMP_HANDOUT_LIMITS="1 100 20" T3CODE_THREAD_ID=cap-1 timeout 100 bash "$WCS" $cd_v 2>/dev/null)"; [[ "$ho_out" != *"cards not written"* && "$ho_out" != *"File exists"* ]] || cd_bad="$cd_bad stdout:$cd_v"
+  ho_wait
+done
+for cd_v in "next $ho_p" "handout" "queue $ho_p --drop one"; do
+  ho_out="$(ho_w $cd_v)"; [[ "$ho_out" == *"cards not written"* ]] || cd_bad="$cd_bad unsaid:$cd_v"
+  ho_wait
+done
+ho_out="$cd_bad"; [ -z "$cd_bad" ]; ho_t "cards: a card script that fails says so on stderr, never on stdout" $?
+
+# a card script that kills whoever runs it, and notes whether the hand-out lock was held
+rm -rf "$HO/k"; cp -r "$WN_ROOT/scripts" "$HO/k"; cp -r "$WN_ROOT/.claude-plugin" "$WN_ROOT/rules" "$HO/" 
+cat > "$HO/k/warcamp-card.py" <<'EOF2'
+import fcntl, os, signal
+fd = os.open(os.path.join(os.environ["WARCAMP_HOME"], ".handout.lock"), os.O_RDWR | os.O_CREAT)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); held = "free"
+except BlockingIOError:
+    held = "held"
+open(os.path.join(os.environ["WARCAMP_HOME"], "lock-seen"), "a").write(held + "\n")
+os.kill(os.getppid(), signal.SIGKILL)
+EOF2
+ho_new; cd_w="$WCS"; WCS="$HO/k/warcamp.sh"; ho_out="$(ho_piece one app/one | jq -c '[.]' | ho_w queue "$ho_p" --file -)"; ho_wait; WCS="$cd_w"
+[ "$(ho_chats)" -eq 1 ]; ho_t "cards: queue killed while writing cards still starts the piece" $?
+rm -f "$ho_wh/lock-seen"; WCS="$HO/k/warcamp.sh"; ho_w handout >/dev/null; WCS="$cd_w"
+ho_out="$(cat "$ho_wh/lock-seen")"; [ "$ho_out" = free ]; ho_t "cards: a pass writes them without the hand-out lock" $?
 
 # --- [captain-page] captain's page (pg_, R1-R4): temp WARCAMP_HOME, no network ---------------------------------
 PG="$BOX/pg_"; pg_root="$(cd "$(dirname "$0")/.." && pwd)"; pg_wh="$PG/wh"; pg_p="$PG/proj"; mkdir -p "$pg_wh/proj" "$pg_wh/.hidden" "$pg_p/sub" "$PG/out"

@@ -99,13 +99,36 @@ def run_notes(repo, run):
         return ["cannot read .charles/records.jsonl"], decided
     if not (still or len(kept) > recorded):
         return [], decided
+    return open_list(kept, still, len(kept) > recorded), decided
+
+
+def open_list(kept, still, unrecorded):
+    """A reviewer's list is what it reported, not what is open: where it and the recorded count differ, both are said."""
     if not kept:
-        return ["%d open; their text was not kept" % still], decided
-    findings = kept[-1].get("findings")
-    if not isinstance(findings, list):
-        return ["the reviewer's list could not be read: see .charles/records.jsonl"], decided
-    return ["%s: %s (%s:%s)" % (f.get("severity"), f.get("title"), f.get("file"), f.get("line"))
-            for f in findings if isinstance(f, dict) and f.get("severity") in ("Critical", "Required")], decided
+        return ["%d open; their text was not kept" % still]
+    listed, earlier = [], False
+    for review in reversed(kept):
+        findings = review.get("findings")
+        if not isinstance(findings, list):
+            return ["%sthe reviewer's list could not be read: see .charles/records.jsonl"
+                    % ("%d open; " % still if still else "")]
+        listed = ["%s: %s (%s:%s)" % (f.get("severity"), f.get("title"), f.get("file"), f.get("line"))
+                  for f in findings if isinstance(f, dict) and f.get("severity") in ("Critical", "Required")]
+        # an empty list closes nothing while the record says some are open
+        if listed or not still:
+            break
+        earlier = True
+    if unrecorded:
+        said = "%d open at the last record; the list is not recorded yet" % still if still else ""
+    elif len(listed) > still:
+        said = "%d open of these %d reported" % (still, len(listed))
+    elif len(listed) < still:
+        said = "%d open; the last list names only %d" % (still, len(listed))
+    else:
+        said = ""
+    if earlier:
+        said = "%d open; from an earlier review:" % still if listed else "%d open; no review lists them" % still
+    return ([said] if said else []) + listed
 
 
 def place(repo, p, fact, old, why, seen):
@@ -117,8 +140,14 @@ def place(repo, p, fact, old, why, seen):
     queue = "shipyard queue %s" % repo
     merged = bool(branch) and pushed.get(branch) in landed
 
+    # a dropped piece or a gone worktree does not undo its commit and run
+    was = old if old and start and old.get("branch") == branch else {}
+    if fact:
+        was = {"commit": fact["head"], "run": fact["run"]}
+
     def at(stage, step, holds=captain):
-        return {"stage": stage, "next": step, "commit": "", "run": "", "holds": holds, "source": "queue"}
+        return {"stage": stage, "next": step, "commit": was.get("commit", ""), "run": was.get("run", ""),
+                "holds": holds, "source": "queue"}
 
     if p["dropped"] and not (fact and fact["stage"].startswith("merged")):
         return at("dropped", "nothing: it was dropped", "nobody")
@@ -144,7 +173,9 @@ def place(repo, p, fact, old, why, seen):
             return at("its worktree is gone", "%s --drop %s, then queue it under a new id if it is still wanted"
                       % (queue, p["id"]))
     if old and old.get("source") == "next" and old.get("branch") == branch:
-        return {k: old.get(k, "") for k in ("stage", "next", "commit", "run", "holds", "source")}
+        # whole, with its time: fresh findings beside an old step would contradict it
+        return {k: old.get(k, "") for k in ("stage", "next", "commit", "run", "holds", "source",
+                                             "findings", "decisions", "updated")}
     if merged:
         return at("done: merged", "nothing: this piece is done", "nobody")
     if p["idle"] and branch not in worked:
@@ -160,19 +191,22 @@ def build(repo, p, fact, old, why, seen):
             "must": p.get("must"), "files": p["files"], "prove": p.get("prove"), "target_block": hand.answers(p),
             "missing": hand.missing(p), "branch": text(start, "branch"), "sailor": text(start, "sailor")}
     card.update(place(repo, p, fact, old, why, seen))
-    card["findings"], card["decisions"] = run_notes(repo, card["run"])
+    if "findings" not in card:
+        card["findings"], card["decisions"] = run_notes(repo, card["run"])
     return card
 
 
 def refresh(repo, project, facts, only=None):
-    """Writes the cards of the project's list; returns (cards by id, what could not be done)."""
-    worked, pushed = hand.log_of(repo)
-    seen = hand.worktrees(repo), roster.merges(repo)[0], pushed, worked
-    why = dict(re.findall(r"^waiting: (\S+)  (.*)$", roster.maybe(os.path.join(roster.HOME, project, "waiting")), re.M))
-    cards, problems = {}, []
+    """Writes the cards of the project's list; returns (cards by id, damaged cards, cards not written)."""
+    cards, damaged, failed = {}, [], []
     os.makedirs(os.path.dirname(card_path(project, "x")), exist_ok=True)
     # one writer at a time, so a pass that read an older card cannot write it over a newer one
     with hand.locked(os.path.join(project, ".cards", ".lock")):
+        # read under the lock, so a writer that waited does not write what it saw before the wait
+        worked, pushed = hand.log_of(repo)
+        seen = hand.worktrees(repo), roster.merges(repo)[0], pushed, worked
+        why = dict(re.findall(r"^waiting: (\S+)  (.*)$",
+                              roster.maybe(os.path.join(roster.HOME, project, "waiting")), re.M))
         for key, p in hand.pieces(project).items():
             if only not in (None, key):
                 continue
@@ -181,14 +215,16 @@ def refresh(repo, project, facts, only=None):
                 fact = p["start"] and facts.get(text(p["start"], "branch"))
                 card = build(repo, p, fact or None, old, why.get(key), seen)
                 cards[key] = card
-                if {k: v for k, v in (old or {}).items() if k != "updated"} != card:
-                    roster.replace(card_path(project, key),
-                                   json.dumps(dict(card, updated=hand.now())).encode(), 0o600)
+                same = {k: v for k, v in (old or {}).items() if k != "updated"} \
+                    == {k: v for k, v in card.items() if k != "updated"}
+                if fact or not same:  # what next has just confirmed is as of now
+                    card = dict(card, updated=card.get("updated") or hand.now())
+                    roster.replace(card_path(project, key), json.dumps(card).encode(), 0o600)
             except Damaged as e:
-                problems.append(str(e))
+                damaged.append(str(e))
             except Exception as e:  # one bad piece must not cost the others their cards
-                problems.append("card %s not written: %s" % (key, e))
-    return cards, problems
+                failed.append("card %s not written: %s" % (key, e))
+    return cards, damaged, failed
 
 
 def render(card):
@@ -233,34 +269,38 @@ def main():
     p.add_argument("--facts")
     p.add_argument("--next", action="store_true")
     args = top.parse_args()
+    # a refresh rides on another command's output: what goes wrong with it is said beside that, not in it
+    out = sys.stderr if args.cmd == "refresh" else sys.stdout
     try:
         repo, project = project_of(args.repo)
         if args.cmd == "refresh":
             if project:
-                cards, problems = refresh(repo, project, read_facts(args.facts) if args.facts else {})
+                cards, damaged, failed = refresh(repo, project, read_facts(args.facts) if args.facts else {})
                 lacking = ["%s (%s)" % (key, ", ".join(c["missing"])) for key, c in cards.items()
                            if c["missing"] and c["stage"] != "dropped" and not c["stage"].startswith(("done", "merged"))]
                 if args.next and lacking:
                     print("targets missing: " + "; ".join(lacking))
-                for problem in problems:
+                for problem in damaged:
                     print(roster.printable(problem, 500))
+                for problem in failed:
+                    print(roster.printable(problem, 500), file=sys.stderr)
             return 0
         if not project or args.id not in hand.pieces(project):
             raise hand.Refused("%s is not on the list of this folder's project" % roster.printable(args.id, 50))
         card = load(project, args.id)
         if card is None:  # queued before cards
-            problems = refresh(repo, project, {}, args.id)[1]
+            damaged, failed = refresh(repo, project, {}, args.id)[1:]
             card = load(project, args.id)
             if card is None:
-                raise hand.Refused("; ".join(problems))
+                raise hand.Refused("; ".join(damaged + failed))
         print(render(card))
         return 0
     except hand.Refused as e:
-        print("REFUSED: %s" % roster.printable(str(e), 300))
+        print("REFUSED: %s" % roster.printable(str(e), 300), file=out)
     except Damaged as e:
-        print("FAILED: %s" % roster.printable(str(e), 500))
+        print("FAILED: %s" % roster.printable(str(e), 500), file=out)
     except OSError as e:
-        print("FAILED: %s: %s" % (e.strerror, e.filename))
+        print("FAILED: %s: %s" % (e.strerror, e.filename), file=out)
     return 1
 
 

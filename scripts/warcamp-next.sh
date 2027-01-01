@@ -302,9 +302,9 @@ if read -r due < "$TMP/reflect" && [[ "$due" =~ ^[1-9][0-9]*$ ]]; then
 fi
 # the cards of a project with a list, and the one line on missing answers
 if [ -f "${WARCAMP_HOME:-$HOME/.warcamp}/${ROOT##*/}/queue.jsonl" ]; then
-  timeout -k 1 5 python3 -I "$SCRIPT_DIR/warcamp-card.py" refresh "$ROOT" --facts "$TMP" --next 2>/dev/null >"$TMP/cards" \
-    || echo "cards not written" >>"$TMP/cards"
-  clean < "$TMP/cards"
+  timeout -k 1 5 python3 -I "$SCRIPT_DIR/warcamp-card.py" refresh "$ROOT" --facts "$TMP" --next 2>"$TMP/cards.err" >"$TMP/cards" \
+    || echo "cards not written" >>"$TMP/cards.err"
+  clean < "$TMP/cards"; clean < "$TMP/cards.err" >&2
 fi
 for ((i = 1; i <= m; i++)); do
   wait "${mpids[i]}"; rc=$?

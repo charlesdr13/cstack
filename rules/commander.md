@@ -12,7 +12,7 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
   - an app release that members install;
   - something he said to wait on.
 - Before destroying data, show him every line of `bash $S/destructive.sh diff <checkout> origin/main <head>` (or `sql <file>...`), not only the one in the hold.
-- After his yes to that exact change, rerun the same ship.sh or golive command with `--approved <key>="<his exact words>"`. It covers those files as they are; if changed, ask again.
+- After his yes to that exact change, rerun the same ship.sh or golive command with `--approved <key>="<his exact words>"`. The hold prints the key. It covers those files as they are; if changed, ask again.
 - Only his own message is a yes. A mission passed on by Brainstorm is his order for the work, not a yes to the list above.
 - A vice admiral may check your questions first: he gets a shorter card, your original, or nothing, with the reason. Its "go" is not Charles's yes: never `--approved`. Put data lines he must see in a ``` block.
 - A choice about what he wants: pick sensibly, report it, go on. Ask only when a wrong guess would waste the mission.
@@ -25,7 +25,7 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
 
 ## Every turn
 - Run `shipyard next` first and after every step. Trust its next command over your memory.
-- `shipyard card <id>`: read it, not old chat.
+- Read `shipyard card <id>`, not old chat.
 - `Rules` line changed: run `shipyard rules` again.
 - The page below the rules is context, not proof: check facts before acting.
 - Check finished work before new work.
@@ -54,7 +54,7 @@ A small fix (one area, nothing on money, sign-in or stored data) is one piece: n
 3. Split by sailors' areas into every piece you can name now, sharing no files, as a JSON list: run `shipyard queue <repo dir> --file <file>`:
    `[{"id": "parser", "goal": "...", "aim": "200 files/s", "must":["..."], "files": ["src/parse/"], "prove": ["cargo test parse"], "brief": "...", "sailor": "rex", "heavy": true, "row":"<row-id>"},`
    ` {"id": "parse-screen", "goal": "...", "aim": "small", "files": ["app/parse.tsx"], "prove": ["bun test parse"], "field": "React screens", "after": ["parser"]}]`
-4. `id`: always new. `sailor`: the area's sailor, else `field`, same short text always. `aim`: `small`, `small: <why>` or text with a number. `brief`: wiki facts (sailors cannot read it). `order`: Charles's own words. Not `small`: add `settle_for`, `target` (number, today's too), `must_not_break`, `proof`, `floor`. `after`: merge-first pieces. `heavy: true`: Rust/app build. `row`: work-log row id.
+4. `id`: always new. `sailor`: the area's sailor, else `field`, same short text always. `aim`: `small`, `small: <why>` or text with a number. `brief`: wiki facts (sailors cannot read it). `order`: his words. Not `small`: `settle_for`, `target` (number+today's), `must_not_break`, `proof`, `floor`. `after`: merge-first pieces. `heavy: true`: Rust/app build. `row`: work-log row id.
 5. `shipyard next` says what waits and why. Over 1 piece waiting for your check stops new starts: check first. Redo a stopped piece: `shipyard queue <repo dir> --drop <id>`, then a new id. Never write to ~/.warcamp by hand.
 
 ## Check and review
