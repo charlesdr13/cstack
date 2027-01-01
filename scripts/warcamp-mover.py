@@ -289,14 +289,18 @@ def seconds(stamp):
         return None
 
 
-def commits_after(repo, branch, head, ref):
-    """Times of the commits made on the branch after `head`, the tip when the line was written; None when git can no
-    longer tell: the branch is gone or rewritten, or some of them are on main's own line (fast-forwarded either way)."""
-    if not re.fullmatch(r"[0-9a-f]{40,64}", head) \
-            or roster.git(repo, "merge-base", "--is-ancestor", head, "refs/heads/" + branch) is None:
+def commits_after(repo, head, tip, ref):
+    """Times of the commits made after `head`, the branch when the line was written, up to `tip`, the branch at the
+    next line or now; None when git can no longer tell: the branch is gone or rewritten, or some of them are on main's
+    own line (fast-forwarded either way)."""
+    if not re.fullmatch(r"[0-9a-f]{40,64}", head):
+        return None
+    if tip == head:
+        return []
+    if roster.git(repo, "merge-base", "--is-ancestor", head, tip) is None:
         return None
     # the first parent only, no merges: what came in from main by a merge was not committed here
-    own = roster.git(repo, "log", "--first-parent", "--no-merges", "--format=%H %ct", "%s..refs/heads/%s" % (head, branch), "--")
+    own = roster.git(repo, "log", "--first-parent", "--no-merges", "--format=%H %ct", "%s..%s" % (head, tip), "--")
     main = roster.git(repo, "rev-list", "--first-parent", ref, "^" + head, "--")
     if own is None or main is None:
         return None
@@ -304,18 +308,17 @@ def commits_after(repo, branch, head, ref):
     return None if set(own) & set(main.split()) else [int(when) for when in own.values()]
 
 
-def events(repo, project, line, seen):
-    """(time, action, done while the reviewer or sailor awaited still ran, head it names) of everything on record that
-    was done to this piece; (None, "commits unknown", ...) when commits cannot be told."""
+def events(repo, project, line, seen, later=None):
+    """(time, action, head it names) of everything on record that was done to this piece; (None, "commits unknown", "")
+    when commits cannot be told."""
     dispatches, queue, landed, pushed, ref = seen
     branch, folder, run = text(line, "branch"), text(line, "dir"), text(line, "run")
-    begin = seconds(line.get("time"))
 
     def mine(r):  # a folder is used again: a record that names its branch is judged by that
         return r.get("branch") == branch if branch and r.get("branch") else bool(folder) and r.get("dir") == folder
 
     ends = {(r.get("lane"), r.get("run")): seconds(r.get("ts")) for r in dispatches if r.get("event") == "end"}
-    turns, running, found = [], [], []  # turns: the sailor's own time, what is committed in it is not the captain's
+    turns, found = [], []  # turns: the sailor's own time, what is committed in it is not the captain's
     for r in dispatches:
         act, when, lane = None, seconds(r.get("ts")), r.get("lane")
         if r.get("event") == "start" and lane in ("review", "implement") and mine(r):
@@ -326,12 +329,8 @@ def events(repo, project, line, seen):
                 act = "send" if turns else None
             else:
                 continue
-            if when is not None:
-                end = ends.get((lane, r.get("run")))
-                # with no end it counts as running for 2 hours, as `next` reads it
-                running.append((when, end or when + 7200))
-                if lane == "implement":
-                    turns.append((when, end))
+            if lane == "implement" and when is not None:
+                turns.append((when, ends.get((lane, r.get("run")))))
         elif r.get("event") == "warcamp" and r.get("action") in ("pushed", "refused") and mine(r):
             act = "push"
         if act:
@@ -345,7 +344,9 @@ def events(repo, project, line, seen):
             found.append((seconds(closed.group(1)), "close", ""))
     unknown_commits = False
     if branch:
-        made = commits_after(repo, branch, text(line, "head"), ref)
+        # nothing was committed for this line after the next line of the piece was written
+        tip = text(later, "head") if later else "refs/heads/" + branch
+        made = commits_after(repo, text(line, "head"), tip, ref)
         unknown_commits = made is None
         for when in made or []:
             # in a turn it is the sailor's; at its very start or end, or in one that never ended, it may be either
@@ -356,40 +357,41 @@ def events(repo, project, line, seen):
             else:
                 found.append((when, "commit", ""))
         found += [(when, "ship", "") for _, when in landed.get(pushed.get(branch), [])]
-    # only a lane that already ran at the line's time was waited for; starting one is not acting while it runs
-    awaited = [(a, b) for a, b in running if begin is not None and a <= begin < b]
-    return [(when, act, when is not None and any(a < when < b for a, b in awaited), head) for when, act, head in found] \
-        + [(None, "commits unknown", False, "")] * unknown_commits
+    return found + [(None, "commits unknown", "")] * unknown_commits
 
 
 def verdict(line, later, done):
     """(what was done, same | different | no record | nothing to do | captain | cannot judge)"""
     begin, end = seconds(line.get("time")), seconds(later.get("time")) if later else None
-    act = line.get("act")
-    unsure = any(a == "commits unknown" for _, a, _, _ in done)
+    act, head = line.get("act"), text(line, "head")
     window = []  # (time, action, head it names, certainly after the line and before the next)
-    for t, a, during, head in done:
-        # nothing records a wait: only what was done before the reviewer or sailor had finished speaks against it
-        if t is None or begin is None or (a == "commit" and act == "review") or (act == "wait" and not during):
+    for t, a, on in done:
+        if t is None or begin is None:
             continue
-        commit = a == "commit"  # read from the line's head on, so it came after whatever the clock says
-        t = max(t, begin) if commit else t
-        if t >= begin and (end is None or t <= end):
-            window.append((t, a, head, commit or (t > begin and t != end)))
+        if a == "commit":  # git's range between the two lines holds it, whatever the clock says
+            t = max(t, begin) if end is None else min(max(t, begin), end)
+            window.append((t, a, on, True))
+        elif begin <= t and (end is None or t <= end):
+            window.append((t, a, on, begin < t and t != end))
     window.sort()
-    first = next((t for t, _, _, sure in window if sure), None)
-    earliest = [e for e in window if first is not None and e[0] <= first]
-    acts = {a for _, a, _, _ in earliest}
-    did = next((a for _, a, _, sure in window if sure), "no record")
+    first = next((e for e in window if e[3]), None)
+    did = first[1] if first else "no record"
     if line.get("kind") != "step":
         return did, "captain" if line.get("judged") else "cannot judge"
     if act == "none":
         return did, "nothing to do"
-    # a commit nobody can see may have come first, unless what is on record names the head the line saw
-    if unsure and act not in ("review", "wait") and not (line.get("head") and any(h == line["head"] for _, _, h, _ in earliest)):
+    # whether a wait was kept is on no record, and a hand-out also starts by itself
+    if not first or act in ("wait", "handout"):
         return did, "no record"
-    # nothing on record is never counted as a match, and neither is a tie or the line's own second
-    if not acts or (act in acts and len(acts) > 1):
+    earliest = [e for e in window if e[0] <= first[0]]
+    acts = {e[1] for e in earliest}
+    # a commit this line's own command asks for is part of the step, not another thing
+    doubt = did == "commit" and "commit everything" in text(line, "command")
+    if did != "commit":
+        named = {e[2] for e in earliest if e[2]}
+        # another head: something came in between, and git does not show it; unseen commits: only a named head is proof
+        doubt = bool(named - {head}) or (head not in named and any(a == "commits unknown" for _, a, _ in done))
+    if doubt or (act in acts and len(acts) > 1):  # a tie, or the line's own second, has no known order
         return did, "no record"
     return did, "same" if act in acts else "different"
 
@@ -410,7 +412,7 @@ def compare(repo, project):
         later[i], after[lines[i]["id"]] = after.get(lines[i]["id"]), lines[i]
     count = dict.fromkeys(("same", "different", "no record", "nothing to do", "captain", "cannot judge"), 0)
     for line, following in zip(lines, later):
-        did, how = verdict(line, following, events(repo, project, line, seen))
+        did, how = verdict(line, following, events(repo, project, line, seen, following))
         count[how] += 1
         print(roster.printable("%s %s [%s] would: %s | did: %s | %s" % (
             line.get("time"), line["id"], line.get("stage"),

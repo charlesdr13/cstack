@@ -12040,11 +12040,6 @@ cd_new mv-first; sed -i '/"lane":"implement"/d' "$W/proj/.charles/dispatches.jso
 # forced: the line gets the very second of the commit that was already there when it was written
 jq -c --argjson t "$(sl_git -C "$W/wt" log -1 --format=%ct)" '.time = ($t | todate)' "$(cd_dir "$W/wh")/mover.jsonl" > "$W/q"; cp "$W/q" "$(cd_dir "$W/wh")/mover.jsonl"
 mv_cmp "a sailor's first turn is not the captain's doing" "did: no record"
-mv_ago() { date -u -d '-1 min' +%Y-%m-%dT%H:%M:%SZ; }
-cd_new mv-followed; wc_add start review rv2 r1 "{ts:\"$(mv_ago)\"}"; wn_next; wc_add end review rv2 r1 "{rc:0,ts:\"$(mv_later)\"}"; wc_add start implement im2 r1 "{soldier:\"rex\",ts:\"$(mv_later)\"}"
-mv_cmp "a wait that was followed is no difference" "would: wait | did: no record | no record"
-cd_new mv-early; wc_add start review rv2 r1 "{ts:\"$(mv_ago)\"}"; wn_next; wc_add warcamp x y z "{event:\"warcamp\",action:\"pushed\",ts:\"$(mv_later)\"}"
-mv_cmp "acting while the reviewer still runs is a difference" "would: wait | did: push | different"
 # compare says "different" only when the disk shows another thing was done; any doubt is "no record"
 wc_out="$(python3 -I -B - "$WN_ROOT/scripts/warcamp-mover.py" "$W/table" 2>&1 <<'EOF2'
 import importlib.util as u, os, subprocess, sys, time
@@ -12081,62 +12076,83 @@ def repo(state, commit):
         g("checkout", "-q", "feat"); g("merge", "-q", "--no-ff", "-m", "main in", "main", at=40)
     return d, head
 
-def said(d, head, act, did, running=False, at=10, extra=()):
+tip = lambda d: subprocess.run(["git", "-C", d, "rev-parse", "-q", "--verify", "refs/heads/feat"], capture_output=True, text=True).stdout.strip()
+
+def said(d, head, act, dids, at=10, later=None, named=None, made=None, command=""):
+    """the verdict on a line `act`, when `dids` were done in this order; `made` is the commit a review or push names"""
     turn = [dict(event="start", lane="implement", run="i0", soldier="rex", branch="feat", ts=stamp(-500)),
             dict(event="end", lane="implement", run="i0", ts=stamp(-400))]
-    if running:
-        turn.append(dict(event="start", lane="review", run="v0", branch="feat", ts=stamp(-60)))
-    q, landed, pushed = [], {}, {}
-    if did == "review":
-        turn.append(dict(event="start", lane="review", run="v", branch="feat", head=head, ts=stamp(at)))
-    if did == "send":
-        turn.append(dict(event="start", lane="implement", run="i1", soldier="rex", branch="feat", ts=stamp(at)))
-    if did == "push":
-        turn.append(dict(event="warcamp", action="pushed", branch="feat", head=head, ts=stamp(at)))
-    if did == "ship":
-        landed, pushed = {"7": [("x", T + at)]}, {"feat": "7"}
+    landed, pushed, closed = {}, {}, ""
+    after = "commit" in dids
+    for n, did in enumerate(dids):
+        when, on = at + 5 * n, named or (made if after and n else head)  # the commit is made at 10 s
+        if did == "review":
+            turn.append(dict(event="start", lane="review", run="v%d" % n, branch="feat", head=on, ts=stamp(when)))
+        if did == "send":
+            turn.append(dict(event="start", lane="implement", run="i1", soldier="rex", branch="feat", ts=stamp(when)))
+        if did == "push":
+            turn.append(dict(event="warcamp", action="pushed", branch="feat", head=on, ts=stamp(when)))
+        if did == "ship":
+            landed, pushed = {"7": [("x", T + when)]}, {"feat": "7"}
+        if did == "close":
+            closed = "closed: %s\n" % stamp(when)
     with open(os.path.join(d, ".charles", "runs", "r", "RUN.md"), "w") as f:
-        f.write("closed: %s\n" % stamp(at) if did == "close" else "")
-    line = dict(id="p", branch="feat", dir="/wt", head=head, run="r", kind="step", act=act, time=stamp(0))
-    seen = (turn + list(extra), q, landed, pushed, "refs/heads/main")
-    return m.verdict(line, None, m.events(d, "x", line, seen))[1]
+        f.write(closed)
+    line = dict(id="p", branch="feat", dir="/wt", head=head, run="r", kind="step", act=act, command=command, time=stamp(0))
+    seen = (turn, [], landed, pushed, "refs/heads/main")
+    return m.verdict(line, later, m.events(d, "x", line, seen, later))[1]
 
-# where git can no longer tell which commits came after the line
+# where git can no longer show which commits came after the line
 LOST = ("fast-forwarded", "deleted", "rebased")
+DONE = ([], ["commit"], ["send"], ["review"], ["push"], ["ship"], ["close"],
+        ["commit", "review"], ["commit", "push"], ["review", "push"])
+ACTS = ("commit", "send", "review", "push", "ship", "close", "wait", "handout")
 
-def wanted(state, act, did, running):
-    lost = state in LOST and not (state == "fast-forwarded" and did != "commit")  # with no new commit nothing is lost
-    if did == "nothing" or (did == "commit" and (lost or act == "review")):
+def wanted(state, act, dids):
+    lost = state in LOST and not (state == "fast-forwarded" and "commit" not in dids)  # no new commit, nothing lost
+    if not dids or act in ("wait", "handout"):
         return "no record"
-    if act == "wait":
-        return "different" if running else "no record"
-    if lost and act != "review" and did not in ("push", "review"):  # those two name the head they were made on
+    first = dids[0]
+    # a lost commit is not seen; only a review or push names the head it was made on
+    if lost and (first == "commit" or first in ("send", "ship", "close")):
         return "no record"
-    return "same" if did == act else "different"
+    return "same" if first == act else "different"
 
 bad, cells = [], 0
+def cell(what, got, want):
+    global cells
+    cells += 1
+    if got != want:
+        bad.append("%s: %s, not %s" % (what, got, want))
+
 for state in ("open", "squash", "merged", "main merged in") + LOST:
     repos = {c: repo(state, c) for c in (False, True)}
-    for did in ("nothing", "commit", "send", "review", "push", "ship", "close"):
-        for act, running in [(a, False) for a in ("commit", "send", "review", "push", "ship", "close", "wait")] + [("wait", True)]:
-            d, head = repos[did == "commit"]
-            got, want, cells = said(d, head, act, did, running), wanted(state, act, did, running), cells + 1
-            if got != want:
-                bad.append("%s: would %s%s, did %s: %s, not %s" % (state, act, " (reviewer running)" if running else "", did, got, want))
+    made = subprocess.run(["git", "-C", repos[True][0], "log", "--all", "--reflog", "--format=%H %ct %s"],
+                          capture_output=True, text=True, check=True).stdout
+    made = next(row.split()[0] for row in made.splitlines() if row.split()[1:] == [str(T + 10), "c"])
+    for dids in DONE:
+        d, head = repos["commit" in dids]
+        for act in ACTS:
+            cell("%s: would %s, did %s" % (state, act, "+".join(dids) or "nothing"),
+                 said(d, head, act, dids, made=made), wanted(state, act, dids))
+
 d, head = repo("untouched", False)  # open, the branch as the line saw it
-# in the very second of the line it is not known which came first
-for did, act in (("push", "push"), ("push", "review"), ("send", "wait")):
-    got, cells = said(d, head, act, did, running=act == "wait", at=0), cells + 1
-    if got != "no record":
-        bad.append("same second: would %s, did %s: %s" % (act, did, got))
-# a folder used again for another branch is another piece
-got, cells = said(d, head, "push", "nothing", extra=[dict(event="start", lane="review", run="z", branch="next-job", dir="/wt", ts=stamp(10))]), cells + 1
-if got != "no record":
-    bad.append("another branch in the folder: %s" % got)
-# a lane that started after the awaited one ended was not waited for
-got, cells = said(d, head, "wait", "nothing", extra=[dict(event="start", lane="review", run=r, branch="feat", ts=stamp(n)) for r, n in (("v1", 11), ("v2", 12))]), cells + 1
-if got != "no record":
-    bad.append("later reviewers: %s" % got)
+for did, act in (("push", "push"), ("push", "review"), ("send", "send")):  # in the very second of the line
+    cell("same second: would %s, did %s" % (act, did), said(d, head, act, [did], at=0), "no record")
+cell("a push that names another head, no commit to show", said(d, head, "push", ["push"], named="f" * 40), "no record")
+cell("a folder used again for another branch", said(d, head, "push", []), "no record")
+d, head = repo("open next", True)
+same = dict(id="p", head=head, time=stamp(20))  # the next line saw the same head: nothing was committed between
+cell("the next line has the same head", said(d, head, "commit", [], later=same), "no record")
+cell("and a later commit does not count", said(d, head, "send", ["send"], later=same), "same")
+moved = dict(id="p", head=tip(d), time=stamp(20))
+cell("the next line has the new head", said(d, head, "commit", [], later=moved), "same")
+d, head = repo("deleted next", False)
+subprocess.run(["git", "-C", d, "checkout", "-q", "main"], check=True)
+subprocess.run(["git", "-C", d, "branch", "-q", "-D", "feat"], check=True)
+cell("branch gone, next line has the same head", said(d, head, "send", ["send"], later=dict(id="p", head=head, time=stamp(20))), "same")
+d, head = repo("asked to commit", True)
+cell("the step itself asks for a commit first", said(d, head, "review", [], command="x, commit everything, then review"), "no record")
 print("\n".join(bad[:25] + ["%d of %d cells wrong" % (len(bad), cells)]))
 EOF2
 )"; [[ "$wc_out" == "0 of "* ]]; wc_t "mover compare: every act on an open, merged, rewritten and deleted branch" $?
