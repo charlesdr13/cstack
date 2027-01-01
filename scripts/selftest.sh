@@ -11641,7 +11641,7 @@ sy_done "sync: out still works after gc --prune=now; bad usage exits 2"
 
 # --- [cards: queue shipyard-next] one card per piece, the target block, WARCAMP_CARDS (cd_): made-up names, no network ---------
 cd_card() { ho_w card "$@"; }
-cd_dir() { env WARCAMP_HOME="$1" python3 -I "$WN_ROOT/scripts/warcamp-card.py" dir proj; }  # a home's machine folder
+cd_dir() { echo "$1/.state/proj"; }  # a home's machine folder, by the rule and not by the code
 cd_block='{"aim":"200 files/s","must":["a"],"settle_for":"50 files/s","target":"500 files/s, 20 today","must_not_break":"order é \"q\"","proof":"count the files","floor":"one disk read"}'
 cd_five="settle_for, target, must_not_break, proof, floor"
 
@@ -11916,6 +11916,7 @@ mv_is "its findings are to be sent on, beside next's own line" '.kind == "captai
 [ "next: $(jq -r .command <<<"$wc_out")" = "$(wn_next; grep '^next: ' <<<"$wc_out")" ]; wc_t "mover: unrecorded review, the command is the line of next" $?
 wc_add end implement im2 r1 '{soldier:"rex",rc:0}'; mv_ask "the sailor answered an unrecorded review" "dispute"
 cd_new mv-unpushed; mv_step "reviewed, not pushed" push "shipyard push $W/wt --title 'read every row' --body-file"
+jq -e --arg h "$(wc_head)" '. as $l | all("id", "branch", "dir", "run", "head", "kind", "act", "command", "filled", "time"; . as $k | $l | has($k)) and .head == $h' <<<"$(mv_line)" >/dev/null; wc_t "mover: the line keeps the fields a later count needs" $?
 bash -n <<<"$(jq -r .filled <<<"$wc_out")"; wc_t "mover: the push command is whole shell" $?
 cd_new mv-pending; wn_pr OPEN "$(wc_head)" "[$(wn_check build IN_PROGRESS)]"; mv_ask "checks running: the merge is the captain's" "is a revert enough to undo this?"
 mv_is "and its ship.sh line leaves the reason open" '.lines | any(contains("ship.sh") and contains("--commander \"<why a revert puts everything back>\""))'
@@ -11985,7 +11986,6 @@ jq -e '.stage == "start failed" and (.command | contains("tries it again"))' <<<
 cd_new mv-idle; mv_q "$mv_ghost"; echo '{"event":"idle","id":"parser","why":"no tools"}' >> "$W/wh/proj/queue.jsonl"; mv_ask "failed to start" "failed to start"
 cd_new mv-nowt; mv_q "$mv_ghost"; wc_add start implement im5 r1 '{soldier:"rex",branch:"ghost"}'; mv_ask "its worktree is gone" "worktree is gone"
 cd_new mv-dropped; echo '{"event":"drop","id":"parser"}' >> "$W/wh/proj/queue.jsonl"; mv_step "a dropped piece" none "it was dropped"
-wc_out="$(mv_py compare "$W/proj")"; [[ "$wc_out" == *"steps: 0 same, 0 different, 0 no record; nothing to do: 1; captain decisions: 0; cannot judge: 0"* ]]; wc_t "mover compare: what needs nothing is counted apart" $?
 cd_new mv-closed; printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; mv_ask "run closed, not merged" "run closed, not merged"
 cd_new mv-shipping; wn_pr OPEN "$(wc_head)" "[$(wn_check build IN_PROGRESS)]"; echo $$ > "$W/proj/.charles/ship-7.lock"; mv_step "ship.sh is already on it" wait "ship.sh is already on it"
 
@@ -12022,143 +12022,6 @@ mv_py log "$W/proj" --facts "$W/facts" >/dev/null; mv_py log "$W/proj" --facts "
 [ "$(mv_n)" = 2 ] && [ "$(head -n 1 "$(cd_dir "$W/wh")/mover.jsonl")" = "$mv_was" ]; wc_t "mover: and the next run writes the line once" $?
 printf '{"id":"par' >> "$(cd_dir "$W/wh")/mover.jsonl"; rm "$W/wt/stray.txt"; mv_py log "$W/proj" --facts "$W/facts" >/dev/null
 wc_out="$(cat "$(cd_dir "$W/wh")/mover.jsonl")"; [ "$(mv_n)" = 4 ] && [ "$(jq -cR 'fromjson?' "$(cd_dir "$W/wh")/mover.jsonl" | wc -l)" = 3 ]; wc_t "mover: a half line is left alone and does not spoil the next" $?
-
-# R7: what was done after each line
-mv_cmp() { wc_out="$(env WARCAMP_HOME="$W/wh" bash "$WCS" mover compare "$W/proj" 2>&1)"; wc_rc=$?; [[ "$wc_out" == *"$2"* ]]; wc_t "mover compare: $1" $?; }
-mv_later() { date -u -d '+5 sec' +%Y-%m-%dT%H:%M:%SZ; }  # the line's own second proves no order
-cd_new mv-same; wn_next; mv_cmp "an empty record gives 0 same" "steps: 0 same, 0 different, 1 no record; nothing to do: 0; captain decisions: 0; cannot judge: 0"
-wc_add warcamp x y z "{event:\"warcamp\",action:\"pushed\",pr:\"u/pull/7\",ts:\"$(mv_later)\"}"; mv_cmp "the push it named was made" "would: push | did: push | same"
-cd_new mv-diff; wn_next; wc_add start implement im3 r1 "{soldier:\"rex\",ts:\"$(mv_later)\"}"; mv_cmp "something else was done" "would: push | did: send | different"
-cd_new mv-commit; echo x > "$W/wt/src/new.txt"; wn_next; sl_git -C "$W/wt" add -A; sl_git -C "$W/wt" commit -qm new; mv_cmp "the commit it named was made" "would: commit | did: commit | same"
-cd_new mv-wait; wn_start "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; wn_next; echo x > "$W/wt/src/new.txt"; sed -i '/"run":"im9"/d' "$W/proj/.charles/dispatches.jsonl"; wn_next
-mv_cmp "a wait with nothing on record is no match, also with a later line" "would: wait | did: no record | no record"
-cd_new mv-record; wc_add start review rv2 r1; wc_add end review rv2 r1 '{rc:0}'; wn_next
-mv_cmp "a review to record leaves no record" "would: ask the captain | did: no record | captain"
-cd_new mv-their; wn_start "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; wn_next; echo x > "$W/wt/src/new.txt"; sl_git -C "$W/wt" add -A; sl_git -C "$W/wt" commit -qm new
-mv_cmp "a sailor's commit is never the captain's" "would: wait | did: no record | no record"
-cd_new mv-first; sed -i '/"lane":"implement"/d' "$W/proj/.charles/dispatches.jsonl"; : > "$W/gh-fail"; wn_next; rm "$W/gh-fail"; wc_add start implement im4 r1 "{soldier:\"rex\",ts:\"$(date -u -d '+1 min' +%Y-%m-%dT%H:%M:%SZ)\"}"
-# forced: the line gets the very second of the commit that was already there when it was written
-jq -c --argjson t "$(sl_git -C "$W/wt" log -1 --format=%ct)" '.time = ($t | todate)' "$(cd_dir "$W/wh")/mover.jsonl" > "$W/q"; cp "$W/q" "$(cd_dir "$W/wh")/mover.jsonl"
-mv_cmp "a sailor's first turn is not the captain's doing" "did: no record"
-# compare says "different" only when the disk shows another thing was done; any doubt is "no record"
-wc_out="$(python3 -I -B - "$WN_ROOT/scripts/warcamp-mover.py" "$W/table" 2>&1 <<'EOF2'
-import importlib.util as u, os, subprocess, sys, time
-s = u.spec_from_file_location("m", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m)
-T = 1790000000
-stamp = lambda n: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(T + n))
-
-def repo(state, commit):
-    """main a; feat b (the line's head); maybe a commit after the line; then what became of the branch"""
-    d = os.path.join(sys.argv[2], "%s-%d" % (state, commit))
-    os.makedirs(os.path.join(d, ".charles", "runs", "r"))
-    def g(*a, at=0):
-        env = dict(os.environ, GIT_COMMITTER_DATE="%d +0000" % (T + at), GIT_AUTHOR_DATE="%d +0000" % (T + at))
-        return subprocess.run(["git", "-C", d, "-c", "user.name=x", "-c", "user.email=x@x", "-c", "core.hooksPath=/dev/null", *a],
-                              env=env, check=True, capture_output=True, text=True).stdout.strip()
-    new = lambda msg, at: g("commit", "-q", "--allow-empty", "-m", msg, at=at)
-    g("init", "-q", "-b", "main"); new("a", -300); g("checkout", "-q", "-b", "feat"); new("b", -200)
-    head = g("rev-parse", "HEAD")
-    if commit:
-        new("c", 10)
-    if state in ("squash", "merged", "deleted", "rebased", "main merged in"):
-        g("checkout", "-q", "main"); new("other", 20)
-    if state in ("squash", "deleted"):
-        new("feat (#7)", 30)
-    if state == "merged":
-        g("merge", "-q", "--no-ff", "-m", "Merge (#7)", "feat", at=30)
-    if state == "fast-forwarded":
-        g("checkout", "-q", "main"); g("merge", "-q", "--ff-only", "feat")
-    if state == "deleted":
-        g("branch", "-q", "-D", "feat")
-    if state == "rebased":
-        g("checkout", "-q", "feat"); g("rebase", "-q", "main", at=40)
-    if state == "main merged in":
-        g("checkout", "-q", "feat"); g("merge", "-q", "--no-ff", "-m", "main in", "main", at=40)
-    return d, head
-
-tip = lambda d: subprocess.run(["git", "-C", d, "rev-parse", "-q", "--verify", "refs/heads/feat"], capture_output=True, text=True).stdout.strip()
-
-def said(d, head, act, dids, at=10, later=None, named=None, made=None, command=""):
-    """the verdict on a line `act`, when `dids` were done in this order; `made` is the commit a review or push names"""
-    turn = [dict(event="start", lane="implement", run="i0", soldier="rex", branch="feat", ts=stamp(-500)),
-            dict(event="end", lane="implement", run="i0", ts=stamp(-400))]
-    landed, pushed, closed = {}, {}, ""
-    after = "commit" in dids
-    for n, did in enumerate(dids):
-        when, on = at + 5 * n, named or (made if after and n else head)  # the commit is made at 10 s
-        if did == "review":
-            turn.append(dict(event="start", lane="review", run="v%d" % n, branch="feat", head=on, ts=stamp(when)))
-        if did == "send":
-            turn.append(dict(event="start", lane="implement", run="i1", soldier="rex", branch="feat", ts=stamp(when)))
-        if did == "push":
-            turn.append(dict(event="warcamp", action="pushed", branch="feat", head=on, ts=stamp(when)))
-        if did == "ship":
-            landed, pushed = {"7": [("x", T + when)]}, {"feat": "7"}
-        if did == "close":
-            closed = "closed: %s\n" % stamp(when)
-    with open(os.path.join(d, ".charles", "runs", "r", "RUN.md"), "w") as f:
-        f.write(closed)
-    line = dict(id="p", branch="feat", dir="/wt", head=head, run="r", kind="step", act=act, command=command, time=stamp(0))
-    seen = (turn, [], landed, pushed, "refs/heads/main")
-    return m.verdict(line, later, m.events(d, "x", line, seen, later))[1]
-
-# where git can no longer show which commits came after the line
-LOST = ("fast-forwarded", "deleted", "rebased")
-DONE = ([], ["commit"], ["send"], ["review"], ["push"], ["ship"], ["close"],
-        ["commit", "review"], ["commit", "push"], ["review", "push"])
-ACTS = ("commit", "send", "review", "push", "ship", "close", "wait", "handout")
-
-def wanted(state, act, dids):
-    lost = state in LOST and not (state == "fast-forwarded" and "commit" not in dids)  # no new commit, nothing lost
-    if not dids or act in ("wait", "handout"):
-        return "no record"
-    first = dids[0]
-    # a lost commit is not seen; only a review or push names the head it was made on
-    if lost and (first == "commit" or first in ("send", "ship", "close")):
-        return "no record"
-    return "same" if first == act else "different"
-
-bad, cells = [], 0
-def cell(what, got, want):
-    global cells
-    cells += 1
-    if got != want:
-        bad.append("%s: %s, not %s" % (what, got, want))
-
-for state in ("open", "squash", "merged", "main merged in") + LOST:
-    repos = {c: repo(state, c) for c in (False, True)}
-    made = subprocess.run(["git", "-C", repos[True][0], "log", "--all", "--reflog", "--format=%H %ct %s"],
-                          capture_output=True, text=True, check=True).stdout
-    made = next(row.split()[0] for row in made.splitlines() if row.split()[1:] == [str(T + 10), "c"])
-    for dids in DONE:
-        d, head = repos["commit" in dids]
-        for act in ACTS:
-            cell("%s: would %s, did %s" % (state, act, "+".join(dids) or "nothing"),
-                 said(d, head, act, dids, made=made), wanted(state, act, dids))
-
-d, head = repo("untouched", False)  # open, the branch as the line saw it
-for did, act in (("push", "push"), ("push", "review"), ("send", "send")):  # in the very second of the line
-    cell("same second: would %s, did %s" % (act, did), said(d, head, act, [did], at=0), "no record")
-cell("a push that names another head, no commit to show", said(d, head, "push", ["push"], named="f" * 40), "no record")
-cell("a folder used again for another branch", said(d, head, "push", []), "no record")
-d, head = repo("open next", True)
-same = dict(id="p", head=head, time=stamp(20))  # the next line saw the same head: nothing was committed between
-cell("the next line has the same head", said(d, head, "commit", [], later=same), "no record")
-cell("and a later commit does not count", said(d, head, "send", ["send"], later=same), "same")
-moved = dict(id="p", head=tip(d), time=stamp(20))
-cell("the next line has the new head", said(d, head, "commit", [], later=moved), "same")
-d, head = repo("deleted next", False)
-subprocess.run(["git", "-C", d, "checkout", "-q", "main"], check=True)
-subprocess.run(["git", "-C", d, "branch", "-q", "-D", "feat"], check=True)
-cell("branch gone, next line has the same head", said(d, head, "send", ["send"], later=dict(id="p", head=head, time=stamp(20))), "same")
-d, head = repo("asked to commit", True)
-cell("the step itself asks for a commit first", said(d, head, "review", [], command="x, commit everything, then review"), "no record")
-print("\n".join(bad[:25] + ["%d of %d cells wrong" % (len(bad), cells)]))
-EOF2
-)"; [[ "$wc_out" == "0 of "* ]]; wc_t "mover compare: every act on an open, merged, rewritten and deleted branch" $?
-cd_new mv-counted; : > "$W/gh-fail"; wn_next; rm "$W/gh-fail"; wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED FAILURE)]"; wn_next
-mv_cmp "captain decisions and what cannot be judged are counted apart" "steps: 0 same, 0 different, 0 no record; nothing to do: 0; captain decisions: 1; cannot judge: 1"
-echo 'not json' >> "$(cd_dir "$W/wh")/mover.jsonl"; mv_cmp "a damaged line is said" "damaged log lines, not compared: 1"
 
 # no logged line anywhere above carries the captain's word filled in
 wc_out="$(cat $(for d in "$WC"/wn-cd-mv-*/wh; do echo "$(cd_dir "$d")/mover.jsonl"; done) 2>/dev/null | jq -rR 'fromjson? | (.command // empty), (.filled // empty), (.lines // [])[]')"

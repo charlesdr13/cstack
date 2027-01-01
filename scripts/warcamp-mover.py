@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""warcamp-mover.py log <repo dir> --facts DIR | compare [<repo dir>] (run as `shipyard mover compare [<dir>]`)
+"""warcamp-mover.py log <repo dir> --facts DIR
 
 For each card it writes down, without doing it, the next step that needs no judgment, or the decision that is the
 captain's, in ~/.local/state/warcamp/<project>/mover.jsonl (card.state_dir). The stage and the step are `shipyard next`'s own: its facts and
-the card made of them. `log` runs at the end of `next`; `compare` says what was really done after each line.
+the card made of them. `log` runs at the end of `next`.
 """
 import argparse
-import calendar
 import contextlib
 import fcntl
 import importlib.util
@@ -16,7 +15,6 @@ import re
 import shlex
 import sys
 import tempfile
-import time
 
 sys.dont_write_bytecode = True
 _here = os.path.dirname(os.path.realpath(__file__))
@@ -282,148 +280,6 @@ def parsed(line):
     return r if isinstance(r, dict) and isinstance(r.get("id"), str) else None
 
 
-def seconds(stamp):
-    try:
-        return calendar.timegm(time.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ"))
-    except (TypeError, ValueError):
-        return None
-
-
-def commits_after(repo, head, tip, ref):
-    """Times of the commits made after `head`, the branch when the line was written, up to `tip`, the branch at the
-    next line or now; None when git can no longer tell: the branch is gone or rewritten, or some of them are on main's
-    own line (fast-forwarded either way)."""
-    if not re.fullmatch(r"[0-9a-f]{40,64}", head):
-        return None
-    if tip == head:
-        return []
-    if roster.git(repo, "merge-base", "--is-ancestor", head, tip) is None:
-        return None
-    # the first parent only, no merges: what came in from main by a merge was not committed here
-    own = roster.git(repo, "log", "--first-parent", "--no-merges", "--format=%H %ct", "%s..%s" % (head, tip), "--")
-    main = roster.git(repo, "rev-list", "--first-parent", ref, "^" + head, "--")
-    if own is None or main is None:
-        return None
-    own = dict(row.split() for row in own.splitlines())
-    return None if set(own) & set(main.split()) else [int(when) for when in own.values()]
-
-
-def events(repo, project, line, seen, later=None):
-    """(time, action, head it names) of everything on record that was done to this piece; (None, "commits unknown", "")
-    when commits cannot be told."""
-    dispatches, queue, landed, pushed, ref = seen
-    branch, folder, run = text(line, "branch"), text(line, "dir"), text(line, "run")
-
-    def mine(r):  # a folder is used again: a record that names its branch is judged by that
-        return r.get("branch") == branch if branch and r.get("branch") else bool(folder) and r.get("dir") == folder
-
-    ends = {(r.get("lane"), r.get("run")): seconds(r.get("ts")) for r in dispatches if r.get("event") == "end"}
-    turns, found = [], []  # turns: the sailor's own time, what is committed in it is not the captain's
-    for r in dispatches:
-        act, when, lane = None, seconds(r.get("ts")), r.get("lane")
-        if r.get("event") == "start" and lane in ("review", "implement") and mine(r):
-            if lane == "review":
-                act = "review"
-            elif r.get("soldier"):
-                # a first turn starts by the hand-out; a later one because the captain sent something
-                act = "send" if turns else None
-            else:
-                continue
-            if lane == "implement" and when is not None:
-                turns.append((when, ends.get((lane, r.get("run")))))
-        elif r.get("event") == "warcamp" and r.get("action") in ("pushed", "refused") and mine(r):
-            act = "push"
-        if act:
-            found.append((when, act, text(r, "head")))
-    for r in queue:  # a start is not read: the hand-out also makes them by itself
-        if r.get("id") == line["id"] and r.get("event") == "drop":
-            found.append((seconds(r.get("at")), "drop", ""))
-    if re.fullmatch(r"[A-Za-z0-9][\w.-]*", run):
-        closed = re.search(r"^closed: (\S+)$", roster.maybe(os.path.join(repo, ".charles", "runs", run, "RUN.md")), re.M)
-        if closed:
-            found.append((seconds(closed.group(1)), "close", ""))
-    unknown_commits = False
-    if branch:
-        # nothing was committed for this line after the next line of the piece was written
-        tip = text(later, "head") if later else "refs/heads/" + branch
-        made = commits_after(repo, text(line, "head"), tip, ref)
-        unknown_commits = made is None
-        for when in made or []:
-            # in a turn it is the sailor's; at its very start or end, or in one that never ended, it may be either
-            if any(end is not None and a < when < end for a, end in turns):
-                continue
-            if any(when >= a and (end is None or when == end or when == a) for a, end in turns):
-                unknown_commits = True
-            else:
-                found.append((when, "commit", ""))
-        found += [(when, "ship", "") for _, when in landed.get(pushed.get(branch), [])]
-    return found + [(None, "commits unknown", "")] * unknown_commits
-
-
-def verdict(line, later, done):
-    """(what was done, same | different | no record | nothing to do | captain | cannot judge)"""
-    begin, end = seconds(line.get("time")), seconds(later.get("time")) if later else None
-    act, head = line.get("act"), text(line, "head")
-    window = []  # (time, action, head it names, certainly after the line and before the next)
-    for t, a, on in done:
-        if t is None or begin is None:
-            continue
-        if a == "commit":  # git's range between the two lines holds it, whatever the clock says
-            t = max(t, begin) if end is None else min(max(t, begin), end)
-            window.append((t, a, on, True))
-        elif begin <= t and (end is None or t <= end):
-            window.append((t, a, on, begin < t and t != end))
-    window.sort()
-    first = next((e for e in window if e[3]), None)
-    did = first[1] if first else "no record"
-    if line.get("kind") != "step":
-        return did, "captain" if line.get("judged") else "cannot judge"
-    if act == "none":
-        return did, "nothing to do"
-    # whether a wait was kept is on no record, and a hand-out also starts by itself
-    if not first or act in ("wait", "handout"):
-        return did, "no record"
-    earliest = [e for e in window if e[0] <= first[0]]
-    acts = {e[1] for e in earliest}
-    # a commit this line's own command asks for is part of the step, not another thing
-    doubt = did == "commit" and "commit everything" in text(line, "command")
-    if did != "commit":
-        named = {e[2] for e in earliest if e[2]}
-        # another head: something came in between, and git does not show it; unseen commits: only a named head is proof
-        doubt = bool(named - {head}) or (head not in named and any(a == "commits unknown" for _, a, _ in done))
-    if doubt or (act in acts and len(acts) > 1):  # a tie, or the line's own second, has no known order
-        return did, "no record"
-    return did, "same" if act in acts else "different"
-
-
-def compare(repo, project):
-    try:
-        with open(log_path(project), "rb") as f:
-            raw = [l for l in f.read().split(b"\n") if l.strip()]
-    except FileNotFoundError:
-        raw = []
-    lines = [r for r in map(parsed, raw) if r]
-    _, pushed = hand.log_of(repo)
-    ref = (roster.git(repo, "symbolic-ref", "-q", "refs/remotes/origin/HEAD") or "").strip() or "refs/remotes/origin/main"
-    seen = (list(hand.records(os.path.join(repo, ".charles", "dispatches.jsonl"))),
-            list(hand.records(os.path.join(roster.HOME, project, "queue.jsonl"))), roster.merges(repo)[0], pushed, ref)
-    later, after = [None] * len(lines), {}
-    for i in range(len(lines) - 1, -1, -1):
-        later[i], after[lines[i]["id"]] = after.get(lines[i]["id"]), lines[i]
-    count = dict.fromkeys(("same", "different", "no record", "nothing to do", "captain", "cannot judge"), 0)
-    for line, following in zip(lines, later):
-        did, how = verdict(line, following, events(repo, project, line, seen, following))
-        count[how] += 1
-        print(roster.printable("%s %s [%s] would: %s | did: %s | %s" % (
-            line.get("time"), line["id"], line.get("stage"),
-            line.get("act") if line.get("kind") == "step" else "ask the captain", did, how), 500))
-    print("steps: %d same, %d different, %d no record; nothing to do: %d; captain decisions: %d; cannot judge: %d"
-          % (count["same"], count["different"], count["no record"], count["nothing to do"], count["captain"],
-             count["cannot judge"]))
-    if len(raw) != len(lines):
-        print("damaged log lines, not compared: %d" % (len(raw) - len(lines)))
-
-
 def main():
     os.environ["GIT_OPTIONAL_LOCKS"] = "0"  # `git status` must not rewrite the index
     sys.stdout.reconfigure(errors="replace")
@@ -432,16 +288,12 @@ def main():
     p = sub.add_parser("log")
     p.add_argument("repo")
     p.add_argument("--facts", required=True)
-    sub.add_parser("compare").add_argument("repo", nargs="?", default=".")
     args = top.parse_args()
     try:
         repo, project = cards.project_of(args.repo)
         if not project or not os.path.isfile(os.path.join(roster.HOME, project, "queue.jsonl")):
             raise hand.Refused("this folder's project has no list")
-        if args.cmd == "log":
-            log(repo, project, cards.read_facts(args.facts))
-        else:
-            compare(repo, project)
+        log(repo, project, cards.read_facts(args.facts))
         return 0
     except hand.Refused as e:
         print("REFUSED: %s" % roster.printable(str(e), 300), file=sys.stderr)

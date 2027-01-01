@@ -315,11 +315,7 @@ def main():
     p.add_argument("repo")
     p.add_argument("--facts")
     p.add_argument("--next", action="store_true")
-    sub.add_parser("dir").add_argument("project")  # state_dir, for shell
     args = top.parse_args()
-    if args.cmd == "dir":
-        print(state_dir(args.project))
-        return 0
     # a refresh rides on another command's output: what goes wrong with it is said beside that, not in it
     out = sys.stderr if args.cmd == "refresh" else sys.stdout
     try:

@@ -750,7 +750,6 @@ A commander (a thread that runs soldiers) uses these too:
 shipyard queue <repo dir> --file F          # put pieces of work on the project's list (- is stdin)
 shipyard queue <repo dir> --drop <id>       # take a piece off
 shipyard card <id> [<dir>]                  # one piece's card in plain text
-shipyard mover compare [<dir>]              # each logged next step against what was really done
 shipyard handout [--replay]                 # start every listed piece that can run now
 shipyard ship <name> <repo dir>...          # make those repos one ship, under one captain
 shipyard inspector <project> ["<name>"|off] # name the ship's inspector; bare: who it is
@@ -812,13 +811,8 @@ none of it: a step that needs no judgment with its command, or a decision for th
 the lines to answer it (card id, stage, commit, time; one line per new state). A piece about money, sign-in, stored
 data, deleting, messages to people or access (judged by its words and changed file names, not the diff's lines), and
 a dispute between sailor and reviewer, is always the captain's. What it cannot judge is the captain's and counted
-apart. The merge is always the captain's: the script never writes `--commander` or `--approved`. `shipyard mover
-compare` says for each line what was done next, from the dispatch log, the list, the run and git: same, different,
-or no record (never counted as a match).
-A wait and a hand-out are always "no record". A review or push is the same only when it names the head the line saw.
-Compare also cannot see recording a review, a message that has not yet started the sailor's turn, a merge not yet
-fetched, or commits on a branch since deleted, rebased, amended or fast-forwarded; what happened in the line's own
-second has no known order. A step keeps `next`'s line in `command`; what to run instead of it is in `filled`.
+apart. The merge is always the captain's: the script never writes `--commander` or `--approved`.
+The log only collects for now. A step keeps `next`'s line in `command`; what to run instead of it is in `filled`.
 
 A recruit is a lasting soldier with a person's name (folder `abel-tasman`, account `soldier-abel-tasman`;
 `deckhand-<n>` when the names run out). When it returns, the piece's files are added to its `## Yours` (at
