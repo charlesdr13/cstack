@@ -4022,6 +4022,16 @@ def review(name, line, file="a:b c.py"):
 for early in (review("A", "3-8"), review("A", 3, "a:b c.py:3-8"), review("A", 5, "/w t/a:b c.py")):
     assert m["later_misses"](repo, [early, review("B", 5)], []) == [], early
 assert [run for run, _ in m["later_misses"](repo, [review("A", "6-8"), review("B", 5)], [])] == ["A"]
+# a later range: every line of it must have been seen and be unchanged
+new = subprocess.check_output(["git", "-C", repo, "hash-object", "-w", "--stdin"], input=b"x\n" * 4 + b"bug\n" + b"x\n" * 4).decode().strip()
+empty = dict(review("A", 1), findings=[])
+assert m["later_misses"](repo, [empty, dict(review("B", "3-8"), seen={"a:b c.py": [new, [[1, 9]]]})], []) == []
+assert m["later_misses"](repo, [empty, review("B", "8-12")], []) == []
+assert [run for run, _ in m["later_misses"](repo, [empty, review("B", "3-8")], [])] == ["A"]
+assert m["later_misses"](repo, [review("A", "4-5"), review("B", "3-8")], []) == []
+assert m["place_of"]({"file": "n", "line": "8-3"}, {}) == ("n", 8, 8)
+problems = []
+assert m["later_misses"](repo, [review("A", None), empty | {"review": "A2"}, review("B", 5)], problems) == [] and "no line" in problems[0]
 assert m["seen_of"]('diff --git a/x b/x\nindex 11..2222 100644\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n a\n+++ b/fake\n') == {"x": ["2222", [[1, 2]]]}
 assert m["kept_seen"]({"x": ["--output=f", []], "y": ["abcd", [[1]]], "z": 1}) == {}
 PY
@@ -4053,6 +4063,27 @@ sm_new; sm_review A 2000-01-01T00:00:00Z; sm_phase codex-2; sm_reopen 2999-01-01
 sm_is "$sm_nobody"; sc_t "a passing review with no record: nobody is blamed for a reopen" $?
 sm_new; sm_review A 2000-01-01T00:00:00Z; sm_phase A 1; sm_byhand
 sm_is "$sm_nobody"; sc_t "a last review that did not pass: no earlier one is blamed" $?
+sm_new; sm_review A 2000-01-01T00:00:00Z; sm_ship; sm_a="$sm_m"; sm_reopen 2000-01-02T00:00:00Z
+sm_git commit -q --allow-empty -m 'feat (#8)'; sm_m="$(sm_git rev-parse HEAD)"; sm_git commit -q --allow-empty -m Revert2 -m "This reverts commit $sm_m."; sm_git update-ref refs/remotes/origin/main HEAD
+sm_review D 2000-01-03T00:00:00Z; sm_ship; sm_review E 2000-01-04T00:00:00Z; sm_ship
+sm_is '[.reviews[] | .review as $r | .missed[] | select(.cause == "reverted") | $r] | sort == ["A","D"]'
+sc_t "each reverted merge is tied to the review before its first ship record" $?
+sm_new; sm_review A 2000-01-01T00:00:00Z; sm_reopen 2000-01-02T00:00:00Z; sm_phase 20000103-000000-5-review
+sm_is "$sm_blamed == [[\"A\",\"reopened\"]]"; sc_t "a later review with no record is not the one before the reopen" $?
+sm_new; sm_review A 2000-01-01T00:00:00Z; sm_phase 19990101-000000-5-review; sm_reopen 2000-01-02T00:00:00Z
+sm_is "$sm_nobody"; sc_t "an earlier review with no record is still the last before the reopen" $?
+sm_new; sm_review A 2000-01-01T00:00:00Z
+sed -i 's/^0 proven, 0 dropped/- finding 1: proven\n**finding 1**: proven\nfinding 1 - proven\nfinding 2 was looked at\n&/' "$SM/.charles/runs/f/RUN.md"
+sm_is '[.problems[] | select(test("outcome line"))] | length == 3'; sc_t "an outcome line in another form is named, prose is not" $?
+# finding lines above the count line change nothing in what ship.sh reads
+sc_passed() { # sc_passed OPEN [LINES] -> answer and status of charles_review_passed
+  printf -- '- [10:00Z] review\n  ```\n%s1 proven, 0 dropped; open: %s\n  ```\n' "${2:-}" "$1" > "$SC/passed.md"
+  printf '{"event":"end","lane":"review","rc":0,"flow_run_id":"f","run":"r"}\n' > "$SC/passed/.charles/dispatches.jsonl"
+  ( . "$REPO_ROOT/scripts/run-common.sh"; charles_review_passed "$SC/passed.md" "$SC/passed" f; echo "rc=$?" )
+}
+mkdir -p "$SC/passed/.charles"; sc_lines=$'finding 1: proven\nfinding 2: wrong\n'
+[ "$(sc_passed 0)" = rc=0 ] && [ "$(sc_passed 0 "$sc_lines")" = rc=0 ] && [ "$(sc_passed 1)" = "$(sc_passed 1 "$sc_lines")" ] && sc_passed 1 | grep -qx rc=1
+sc_t "finding lines do not change whether a review passed" $?
 
 echo '!.charles/records.outcomes.json' > "$SR/.gitignore"; rm "$SR/.charles/records.outcomes.json"
 ! sc_score && grep -q 'does not ignore' "$SC/err" && [ ! -e "$SR/.charles/records.outcomes.json" ]; sc_t "where git would not ignore the file, it is not written" $?

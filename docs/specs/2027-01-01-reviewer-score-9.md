@@ -24,6 +24,10 @@ Aim: 100% of new reviews have a reviewer name and an outcome for every Critical 
 - A revert is tied to the last review recorded before ship.sh recorded that merge. Without such a record: the last review before the merge and before the first reopen. So a run that was reopened, reviewed again and then merged by hand ties a revert to the review before the reopen.
 - When the last review before a revert or reopen did not pass or is not on record, nobody is blamed and it is named under problems.
 - At a run close the line that the score step was skipped or ran too long is not shown; a run by hand shows it. The file can be written again at any time.
+- A kept review that ended with an error is not listed: it graded nothing.
+- RUN.md does not hold the place of a reopen, so a reopen is compared by time. A review whose record cannot be read takes its time from its id.
+- An outcome line in another form than `finding <n>: proven` or `finding <n>: wrong` leaves the finding unknown and is named under problems.
+- An earlier finding on the same file without a line: nobody is blamed and it is named under problems, unless the titles are the same, which counts as reported.
 - Nothing reads the file yet to choose, rank or judge anyone. That is the next job.
 
 ## Verification

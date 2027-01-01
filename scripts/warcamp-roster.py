@@ -959,7 +959,7 @@ def review_phases(md):
             elif current:
                 current["proof"].append(line)
             elif shipping and line.startswith("merge commit: "):
-                ships[line[len("merge commit: "):].strip()] = len(phases)
+                ships.setdefault(line[len("merge commit: "):].strip(), len(phases))
         elif line.startswith("  ```"):
             fence = True
         elif line == "## Open items":
@@ -1000,22 +1000,25 @@ def place_of(finding, seen, roots=()):
             first, last = low, high
         elif low <= first <= high:
             last = max(last, high)
-    return name, first, last
+    return name, first, None if first is None else max(first, last)
 
 
-def line_before(repo, old, new, line):
-    """(True, the number in blob `old` of `line` of blob `new`, or None when it changed); (False, None): cannot tell."""
+def seen_before(repo, old, ranges, new, first, last):
+    """The numbers in blob `old` of lines first..last of blob `new`, [] unless `ranges` showed every one of them
+    and none changed; None: cannot tell."""
     diff = git(repo, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U0", old, new, "--")
     if diff is None or "\nBinary files " in diff:
-        return False, None
-    offset = 0
-    for found in filter(None, map(HUNK.match, diff.split("\n"))):
-        removed, start, added = int(found.group(2) or 1), int(found.group(3)), int(found.group(4) or 1)
-        if added and start <= line < start + added:
-            return True, None
-        if line >= start + max(added, 1):
-            offset += removed - added
-    return True, line + offset
+        return None
+    hunks = [(int(h.group(2) or 1), int(h.group(3)), int(h.group(4) or 1))
+             for h in filter(None, map(HUNK.match, diff.split("\n")))]
+    found = []
+    for line in range(first, last + 1):  # stops at the first unseen line, however long the reported range is
+        before = line + sum(removed - added for removed, start, added in hunks if line >= start + max(added, 1))
+        changed = any(added and start <= line < start + added for _, start, added in hunks)
+        if changed or not any(a <= before <= b for a, b in ranges):
+            return []
+        found.append(before)
+    return found
 
 
 def later_misses(repo, rounds, problems):
@@ -1026,7 +1029,7 @@ def later_misses(repo, rounds, problems):
             if f["outcome"] != "proven" or f["severity"] not in SERIOUS or not at:
                 continue
             what = "%s finding %d" % (later["review"], f["n"])
-            name, line, _ = place_of(f, later["seen"], later.get("roots", ()))
+            name, line, end = place_of(f, later["seen"], later.get("roots", ()))
             blob = later["seen"].get(name, [None])[0]
             if blob is None and later["commit"]:
                 blob = (git(repo, "rev-parse", "--verify", "-q", "%s:%s" % (later["commit"], name)) or "").strip()
@@ -1042,15 +1045,22 @@ def later_misses(repo, rounds, problems):
                 if name not in early["seen"]:
                     continue
                 old, ranges = early["seen"][name]
-                known, before = line_before(repo, old, blob, line)
-                if not known:
+                before = seen_before(repo, old, ranges, blob, line, end)
+                if before is None:
                     problems.append("%s: cannot tell whether %s missed it (git has not its file)" % (what, early["review"]))
-                elif before is not None and any(a <= before <= b for a, b in ranges):
-                    said = [(g, place_of(g, early["seen"], early.get("roots", ()))) for g in early["findings"]]
-                    if not any(at_name == name and (first is not None and first <= before <= last
-                                                    or g["title"] and g["title"] == f["title"])
-                               for g, (at_name, first, last) in said):
-                        passed = (early["review"], before)
+                if not before:
+                    continue
+                said = [(g["title"], place_of(g, early["seen"], early.get("roots", ()))) for g in early["findings"]]
+                said = [(title, first, last) for title, (at_name, first, last) in said if at_name == name]
+                if any(title and title == f["title"] or first is not None and any(first <= n <= last for n in before)
+                       for title, first, last in said):
+                    continue
+                if any(first is None for _, first, _ in said):
+                    problems.append("%s: cannot tell whether %s reported it (a finding of that file has no line), "
+                                    "so nobody is blamed" % (what, early["review"]))
+                    passed = None
+                    break
+                passed = (early["review"], before[0])
             if passed:  # two later rounds proving one line are one fault
                 missed.setdefault((passed[0], name, passed[1]),
                                   {"cause": "later round", "by": later["review"], "finding": f["n"]})
@@ -1106,7 +1116,8 @@ def score(repo):
         said = {}
         for p in phases:
             for line in p["proof"]:
-                if not re.match(r"\s*finding\b[^:]*\d\s*:", line, re.I):
+                # anything that reads as an outcome is parsed or named, never passed over
+                if not re.match(r"[\W_]*finding\W*\d+(?:[*_`\s)]*(?:[:=\u2013\u2014-]|proven\b|wrong\b))", line, re.I):
                     continue
                 found, review = OUTCOME.fullmatch(line), by.get(p["of"])
                 if not found or not review or not 0 < int(found.group(1)) <= len(review["findings"]):
@@ -1123,8 +1134,17 @@ def score(repo):
             v = by.get(p["of"])
             return v if v and not v["unread"] else None
 
+        def time_of(p):  # its record's time, else the local time its id starts with
+            if p["of"] in by:
+                return by[p["of"]]["ts"]
+            try:
+                started = time.mktime(time.strptime((p["of"] or "")[:15], "%Y%m%d-%H%M%S"))
+            except (ValueError, OverflowError):
+                return ""
+            return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started))
+
         def until(stamp):  # the phases before the first review known to be later
-            return phases[:next((i for i, p in enumerate(phases) if known(p) and known(p)["ts"] > stamp), len(phases))]
+            return phases[:next((i for i, p in enumerate(phases) if time_of(p) > stamp), len(phases))]
 
         def blame(before, miss, what):  # only the last review before the event, never an older one in its place
             last = before[-1] if before else None
@@ -1139,8 +1159,7 @@ def score(repo):
         reopens = sorted(set(re.findall(r"^## Previous outcome \(superseded by reopen (\S+)\)$", md, re.M)) - abandoned)
         for stamp in reopens:
             blame(until(stamp), {"cause": "reopened", "at": stamp}, "reopened at %s" % stamp)
-        # R3a: the merged change was reverted
-        ship = parse_run(md)["ship"]
+        # R3a: a merged change was reverted
         try:
             mission = json.loads(maybe(os.path.join(folder, "mission.json")) or "{}")
             if not isinstance(mission, dict):
@@ -1148,9 +1167,8 @@ def score(repo):
         except (OSError, ValueError, RecursionError):
             mission = {}
             problems.append("run %s: its mission.json cannot be read" % flow)
-        shas = {text(mission, "merge_commit")} | set(re.findall(r"^merge commit: (\S+)", ship, re.M))
-        urls = [text(mission, "pr"), prs.get(flow, "")] + re.findall(r"^pr: (\S+)", ship, re.M)
-        numbers = {n for url in urls for n in re.findall(r"/pull/(\d+)", url)}
+        shas = {text(mission, "merge_commit")} | set(ships)
+        numbers = {n for url in (text(mission, "pr"), prs.get(flow, "")) for n in re.findall(r"/pull/(\d+)", url)}
         shas.discard("")
         if shas or numbers:
             landed = landed or merges(repo)
@@ -1158,9 +1176,9 @@ def score(repo):
                 problems.append("run %s: no history of origin here, so a revert cannot be seen" % flow)
             shas |= {sha for n in numbers for sha, _ in landed[0].get(n, [])}
             gone = sorted(s for s in landed[1] if any(len(sha) >= 7 and s.startswith(sha) for sha in shas))
-            if gone:
-                count = next((n for sha, n in ships.items() if len(sha) >= 7 and gone[0].startswith(sha)), None)
-                when = (git(repo, "log", "-1", "--format=%ct", gone[0], "--") or "").strip()
+            for commit in gone:
+                count = next((n for sha, n in ships.items() if len(sha) >= 7 and commit.startswith(sha)), None)
+                when = (git(repo, "log", "-1", "--format=%ct", commit, "--") or "").strip()
                 # ship.sh's record says which review came before its merge; else the merge's time, and no later than a reopen
                 if count is not None:
                     before = phases[:count]
@@ -1168,7 +1186,7 @@ def score(repo):
                     before = until(min([time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(when)))] + reopens[:1]))
                 else:
                     before = []
-                blame(before, {"cause": "reverted", "commit": gone[0]}, "merge %s was reverted" % gone[0][:12])
+                blame(before, {"cause": "reverted", "commit": commit}, "merge %s was reverted" % commit[:12])
         for run, miss in later_misses(repo, rounds, problems):
             by[run]["missed"].append(miss)
 
