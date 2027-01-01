@@ -13507,6 +13507,32 @@ ct_new open-with new=11; sed -i '/"action": "pushed", "branch": "s\/deckhand-n3-
 ct_has "the open job is said" "job(s) with a card started before the tenth are still open: proj/n3"
 ct_last "and it is too early to say" "not enough jobs yet"
 
+# a closed run does not end a job whose branch was started or pushed again
+ct_shut() { # ct_shut NAME: job n3 of 11, without its push, its run abandoned before the others started
+  ct_new "$1" new=11; sed -i '/"action": "pushed", "branch": "s\/deckhand-n3-n3"/d' "$CTM/.charles/dispatches.jsonl"
+  printf '\n## Outcome\n\nABANDONED\n\n## Abandoned\n\nclosed: 2027-01-10T06:55:00Z\n' >> "$CTM/.charles/runs/run-n3/RUN.md"
+}
+ct_still() { ct_run; ct_has "$1" "started before the tenth are still open: proj/n3"; ct_last "$1: too early" "not enough jobs yet"; }
+ct_shut over; ct_run; ct_last "a closed run with nothing after it ends the job" keep
+ct_shut again; ct_ev '{"ts":"2027-01-11T12:00:00Z","event":"start","lane":"implement","run":"im-again","branch":"s/deckhand-n3-n3"}'
+ct_still "a start after the close: still open"
+ct_shut repush; ct_ev '{"ts":"2027-01-11T12:00:00Z","event":"warcamp","action":"pushed","branch":"s/deckhand-n3-n3","pr":"https://example.invalid/pull/999"}'
+ct_still "a push after the close: still open"
+ct_shut notime; mkdir "$CTM/.charles/runs/run-n3b"; printf '# Run\n\n## Outcome\n\nABANDONED\n\n## Abandoned\n' > "$CTM/.charles/runs/run-n3b/RUN.md"
+ct_ev '{"ts":"2027-01-10T06:10:00Z","event":"start","lane":"implement","run":"im-b","flow_run_id":"run-n3b","branch":"s/deckhand-n3-n3"}'; ct_still "one of two closes has no time: still open"
+ct_shut cutlog; ct_ev '{"torn'; ct_still "a log line after the close cannot be read: still open"
+
+# opening a job's card or plan file is that job's step
+ct_new files
+ct_chat 2027-01-10T00:11:00Z "$CTM" "cat $CTS/.cards/n0.json" 10
+ct_chat 2027-01-10T02:11:00Z "$CTM" 'cat ~/.warcamp/proj/.cards/n1.json' 10
+ct_chat 2027-01-10T04:11:00Z "$CTM" 'head docs/specs/2027-01-09-n2.md' 10
+ct_chat 2027-01-10T06:11:00Z "$CTM" 'head docs/specs/2027-01-09-card-n3.md proj/.cards/n3.json.bak' 10; ct_run
+ct_proj n0 "steps=4 " "the card's file, where cards are now, names the job"
+ct_proj n1 "steps=4 " "and where cards were"
+ct_proj n2 "steps=4 " "the job's plan file names it"
+ct_proj n3 "steps=3 " "another job's plan file and a copy of a card do not"
+
 ct_new dear read=5000; ct_run
 ct_last "more tokens with cards is drop" drop
 ct_has "and it says which" "not keep: tokens reread did not go down"

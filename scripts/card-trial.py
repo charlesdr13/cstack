@@ -7,11 +7,12 @@ disk, and ends with keep, drop or not enough jobs yet. It reads only, and prints
 Fetch first: reverts are read from the local origin branch.
 
 captain chat      a chat that did not begin in a worktree (or a folder now gone), is not a sailor's or a helper's, and
-                  whose calls name the job exactly: id, branch, worktree, run id, sailor's thread or pull request.
+                  whose calls name the job exactly: id, branch, worktree, run id, sailor's thread, pull request, card or plan file.
 captain step      one tool call of such a chat between the job's first start and its merge. A call that names jobs is
                   shared among them; one made inside a job's folder that names no job is that job's; one that names none
                   and runs `shipyard`, among the open jobs its chat steers. A job that did not merge is open until its
-                  drop or its last run's close, else only to its last record. Unknown when a log line of its time is
+                  drop or its last run's close, else only to its last record; a close followed by a start
+                  or push of its branch does not count. Unknown when a log line of its time is
                   unreadable or no chat log reaches back to its start.
                   A job's merge is its first; a later merge of its branch counts as a fault after merge. A skipped chat
                   that named a job with a card leaves its steps and tokens unknown.
@@ -48,7 +49,7 @@ hand, roster, text = cards.hand, cards.roster, cards.roster.text
 GROUP = 10
 RULE = ("keep only when captain steps and tokens reread both went down, no fault was missed that the old way caught "
         "(read as: 0 faults found after merge in jobs with cards), no job failed for missing information, and there "
-        "are %d jobs in each group. An unknown number never keeps." % GROUP)
+        "are %d jobs in each group. An unknown number this rule uses never keeps." % GROUP)
 ACTS = ("commit", "send", "review", "push", "merge", "close")  # what the records can show was done
 COMMITS = ("commit", "merge commit", "sailor commit")
 MEASURES = (("steps", "captain steps"), ("right", "clerk steps named right"), ("tokens", "tokens reread"),
@@ -468,16 +469,20 @@ def jobs_of(main, project, broken):
         commits = sorted((c for c in commits.items() if c[1] >= int(job["start"])), key=lambda c: c[1])
         if commits:
             job["merge"] = commits[0][1]  # the first one; what came after is a fault after merge
-        else:
-            job["ended"] = job["ended"] or bool(parsed) and all(run["state"] != "open" for run in parsed)
+        # closed runs end a job only when its branch shows nothing later; in doubt it is still open
+        closes = [when(run["closed"]) if run["state"] != "open" else None for run in parsed]
+        shut = max(closes) if closes and None not in closes else None
+        if shut is not None and (hit(logs["dispatches"][1], shut, math.inf) or any(
+                at > shut for at, r in starts + lanes if r.get("event") == "start" or r.get("action") == "pushed")):
+            shut = None
+        job["ended"] = job["ended"] or shut is not None
         entries = [(at, r) for at, r in logs["mover"][0] if r.get("id") == key]
         end = job["merge"]
         if not end:
             # the drop, or the last run's close; one with neither stays open only as long as records speak of it
             stops = [at for at, r in mine if r.get("event") == "drop"][:1]
-            closes = [when(run["closed"]) for run in parsed if run["state"] != "open"]
-            if closes and len(closes) == len(parsed) and None not in closes:
-                stops.append(max(closes))
+            if shut is not None:
+                stops.append(shut)
             lane_runs = {text(r, "run") for _, r in lanes} - {""}
             end = min(stops) if stops else max(
                 at for at, _ in mine + entries + lanes
@@ -492,6 +497,9 @@ def jobs_of(main, project, broken):
         either = [r"(?<![\w-])%s(?![\w-])" % re.escape(w) for w in sorted(words)]
         # the id is a plain word: not as a part of a path, a file or a longer name
         either.append(r"(?<![\w./-])%s(?![\w/-]|\.\w)" % re.escape(key))
+        # its own files are named for it: the card, old place or new, and the plan
+        # shortcut: another project's card of the same id matches too and splits the step; add the folder if ids repeat
+        either.append(r"(?<![\w-])(?:\.cards/{0}\.json|\d{{4}}-\d\d-\d\d-{0}\.md)(?![\w-]|\.\w)".format(re.escape(key)))
         job.update(end=end, names=re.compile("|".join(either)), words=sorted(words | {key}),
                    number="|".join(numbers), steps=Fraction(0), tokens=Fraction(0), unread=False,
                    chats=set(), ref=ref, dispatches=logs["dispatches"][0], queue=mine, entries=entries)

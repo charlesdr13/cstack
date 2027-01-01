@@ -821,14 +821,16 @@ chat logs (`--chats`, default `~/.claude/projects`). Per job it gives captain st
 named right, tokens reread, minutes from start to merge, review rounds, faults found in review and after merge, the
 target and the number reached, and how many answers the card lacks; then both groups' middle value with the number of
 jobs behind it, every job it did not count with the reason, and `keep`, `drop` or `not enough jobs yet` with the rule.
-It prints ids and counts only. What it cannot read is `unknown`, and unknown never keeps.
+It prints ids and counts only. What it cannot read is `unknown`, and an unknown number the rule uses never keeps.
 
-- A captain's chat for a job is one whose calls name the job exactly (id, branch, worktree, run id, sailor's thread or
-  pull request). A sailor's or helper's chat is not one, nor is a chat whose first folder is a worktree and not a repo's
+- A captain's chat for a job is one whose calls name the job exactly (id, branch, worktree, run id, sailor's thread, pull request, card
+  or plan file). A sailor's or helper's chat is not one, nor is a chat whose first folder is a worktree and not a repo's
   main folder, or is gone. A call that names no job and runs `shipyard`
   is split among the open jobs that chat steers.
+- Captain chats outside Claude's own logs (Codex, Grok) are not read.
 - A call made inside a job's folder that names no job is that job's. A job that did not merge takes a share only until its
-  drop or its last run's close, else until its last record. Fetch first: reverts are read from the local origin branch.
+  drop or its last run's close, else until its last record. A close does not count when its branch was started or pushed
+  after it: such a job is still open. Fetch first: reverts are read from the local origin branch.
 - A number is unknown when an unreadable line or a cleared log could make it smaller: steps and tokens need a chat log
   reaching back to the job's start; rounds need every finished review recorded in the run.
 - Tokens are `cache_read_input_tokens`: each model message counted once, split like its tool calls, and a message of
