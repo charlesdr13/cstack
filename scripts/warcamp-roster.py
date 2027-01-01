@@ -1022,7 +1022,8 @@ def seen_before(repo, old, ranges, new, first, last):
 
 
 def later_misses(repo, rounds, problems):
-    """R3c: a proven finding of a later round on a line an earlier round saw, did not report, and that did not change."""
+    """R3c: a proven finding of a later round is a miss of the latest earlier round that saw every line of it unchanged,
+    and of nobody when any finding of such a round could be about it."""
     missed = {}
     for at, later in enumerate(rounds):
         for f in later["findings"]:
@@ -1050,14 +1051,16 @@ def later_misses(repo, rounds, problems):
                     problems.append("%s: cannot tell whether %s missed it (git has not its file)" % (what, early["review"]))
                 if not before:
                     continue
-                said = [(g["title"], place_of(g, early["seen"], early.get("roots", ()))) for g in early["findings"]]
-                said = [(title, first, last) for title, (at_name, first, last) in said if at_name == name]
-                if any(title and title == f["title"] or first is not None and any(first <= n <= last for n in before)
-                       for title, first, last in said):
-                    continue
-                if any(first is None for _, first, _ in said):
-                    problems.append("%s: cannot tell whether %s reported it (a finding of that file has no line), "
-                                    "so nobody is blamed" % (what, early["review"]))
+                reported = unclear = False  # about something else only: a file it saw, and another one or other lines
+                for g in early["findings"]:
+                    other, first, last = place_of(g, early["seen"], early.get("roots", ()))
+                    if other == name and first is not None:
+                        reported = reported or any(first <= n <= last for n in before)
+                    else:
+                        unclear = unclear or other == name or other not in early["seen"]
+                if unclear and not reported:
+                    problems.append("%s: cannot tell whether %s reported it, so nobody is blamed" % (what, early["review"]))
+                if reported or unclear:
                     passed = None
                     break
                 passed = (early["review"], before[0])
@@ -1099,8 +1102,7 @@ def score(repo):
     for review in reviews.values():
         if review["flow_run_id"]:
             flows.setdefault(review["flow_run_id"], []).append(review)
-    prs = {m["run"]: m["pr"] for _, m in missions_of(repo) if m["pr"]}
-    landed = None
+    landed, reverted = merges(repo)
     for flow, rounds in sorted(flows.items()):
         rounds.sort(key=lambda v: (v["ts"], v["round"] if type(v["round"]) is int else 0))
         folder = os.path.join(repo, ".charles", "runs", flow)
@@ -1115,9 +1117,9 @@ def score(repo):
         by = {v["review"]: v for v in rounds}
         said = {}
         for p in phases:
-            for line in p["proof"]:
-                # anything that reads as an outcome is parsed or named, never passed over
-                if not re.match(r"[\W_]*finding\W*\d+(?:[*_`\s)]*(?:[:=\u2013\u2014-]|proven\b|wrong\b))", line, re.I):
+            for line in p["proof"][:-1]:  # the last is the count line
+                words = set(re.findall(r"[a-z]+", line.lower()))
+                if not (words & {"finding", "findings"} and words & {"proven", "wrong"} and re.search(r"\d", line)):
                     continue
                 found, review = OUTCOME.fullmatch(line), by.get(p["of"])
                 if not found or not review or not 0 < int(found.group(1)) <= len(review["findings"]):
@@ -1159,34 +1161,12 @@ def score(repo):
         reopens = sorted(set(re.findall(r"^## Previous outcome \(superseded by reopen (\S+)\)$", md, re.M)) - abandoned)
         for stamp in reopens:
             blame(until(stamp), {"cause": "reopened", "at": stamp}, "reopened at %s" % stamp)
-        # R3a: a merged change was reverted
-        try:
-            mission = json.loads(maybe(os.path.join(folder, "mission.json")) or "{}")
-            if not isinstance(mission, dict):
-                raise ValueError
-        except (OSError, ValueError, RecursionError):
-            mission = {}
-            problems.append("run %s: its mission.json cannot be read" % flow)
-        shas = {text(mission, "merge_commit")} | set(ships)
-        numbers = {n for url in (text(mission, "pr"), prs.get(flow, "")) for n in re.findall(r"/pull/(\d+)", url)}
-        shas.discard("")
-        if shas or numbers:
-            landed = landed or merges(repo)
-            if not landed[0] and not landed[1]:
-                problems.append("run %s: no history of origin here, so a revert cannot be seen" % flow)
-            shas |= {sha for n in numbers for sha, _ in landed[0].get(n, [])}
-            gone = sorted(s for s in landed[1] if any(len(sha) >= 7 and s.startswith(sha) for sha in shas))
-            for commit in gone:
-                count = next((n for sha, n in ships.items() if len(sha) >= 7 and commit.startswith(sha)), None)
-                when = (git(repo, "log", "-1", "--format=%ct", commit, "--") or "").strip()
-                # ship.sh's record says which review came before its merge; else the merge's time, and no later than a reopen
-                if count is not None:
-                    before = phases[:count]
-                elif when.isdigit():
-                    before = until(min([time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(when)))] + reopens[:1]))
-                else:
-                    before = []
-                blame(before, {"cause": "reverted", "commit": commit}, "merge %s was reverted" % commit[:12])
+        # R3a: a merge ship.sh recorded here was reverted
+        if ships and not (landed or reverted):
+            problems.append("run %s: no history of origin here, so a revert cannot be seen" % flow)
+        for sha, count in ships.items():
+            for commit in [c for c in reverted if len(sha) >= 7 and c.startswith(sha)]:
+                blame(phases[:count], {"cause": "reverted", "commit": commit}, "merge %s was reverted" % commit[:12])
         for run, miss in later_misses(repo, rounds, problems):
             by[run]["missed"].append(miss)
 

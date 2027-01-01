@@ -3987,7 +3987,7 @@ sed -i "s/^finding 2: wrong$/finding 2: wrong\nfinding 2: proven\nfinding 9: pro
 sc_score
 sc_q --arg c "$sc_c" '([.reviews[].review] | index("unread") == null and index("failed") == null) and (.reviews[] | select(.review == "old") | .reviewer == null)
   and (.reviews[] | select(.review == $c) | .findings[1].outcome == "unknown")
-  and ([.problems[] | select(test("cannot be read|both proven and wrong|names no finding"))] | length) >= 5' && grep -q '^problem: records.jsonl line' "$SC/err"
+  and ([.problems[] | select(test("cannot be read|both proven and wrong|names no finding"))] | length) == 4' && grep -q '^problem: records.jsonl line' "$SC/err"
 sc_t "what cannot be read is said and not scored; an old record's reviewer stays unknown" $?
 cp "$SC/run.md" "$SR/.charles/runs/$sc_run/RUN.md"
 sc_md="$SR/.charles/runs/$sc_run/RUN.md"
@@ -4016,65 +4016,91 @@ assert m["place_of"]({"file": "new", "line": "7-9"}, seen) == ("new", 7, 9)
 assert m["place_of"]({"file": "/w t/a:b c.py", "line": 3}, seen, ["/other", "/w t"]) == ("a:b c.py", 3, 3)
 repo = sys.argv[2]
 blob = subprocess.check_output(["git", "-C", repo, "hash-object", "-w", "--stdin"], input=b"x\n" * 9).decode().strip()
-def review(name, line, file="a:b c.py"):
-    return {"review": name, "commit": "", "unread": False, "seen": {"a:b c.py": [blob, [[1, 9]]]}, "roots": ["/w t"],
-            "findings": [{"n": 1, "severity": "Required", "title": name, "file": file, "line": line, "outcome": "proven"}]}
-for early in (review("A", "3-8"), review("A", 3, "a:b c.py:3-8"), review("A", 5, "/w t/a:b c.py")):
-    assert m["later_misses"](repo, [early, review("B", 5)], []) == [], early
-assert [run for run, _ in m["later_misses"](repo, [review("A", "6-8"), review("B", 5)], [])] == ["A"]
-# a later range: every line of it must have been seen and be unchanged
+# C. later round: B proves line 5 of hooks/x.sh. Each row: what earlier rounds said as (file, line), who is blamed, problem lines.
+X, Y = "hooks/x.sh", "y.sh"
+def review(name, *findings, seen=(X, Y)):
+    return {"review": name, "commit": "", "unread": False, "seen": {f: [blob, [[1, 9]]] for f in seen}, "roots": ["/w t"],
+            "findings": [{"n": 1, "severity": "Required", "title": "same", "file": f, "line": l, "outcome": "proven"} for f, l in findings]}
+rows = [
+    ("nothing said", [()], ["A"], 0),
+    ("another file it saw, same line and title", [((Y, 5),)], ["A"], 0),
+    ("another file it saw, no line", [((Y, None),)], ["A"], 0),
+    ("this file, other lines", [((X, "7-9"),)], ["A"], 0),
+    ("this file by ./ and the root", [(("./" + X, 7), ("/w t/" + X, 8), ("b/" + X + ":9", None))], ["A"], 0),
+    ("this file, the line", [((X, 5),)], [], 0),
+    ("this file, a range over it", [((X, "3-8"),)], [], 0),
+    ("this file, a range in the name", [((X + ":3-8", 3),)], [], 0),
+    ("the line under its full path", [(("/w t/" + X, 5),)], [], 0),
+    ("a short name", [(("x.sh", 5),)], [], 1),
+    ("no file", [((None, 5),)], [], 1),
+    ("several files", [((X + ", " + Y, 5),)], [], 1),
+    ("this file, no line", [((X, None),)], [], 1),
+    ("the latest round that saw it", [(), ()], ["A2"], 0),
+    ("a doubt in any round that saw it", [((X, None),), ()], [], 1),
+    ("another round reported it, recorded wrong", [(), ((X, 5),)], [], 0),
+]
+for name, earlier, blamed, lines in rows:
+    rounds = [review("A" + (str(i + 1) if i else ""), *said) for i, said in enumerate(earlier)] + [review("B", (X, 5))]
+    if "wrong" in name:
+        rounds[1]["findings"][0]["outcome"] = "wrong"
+    problems = []
+    got = [run for run, _ in m["later_misses"](repo, rounds, problems)]
+    assert (got, len(problems)) == (blamed, lines), (name, got, problems)
+# every line of a later range must have been seen and be unchanged
 new = subprocess.check_output(["git", "-C", repo, "hash-object", "-w", "--stdin"], input=b"x\n" * 4 + b"bug\n" + b"x\n" * 4).decode().strip()
-empty = dict(review("A", 1), findings=[])
-assert m["later_misses"](repo, [empty, dict(review("B", "3-8"), seen={"a:b c.py": [new, [[1, 9]]]})], []) == []
-assert m["later_misses"](repo, [empty, review("B", "8-12")], []) == []
-assert [run for run, _ in m["later_misses"](repo, [empty, review("B", "3-8")], [])] == ["A"]
-assert m["later_misses"](repo, [review("A", "4-5"), review("B", "3-8")], []) == []
+for name, later, blamed in (("unchanged", review("B", (X, "6-8")), ["A"]), ("one line changed", review("B", (X, "3-8")), []),
+                            ("one line not seen", review("B", (X, "8-12")), [])):
+    if name != "unchanged":
+        later["seen"][X] = [new if name == "one line changed" else blob, [[1, 12]]]
+    assert [run for run, _ in m["later_misses"](repo, [review("A"), later], [])] == blamed, name
 assert m["place_of"]({"file": "n", "line": "8-3"}, {}) == ("n", 8, 8)
-problems = []
-assert m["later_misses"](repo, [review("A", None), empty | {"review": "A2"}, review("B", 5)], problems) == [] and "no line" in problems[0]
 assert m["seen_of"]('diff --git a/x b/x\nindex 11..2222 100644\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n a\n+++ b/fake\n') == {"x": ["2222", [[1, 2]]]}
 assert m["kept_seen"]({"x": ["--output=f", []], "y": ["abcd", [[1]]], "z": 1}) == {}
 PY
-sc_t "a reported range or full path covers its lines; paths with a colon or a space, a diff line that looks like a header, a wrong-shaped entry" $?
-# a small run by hand: sm_new, then sm_review RUN DAY | sm_phase RUN | sm_ship, then sm_is '<jq>'
+sc_t "later round: the table; paths with a colon or a space, a diff line that looks like a header, a wrong-shaped entry" $?
+# small runs made by hand, for the tables below: one run `f`, one merge `feat (#7)` that was reverted
 sm_git() { sl_git -C "$SM" "$@"; }
+sm_merge() { sm_git commit -q --allow-empty -m "$1"; sm_m="$(sm_git rev-parse HEAD)"; sm_git commit -q --allow-empty -m Revert -m "This reverts commit $sm_m."; sm_git update-ref refs/remotes/origin/main HEAD; }
 sm_new() {
-  SM="$(mktemp -d "$SC/m.XXXXXX")"; sl_git init -q -b main "$SM"; sm_git commit -q --allow-empty -m base; sm_git commit -q --allow-empty -m 'feat (#7)'
-  sm_m="$(sm_git rev-parse HEAD)"; sm_git commit -q --allow-empty -m Revert -m "This reverts commit $sm_m."; sm_git update-ref refs/remotes/origin/main HEAD
+  SM="$(mktemp -d "$SC/m.XXXXXX")"; sl_git init -q -b main "$SM"; sm_git commit -q --allow-empty -m base; sm_merge 'feat (#7)'
   mkdir -p "$SM/.charles/runs/f"; echo .charles/ >> "$SM/.git/info/exclude"
 }
-sm_phase() { printf -- '- [10:00Z] review\n  ```\n0 proven, 0 dropped; open: %s\n  ```\n  review-of: %s\n' "${2:-0}" "$1" >> "$SM/.charles/runs/f/RUN.md"; }
-sm_review() { jq -nc --arg r "$1" --arg t "$2" '{kind:"review",run:$r,flow_run_id:"f",rc:0,ts:$t,findings:[]}' >> "$SM/.charles/records.jsonl"; sm_phase "$1"; }
+sm_phase() { printf -- '- [10:00Z] review\n  ```\n%s proven, 0 dropped; open: %s\n  ```\n  review-of: %s\n' 0 "${2:-0}" "$1" >> "$SM/.charles/runs/f/RUN.md"; }
+sm_review() { jq -nc --arg r "$1" --arg t "2000-01-0$2T00:00:00Z" '{kind:"review",run:$r,flow_run_id:"f",rc:0,ts:$t,findings:[{severity:"Required",title:"t",file:"x",line:1}]}' >> "$SM/.charles/records.jsonl"; sm_phase "$1"; }
 sm_ship() { printf -- '- [10:00Z] ship\n  ```\nmerge commit: %s\n  ```\n' "$sm_m" >> "$SM/.charles/runs/f/RUN.md"; }
-sm_reopen() { printf '\n## Previous outcome (superseded by reopen %s)\n' "$1" >> "$SM/.charles/runs/f/RUN.md"; }
-sm_byhand() { echo "{\"merge_commit\":\"$sm_m\"}" > "$SM/.charles/runs/f/mission.json"; }
-sm_is() { python3 -I "$REPO_ROOT/scripts/warcamp-roster.py" reviews "$SM" >"$SC/out" 2>"$SC/err" && jq -e "$1" "$SM/.charles/records.outcomes.json" >/dev/null; }
-sm_blamed='[.reviews[] | .review as $r | .missed[] | [$r, .cause]]'
-sm_nobody='([.reviews[].missed[]] == []) and ([.problems[] | select(test("nobody is blamed"))] | length) > 0'
-sm_new; sm_review A 2000-01-01T00:00:00Z; sm_review C 2999-01-01T00:00:00Z; sm_byhand
-sm_is "$sm_blamed == [[\"A\",\"reverted\"]]"; sc_t "a review made after the merge is not blamed for its revert" $?
-sm_new; sm_review A 2000-01-01T00:00:00Z; sm_review C 2000-01-03T00:00:00Z; sm_reopen 2000-01-02T00:00:00Z; sm_byhand
-sm_is "$sm_blamed | sort == [[\"A\",\"reopened\"],[\"A\",\"reverted\"]]"; sc_t "a review made after a reopen is not blamed for the revert" $?
-sm_new; sm_review A 2000-01-01T00:00:00Z; sm_reopen 2000-01-02T00:00:00Z; sm_review D 2000-01-03T00:00:00Z; sm_ship
-sm_is "$sm_blamed | sort == [[\"A\",\"reopened\"],[\"D\",\"reverted\"]]"; sc_t "a merge ship.sh recorded is tied to the review recorded before it, also after a reopen" $?
-sm_new; sm_review A 2000-01-01T00:00:00Z; sm_phase codex-2; sm_byhand
-sm_is "$sm_nobody"; sc_t "a passing review with no record: nobody is blamed for a revert, and it is said" $?
-sm_new; sm_review A 2000-01-01T00:00:00Z; sm_phase codex-2; sm_reopen 2999-01-01T00:00:00Z
-sm_is "$sm_nobody"; sc_t "a passing review with no record: nobody is blamed for a reopen" $?
-sm_new; sm_review A 2000-01-01T00:00:00Z; sm_phase A 1; sm_byhand
-sm_is "$sm_nobody"; sc_t "a last review that did not pass: no earlier one is blamed" $?
-sm_new; sm_review A 2000-01-01T00:00:00Z; sm_ship; sm_a="$sm_m"; sm_reopen 2000-01-02T00:00:00Z
-sm_git commit -q --allow-empty -m 'feat (#8)'; sm_m="$(sm_git rev-parse HEAD)"; sm_git commit -q --allow-empty -m Revert2 -m "This reverts commit $sm_m."; sm_git update-ref refs/remotes/origin/main HEAD
-sm_review D 2000-01-03T00:00:00Z; sm_ship; sm_review E 2000-01-04T00:00:00Z; sm_ship
-sm_is '[.reviews[] | .review as $r | .missed[] | select(.cause == "reverted") | $r] | sort == ["A","D"]'
-sc_t "each reverted merge is tied to the review before its first ship record" $?
-sm_new; sm_review A 2000-01-01T00:00:00Z; sm_reopen 2000-01-02T00:00:00Z; sm_phase 20000103-000000-5-review
-sm_is "$sm_blamed == [[\"A\",\"reopened\"]]"; sc_t "a later review with no record is not the one before the reopen" $?
-sm_new; sm_review A 2000-01-01T00:00:00Z; sm_phase 19990101-000000-5-review; sm_reopen 2000-01-02T00:00:00Z
-sm_is "$sm_nobody"; sc_t "an earlier review with no record is still the last before the reopen" $?
-sm_new; sm_review A 2000-01-01T00:00:00Z
-sed -i 's/^0 proven, 0 dropped/- finding 1: proven\n**finding 1**: proven\nfinding 1 - proven\nfinding 2 was looked at\n&/' "$SM/.charles/runs/f/RUN.md"
-sm_is '[.problems[] | select(test("outcome line"))] | length == 3'; sc_t "an outcome line in another form is named, prose is not" $?
+sm_reopen() { printf '\n## Previous outcome (superseded by reopen 2000-01-0%sT00:00:00Z)\n' "$1" >> "$SM/.charles/runs/f/RUN.md"; }
+sm_byhand() { echo "{\"merge_commit\":\"$sm_m\",\"pr\":\"https://x.invalid/o/r/pull/7\"}" > "$SM/.charles/runs/f/mission.json"; }
+sm_is() { python3 -I "$REPO_ROOT/scripts/warcamp-roster.py" reviews "$SM" >"$SC/out" 2>"$SC/err" && jq -e "$@" "$SM/.charles/records.outcomes.json" >/dev/null; }
+# sm_row RULE NAME BLAMED NOBODY-LINES STEPS
+sm_row() {
+  sm_new; eval "$5"
+  sm_is --argjson want "$3" --argjson n "$4" '([.reviews[] | .review as $r | .missed[] | [$r, .cause]] | sort) == $want and ([.problems[] | select(test("nobody is blamed"))] | length) == $n'
+  sc_t "$1: $2" $?
+}
+# A. revert: only a merge ship.sh recorded here, to the last review before its first ship record
+sm_row revert 'the review before the ship, not one after it'  '[["A","reverted"]]' 0 'sm_review A 1; sm_ship; sm_review C 3'
+sm_row revert 'each merge, by its first ship record'          '[["A","reverted"],["D","reverted"]]' 0 'sm_review A 1; sm_ship; sm_merge "feat (#8)"; sm_review D 3; sm_ship; sm_review E 4; sm_ship'
+sm_row revert 'the last review is not on record'              '[]' 1 'sm_review A 1; sm_phase codex-2; sm_ship'
+sm_row revert 'the last review did not pass'                  '[]' 1 'sm_review A 1; sm_phase A 1; sm_ship'
+sm_row revert 'no ship record: a merge made another way'      '[]' 0 'sm_review A 1; sm_byhand'
+# B. reopen: by time
+sm_row reopen 'the review before it'                          '[["A","reopened"]]' 0 'sm_review A 1; sm_reopen 2; sm_review D 3'
+sm_row reopen 'a later review with no record is not before it' '[["A","reopened"]]' 0 'sm_review A 1; sm_reopen 2; sm_phase 20000103-000000-5-review'
+sm_row reopen 'an earlier review with no record is the last'  '[]' 1 'sm_review A 1; sm_phase 19990101-000000-5-review; sm_reopen 2'
+sm_row reopen 'a review with no record and no time in its id' '[]' 1 'sm_review A 1; sm_phase codex-2; sm_reopen 9'
+# D. outcome lines: "<named under problems> <proof line>"; only the exact one counts
+sm_new; sm_review A 1
+sm_lines=('0 finding 1: wrong' '1 - finding 1: proven' '1 **finding 1**: proven' '1 finding 1 - proven' '1 finding 1 (Required): proven' '1 Findings 1 and 2 are wrong'
+  '0 finding 2 was looked at' '0 finding 1: unproven' '0 the finding was proven' '0 1 finding proven open: 0')
+for sm_l in "${sm_lines[@]:0:9}"; do sed -i "s/^0 proven, 0 dropped.*/${sm_l#* }\n&/" "$SM/.charles/runs/f/RUN.md"; done
+sm_is '.reviews[0].findings[0].outcome == "wrong"'; sc_t "outcome: the exact line counts" $?
+sm_bad=""; for sm_l in "${sm_lines[@]:0:9}"; do
+  sm_n="$(jq -r --arg l "${sm_l#* }" '[.problems[] | select(contains("outcome line \u0027" + $l + "\u0027"))] | length' "$SM/.charles/records.outcomes.json")"
+  [ "$sm_n" = "${sm_l%% *}" ] || sm_bad="$sm_bad [$sm_l]"
+done
+[ -z "$sm_bad" ]; sc_t "outcome: any other line with finding, a number and proven or wrong is named$sm_bad" $?
+sed -i "s/^0 proven, 0 dropped.*/${sm_lines[9]#* }/" "$SM/.charles/runs/f/RUN.md"
+sm_is '[.problems[] | select(contains("open: 0"))] == []'; sc_t "outcome: the count line is never named" $?
 # finding lines above the count line change nothing in what ship.sh reads
 sc_passed() { # sc_passed OPEN [LINES] -> answer and status of charles_review_passed
   printf -- '- [10:00Z] review\n  ```\n%s1 proven, 0 dropped; open: %s\n  ```\n' "${2:-}" "$1" > "$SC/passed.md"

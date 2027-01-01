@@ -565,13 +565,22 @@ and a finding with no line is `unknown`.
 `python3 scripts/warcamp-roster.py reviews <repo>` (also run by `mission.sh`, so
 at every close) writes `.charles/records.outcomes.json`, the file to count a
 score from: each review, its reviewer, its findings' outcomes, and `missed`, the
-faults it passed. Missed means only: the merged change was reverted, the run was
-reopened, or a later round proved a Critical or Required finding on a line an
-earlier round saw, did not report, and that has not changed (the latest such
-round). A revert or reopen is tied only to the last review recorded before it;
-if that one did not pass or is not on record, nobody is blamed. Run it again to see
-a revert made after the close. Records that cannot be read are listed under
-`problems` and not scored.
+faults it passed. Missed means only:
+
+- a merge that `ship.sh` recorded in the run was reverted: the last review
+  recorded before that merge's first ship record. A merge made any other way is
+  not counted.
+- the run was reopened: the last review before the reopen.
+- a later round proved a Critical or Required finding: the latest earlier round
+  that saw every one of its lines, unchanged. Nobody is blamed when a finding of
+  such a round is on that file and overlaps those lines, or could be about the
+  fault (a file it was not shown by that name, no file, or this file with no line).
+
+A revert or reopen whose review did not pass or is not on record blames nobody.
+Where it cannot tell, it says so under `problems`, as it does for records that
+cannot be read, which are not scored. A proof line that holds "finding", a number
+and "proven" or "wrong" but is not written as above is listed there too. Run it
+again to see a revert made after the close.
 
 The pasted receipt line in a report is a courtesy: an agent can type it without
 running anything. The dispatch log is written by the wrapper itself and cannot be

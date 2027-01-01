@@ -20,14 +20,16 @@ Aim: 100% of new reviews have a reviewer name and an outcome for every Critical 
 - A revert after the run was closed shows only when `warcamp-roster.py reviews <repo>` runs again with origin fetched.
 - A line that was changed and then changed back counts as unchanged.
 - Only Claude reviews are kept, as before. Reviews by other engines are not in the file.
-- A fault found by a later round is missed only when it is Critical or Required. It is tied to the latest earlier round that saw the line and did not report it.
-- A revert is tied to the last review recorded before ship.sh recorded that merge. Without such a record: the last review before the merge and before the first reopen. So a run that was reopened, reviewed again and then merged by hand ties a revert to the review before the reopen.
+- A fault found by a later round is missed only when it is Critical or Required. If any earlier round that saw the line reported it, or that cannot be told, nobody is blamed for that fault. That holds for the whole fault, not only for that round.
+- A revert counts only for a merge that ship.sh recorded in that run. It is tied to the last review before the first such record. A merge made another way ties to nobody and is named under problems.
 - When the last review before a revert or reopen did not pass or is not on record, nobody is blamed and it is named under problems.
 - At a run close the line that the score step was skipped or ran too long is not shown; a run by hand shows it. The file can be written again at any time.
 - A kept review that ended with an error is not listed: it graded nothing.
 - RUN.md does not hold the place of a reopen, so a reopen is compared by time. A review whose record cannot be read takes its time from its id.
-- An outcome line in another form than `finding <n>: proven` or `finding <n>: wrong` leaves the finding unknown and is named under problems.
-- An earlier finding on the same file without a line: nobody is blamed and it is named under problems, unless the titles are the same, which counts as reported.
+- An outcome line in another form than `finding <n>: proven` or `finding <n>: wrong` leaves the finding unknown. It is named under problems when it holds the word finding, a number and proven or wrong.
+- An earlier finding counts as about something else only with exactly the file the round saw and another file or lines that do not overlap. Overlapping lines count as reported. Everything else, also a finding without a line, cannot be told: nobody is blamed, one problem line.
+- A run with no kept review at all is not in the file.
+- The same fault proven by two later rounds with different start lines can count twice.
 - Nothing reads the file yet to choose, rank or judge anyone. That is the next job.
 
 ## Verification
