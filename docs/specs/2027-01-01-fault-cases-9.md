@@ -23,7 +23,10 @@ Aim: every past run is either a case or listed with the reason it is not; two ru
 - R5: a repro whose output reaches the size limit is unknown. One that hits the limit on another file and hides the exit code, or cuts its own log short, is not detected.
 - R5: any exit code from 1 to 125 counts as "the fault shows", and each side runs once. A test file missing at the reviewed commit or a flaky repro can look real, so a person reads the saved output before a case is used as proof.
 - R5: after a hard kill (SIGKILL) no repro keeps running, but its temporary folder stays until /tmp is cleaned.
-- R1: a case also holds the diff and the outcome counts of each review, for reading.
+- R1: a case also holds the diff and the outcome counts of each review, for reading. The diff is null above the size cap, and holds main's commits too when the branch took in a newer main after its base was recorded. The two commits are the truth.
+- R5: files outside home, /tmp and /run that this user may read stay readable in the sandbox. There is no network, and the saved output is private.
+- R3: an --out inside the --chats folder is accepted. A case of an earlier build stays in --out when its run is skipped now: use an empty folder.
+- The real sandbox tests are skipped where bwrap cannot run, so the server's run is the proof of R5.
 
 ## Verification
 

@@ -34,7 +34,7 @@ git, text, maybe = roster.git, roster.text, roster.maybe
 
 KEPT = 100_000  # bytes of a repro's output that are saved
 MOST = 50_000_000  # bytes any one file of a running repro may reach
-KEYS = re.compile(r"\.env(\..*)?|\.netrc|\.npmrc|\.pgpass|\.(git-)?credentials(\.json|\.toml)?|credentials(\.json|\.toml)?"
+KEYS = re.compile(r"\.env(\..*)?|.*\.env|\.envrc|secrets?\..*|\.netrc|\.npmrc|\.pgpass|\.(git-)?credentials(\.json|\.toml)?|credentials(\.json|\.toml)?"
                   r"|auth\.json|hosts\.yml|id_(rsa|dsa|ecdsa|ed25519)([_.-].*)?|.*\.(pem|key|p12|pfx)")
 SEVERITIES = ("Critical", "Required", "Nit")
 
@@ -201,6 +201,12 @@ def commit(repo, sha):
     return bool(re.fullmatch(r"[0-9a-f]{7,64}", sha)) and git(repo, "cat-file", "-e", sha + "^{commit}") is not None
 
 
+def before(repo, head, reviewed):
+    """Is `head` a strict ancestor of the reviewed commit? A lane that ran after the review is not its base."""
+    return (commit(repo, head) and git(repo, "merge-base", "--is-ancestor", head, reviewed) is not None
+            and git(repo, "merge-base", "--is-ancestor", reviewed, head) is None)
+
+
 def finding(repo, review, f):
     # findings_of makes the file relative to the review's folder; a made-up title keeps it from dropping the entry
     where = reflect.findings_of(repo, "", {"dir": review["dir"], "review": {"findings": [{"title": "-", "file": f.get("file")}]}})
@@ -265,7 +271,8 @@ def case_of(repo, run, records, reviews, chat):
                     and text(r, "lane") == "implement" and text(r, "flow_run_id") == run and text(r, "head"))
     shipped = re.search(r"^merge commit: (\S+)", parsed["ship"], re.M)
     spec = re.search(r"^- spec: (.*)$", md, re.M)
-    base = text(mission, "base") or (starts[0][1] if starts else None)
+    # mission.sh copies its base from the first lane, so it is checked like one
+    base = next((h for h in [text(mission, "base"), *(h for _, h in starts)] if before(repo, h, first["head"])), None)
     return {"repo": repo, "run": run,
             "base": base,
             "reviewed": first["head"],

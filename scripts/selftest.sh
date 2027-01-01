@@ -12520,6 +12520,21 @@ m.reflect.MAX_DIFF = size - 1
 assert m.diff_for(repo, base, head) is None
 PY
 )"; fc_t "a diff from the base is kept at the size limit and left out one past it" $?
+# without a mission base, only a lane that stood before the reviewed commit can give one
+fc_sq checkout -q w; echo after-review > "$FCS2/after"; fc_sq add -A; fc_sq commit -qm after; fc_sqd="$(fc_sq rev-parse HEAD)"; fc_sq checkout -q main
+fc_late() { # fc_late RUN [TS HEAD]...: a reviewed run with implement lanes at those heads
+  local r="$1"; shift; mkdir -p "$FCS2/.charles/runs/$r"
+  jq -nc --arg r "$r" --arg h "$fc_sqh" '{kind:"review",run:("rv-" + $r),flow_run_id:$r,commit:$h,rc:0,ts:"t",findings:[]}' >> "$FCS2/.charles/records.jsonl"
+  while [ $# -gt 1 ]; do jq -nc --arg r "$r" --arg t "$1" --arg h "$2" '{ts:$t,event:"start",lane:"implement",run:"i",flow_run_id:$r,head:$h}' >> "$FCS2/.charles/dispatches.jsonl"; shift 2; done
+}
+fc_late same 1 "$fc_sqh"; fc_late child 1 "$fc_sqd"; fc_late aside 1 "$(fc_sq rev-parse main)"; fc_late short 1 "${fc_sqh:0:12}"
+fc_late mixed 1 "$fc_sqh" 2 "$fc_sqb"
+# mission.json copies its base from a lane, so it passes the same check
+fc_late mnull; fc_late mlane 1 "$fc_sqb"
+printf '{"base":"%s"}\n' "$fc_sqh" > "$FCS2/.charles/runs/mnull/mission.json"; printf '{"base":"%s"}\n' "$fc_sqd" > "$FCS2/.charles/runs/mlane/mission.json"
+fc_py --out "$FC/late" "$FCS2"; fc_out="$(cat "$FC"/late/squash-*/{same,child,aside,short,mixed,mnull,mlane}/case.json)"
+jq -se --arg b "$fc_sqb" 'length == 7 and all(.[0:4][]; .base == null and (.diff | contains("+reviewed-work") and (contains("after-review") or contains("later-work") | not)))
+  and .[4].base == $b and .[5].base == null and .[6].base == $b' <<<"$fc_out" >/dev/null; fc_t "a lane's head or mission base is used only when it is a strict ancestor of the reviewed commit" $?
 fc_q() { fc_out="$(cat "$(fc_case "$1")/case.json")"; jq -e --arg b "$fc_base" --arg h "$fc_head" --arg m "$fc_merge" --arg repo "$FCR" "$2" <<<"$fc_out" >/dev/null; }
 fc_q r-ok '.repo == $repo and .run == "r-ok" and .base == $b and .reviewed == $h and .merge_commit == $m and .plan == {path:"docs/p q.md",text:"# plan é\n"}
   and (.diff | contains("+broken")) and .proof == ["1 proven, 0 dropped; open: 0"] and (.findings | length) == 7 and all(.findings[]; .state == "unknown")
@@ -12575,10 +12590,10 @@ assert out.startswith("PATH=") and "made-up-secret" not in out, "the child got t
 PY
 )"; fc_t "recheck: the started child does not get the caller's environment" $?
 # a made-up home with made-up keys, and one tool on PATH
-FCH="$FC/home é"; mkdir -p "$FCH/.claude" "$FCH/.ssh" "$FCH/bin" "$FCH/keys/bin" "$FCH/k1" "$FCH/k2" "$FCH/k3"
-for fc_k in .claude/.credentials.json .ssh/id_rsa keys/bin/server.pem k1/.git-credentials k2/.pgpass k3/id_ed25519_work; do echo made-up-secret > "$FCH/$fc_k"; done
+FCH="$FC/home é"; mkdir -p "$FCH/.claude" "$FCH/.ssh" "$FCH/bin" "$FCH/keys/bin" "$FCH/k1" "$FCH/k2" "$FCH/k3" "$FCH/k4" "$FCH/k5" "$FCH/k6"
+for fc_k in .claude/.credentials.json .ssh/id_rsa keys/bin/server.pem k1/.git-credentials k2/.pgpass k3/id_ed25519_work k4/prod.env k5/.envrc k6/secrets.json; do echo made-up-secret > "$FCH/$fc_k"; done
 printf '#!/bin/sh\necho tool-ran\n' > "$FCH/bin/fc-tool"; chmod +x "$FCH/bin/fc-tool"
-fc_out="$(HOME="$FCH" PATH="$FCH/bin:$FCH/keys/bin:$FCH/k1:$FCH/k2:$FCH/k3:$FCH/.ssh:$FCH:/usr/bin:/bin" python3 -I -B - "$FCS" "$FCH" 2>&1 <<'PY'
+fc_out="$(HOME="$FCH" PATH="$FCH/bin:$FCH/keys/bin:$FCH/k1:$FCH/k2:$FCH/k3:$FCH/k4:$FCH/k5:$FCH/k6:$FCH/.ssh:$FCH:/usr/bin:/bin" python3 -I -B - "$FCS" "$FCH" 2>&1 <<'PY'
 import importlib.util, os, pwd, sys
 spec = importlib.util.spec_from_file_location("f", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 home, real = os.path.realpath(sys.argv[2]), os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
