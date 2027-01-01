@@ -16,6 +16,7 @@ Aim: 100% of finished reviews and sailor turns leave one record, 0 records can e
 ## Accepted limits
 
 - Reviews run on Claude only (decision of 2026-12-30). The Codex lane gets no findings form here; the engine field stays so another one can be added.
+- A `.gitignore` that un-ignores the file by name (`!.charles/records.jsonl`) beats `info/exclude`. On the branch checked out now the record is refused with a warning; on another branch no local ignore can stop it.
 - This piece was queued before 3.36.0, so its plan is written by hand from the words of its order.
 
 ## Verification

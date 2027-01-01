@@ -3830,7 +3830,22 @@ else
   echo "  FAIL  verify-receipt.sh must accept the hook-written review receipt"; fail=$((fail+1))
 fi
 
-# --- the private record of every finished review: .charles/records.jsonl in the run root
+cl_explore_prompt="charles-run: $cl_explore_run
+charles-dir: $CL/repo
+
+find the main entrypoint"
+jq -nc --arg s "cstack:claude-explorer" --arg p "$cl_explore_prompt" \
+  '{tool_name:"Task",tool_input:{subagent_type:$s,prompt:$p}}' | bash "$RECEIPT"
+if jq -se --arg r "$cl_explore_run" \
+    'map(select(.run == $r and .event == "end")) | length == 1 and .[0].engine == "claude" and .[0].model == "haiku" and .[0].rc == 0' \
+    "$CL/repo/.charles/dispatches.jsonl" >/dev/null; then
+  echo "  PASS  claude-lane-receipt.sh maps claude-explorer to the haiku model"; pass=$((pass+1))
+else
+  echo "  FAIL  claude-lane-receipt.sh must map claude-explorer to haiku"; fail=$((fail+1))
+fi
+
+
+# --- [records] the private record of every finished review: .charles/records.jsonl in the run root
 RR="$BOX/records"; mkdir -p "$RR"; rr_git() { sl_git -C "$RR/repo" "$@"; }
 sl_git init -q -b main "$RR/repo"; echo a > "$RR/repo/a"; echo '*.log' > "$RR/repo/.gitignore"; rr_git add -A; rr_git commit -qm base
 rr_git worktree add -q -b side "$RR/wt é 1"; rr_head="$(rr_git rev-parse HEAD)"
@@ -3875,6 +3890,12 @@ rr_t "a half-written line costs only itself" $?
 echo '!.charles/records.jsonl' >> "$RR/repo/.gitignore"; rr_n="$(wc -l < "$rr_f")"
 ! rr_save unignored && grep -q 'record NOT saved' "$RR/err" && [ "$(wc -l < "$rr_f")" = "$rr_n" ]
 rr_t "where git would not ignore it, nothing is written and it is said" $?
+rr_save unignored; rr_save unignored; [ "$(grep -cxF '**/.charles/records.*' "$RR/repo/.git/info/exclude")" = 1 ]; rr_t "refused saves add no second exclude line" $?
+sl_git init -q -b main "$RR/br"; sl_git -C "$RR/br" commit -q --allow-empty -m base; sl_git -C "$RR/br" branch old
+echo '.charles/' > "$RR/br/.gitignore"; sl_git -C "$RR/br" add .gitignore; sl_git -C "$RR/br" commit -qm ignore
+rr_save on-main "$RR/br"; sl_git -C "$RR/br" checkout -q old; sl_git -C "$RR/br" add -A
+[ -s "$RR/br/.charles/records.jsonl" ] && ! sl_git -C "$RR/br" diff --cached --name-only | grep -q records
+rr_t "a record saved where .gitignore covers .charles stays out of a branch that does not" $?
 echo '*.log' > "$RR/repo/.gitignore"; mv "$rr_f" "$RR/kept"; mkdir "$rr_f"
 rr_review rv-6 "$RR/repo" "text"; rr_rc=$?
 [ "$rr_rc" -eq 0 ] && grep -q 'record NOT saved' "$RR/err" && jq -se 'any(.run == "rv-6" and .event == "end")' "$RR/repo/.charles/dispatches.jsonl" >/dev/null
@@ -3884,21 +3905,6 @@ mkdir -p "$RR/nogit"; rr_save n1 "$RR/nogit" && [ -s "$RR/nogit/.charles/records
 mkdir -p "$RR/badgit/.git"; ! rr_save n2 "$RR/badgit" && grep -q 'git cannot read' "$RR/err" && [ ! -e "$RR/badgit/.charles/records.jsonl" ]; rr_t "a repo git cannot read gets no record" $?
 rr_review rv-7 "$RR/repo" "$(rr_block '{"verdict":"GAPS FOUND","findings":[{"severity":"Nit","title":"t","line":{}}]}')"; rr_one rv-7 '.findings == null'
 rr_t "a finding whose line is no number or text leaves findings null" $?
-
-cl_explore_prompt="charles-run: $cl_explore_run
-charles-dir: $CL/repo
-
-find the main entrypoint"
-jq -nc --arg s "cstack:claude-explorer" --arg p "$cl_explore_prompt" \
-  '{tool_name:"Task",tool_input:{subagent_type:$s,prompt:$p}}' | bash "$RECEIPT"
-if jq -se --arg r "$cl_explore_run" \
-    'map(select(.run == $r and .event == "end")) | length == 1 and .[0].engine == "claude" and .[0].model == "haiku" and .[0].rc == 0' \
-    "$CL/repo/.charles/dispatches.jsonl" >/dev/null; then
-  echo "  PASS  claude-lane-receipt.sh maps claude-explorer to the haiku model"; pass=$((pass+1))
-else
-  echo "  FAIL  claude-lane-receipt.sh must map claude-explorer to haiku"; fail=$((fail+1))
-fi
-
 
 # --- [mission-capture: claude-lane] mission record, capture half (R1, R2, R4, R5)
 # R1: the lane headers survive a torn transcript line and a transcript that lost its

@@ -99,10 +99,12 @@ charles_save_record() { # charles_save_record DIR < record
   # Not every repo ignores .charles: this clone's exclude does, never the repo's .gitignore.
   local -a g=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -C "$root")
   if [ "$("${g[@]}" rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
+    # The line goes in even where a .gitignore covers .charles today: another branch's may not.
+    excl="$("${g[@]}" rev-parse --path-format=absolute --git-path info/exclude)" && mkdir -p "${excl%/*}" \
+      && { grep -qxF '**/.charles/records.*' "$excl" 2>/dev/null || charles_append_line "$excl" <<<'**/.charles/records.*'; } \
+      || { _unsaved "$1" "cannot write this clone's info/exclude"; return 1; }
     for x in records.jsonl records.lock; do
-      "${g[@]}" check-ignore -q ".charles/$x" && continue
-      excl="$("${g[@]}" rev-parse --path-format=absolute --git-path info/exclude)" && mkdir -p "${excl%/*}" \
-        && charles_append_line "$excl" <<<'**/.charles/records.*' && "${g[@]}" check-ignore -q ".charles/$x" \
+      "${g[@]}" check-ignore -q ".charles/$x" \
         || { _unsaved "$1" "git does not ignore $root/.charles/$x (tracked, or un-ignored by a .gitignore)"; return 1; }
     done
   elif [ -e "$root/.git" ]; then
