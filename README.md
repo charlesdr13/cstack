@@ -814,6 +814,26 @@ a dispute between sailor and reviewer, is always the captain's. What it cannot j
 apart. The merge is always the captain's: the script never writes `--commander` or `--approved`.
 The log only collects for now. A step keeps `next`'s line in `command`; what to run instead of it is in `filled`.
 
+The cards are a trial: no proven saving over 10 real jobs and they go.
+`python3 scripts/card-trial.py --since <time the cards came, UTC> [repo ...]` counts the 10 merged jobs first started
+before that time against the 10 after, reading only `queue.jsonl`, `mover.jsonl`, the cards, `.charles`, git and the
+chat logs (`--chats`, default `~/.claude/projects`). Per job it gives captain steps (tool calls), clerk steps the mover
+named right, tokens reread, minutes from start to merge, review rounds, faults found in review and after merge, the
+target and the number reached, and how many answers the card lacks; then both groups' middle value with the number of
+jobs behind it, every job it did not count with the reason, and `keep`, `drop` or `not enough jobs yet` with the rule.
+It prints ids and counts only. What it cannot read is `unknown`, and unknown never keeps.
+
+- A captain's chat for a job is any chat, not a sailor's or a helper's, whose calls name the job exactly (id, branch,
+  worktree, run id, sailor's thread or pull request), wherever it started. A call that names no job and runs `shipyard`
+  is split among the open jobs that chat steers.
+- Tokens are `cache_read_input_tokens`: each model message counted once, split like its tool calls, and a message of
+  words only goes where the message before it went.
+- Named right compares each step line of the mover's log with git, the run and the logs, never with chat text: same,
+  different or no record. Commit, send, review, push, merge and close can be judged; any doubt is no record.
+- Only a job that ended without a merge and whose card lacked an answer failed for missing information.
+- The target is the number in the card's `target` answer; none or several is unknown.
+- A fault after merge is one the logs show: a revert, a reopen, a later review finding.
+
 A recruit is a lasting soldier with a person's name (folder `abel-tasman`, account `soldier-abel-tasman`;
 `deckhand-<n>` when the names run out). When it returns, the piece's files are added to its `## Yours` (at
 most 40 paths); its `Field:` and `Name:` stay, and the commands that prove a piece come with the piece.
