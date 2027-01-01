@@ -12495,13 +12495,38 @@ past runs: 10
 reviews outside any run (not counted): 1'
 [ "$fc_rc" -eq 0 ] && [ "$fc_sum" = "$fc_want" ]; fc_t "every run is a case or listed with its reason, and they add up" $?
 fc_case() { echo "$FCO"/repo-*/"$1"; }
+# a copy that loses one run on the way must still count it
+mkdir -p "$FC/lossy"; cp "$REPO_ROOT"/scripts/{warcamp-reflect.py,warcamp-roster.py} "$FC/lossy/"
+sed 's/skipped.setdefault("unsafe run id", \[\]).append(label)/pass/' "$FCS" > "$FC/lossy/fault-cases.py"
+fc_out="$(python3 "$FC/lossy/fault-cases.py" --out "$FC/lost" "$FCR" 2>&1)"; grep -qx 'skipped runs: 5' <<<"$fc_out" && grep -qx 'past runs: 10' <<<"$fc_out"; fc_t "past runs counts the runs there are, so a lost one shows" $?
+# squash-merged: the branch stood on work that reached main as another commit, and main moved on
+FCS2="$FC/squash"; fc_sq() { sl_git -C "$FCS2" "$@"; }
+sl_git init -q -b main "$FCS2"; echo base > "$FCS2/app"; fc_sq add -A; fc_sq commit -qm base; fc_sq checkout -qb w
+echo earlier-work > "$FCS2/earlier"; fc_sq add -A; fc_sq commit -qm earlier; fc_sqb="$(fc_sq rev-parse HEAD)"
+echo reviewed-work > "$FCS2/app"; fc_sq commit -qam piece; fc_sqh="$(fc_sq rev-parse HEAD)"
+fc_sq checkout -q main; fc_sq merge -q --squash w >/dev/null; fc_sq commit -qm squashed; echo later-work > "$FCS2/later"; fc_sq add -A; fc_sq commit -qm later
+fc_sq update-ref refs/remotes/origin/main HEAD; mkdir -p "$FCS2/.charles/runs/sq"; printf '{"base":"%s"}\n' "$fc_sqb" > "$FCS2/.charles/runs/sq/mission.json"
+jq -nc --arg h "$fc_sqh" '{kind:"review",run:"rv-sq",flow_run_id:"sq",commit:$h,rc:0,ts:"t",findings:[]}' > "$FCS2/.charles/records.jsonl"
+fc_py --out "$FC/sqout" "$FCS2"; fc_out="$(cat "$FC"/sqout/squash-*/sq/case.json)"
+jq -e '.diff | contains("+reviewed-work") and (contains("earlier-work") or contains("later-work") | not)' <<<"$fc_out" >/dev/null; fc_t "a squash-merged run's diff is only the reviewed work, from its own base" $?
+fc_out="$(python3 -I -B - "$FCS" "$FCS2" "$fc_sqb" "$fc_sqh" 2>&1 <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("f", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+repo, base, head = sys.argv[2:]
+size = len(m.diff_for(repo, base, head))
+m.reflect.MAX_DIFF = size
+assert m.diff_for(repo, base, head) is not None
+m.reflect.MAX_DIFF = size - 1
+assert m.diff_for(repo, base, head) is None
+PY
+)"; fc_t "a diff from the base is kept at the size limit and left out one past it" $?
 fc_q() { fc_out="$(cat "$(fc_case "$1")/case.json")"; jq -e --arg b "$fc_base" --arg h "$fc_head" --arg m "$fc_merge" --arg repo "$FCR" "$2" <<<"$fc_out" >/dev/null; }
 fc_q r-ok '.repo == $repo and .run == "r-ok" and .base == $b and .reviewed == $h and .merge_commit == $m and .plan == {path:"docs/p q.md",text:"# plan é\n"}
   and (.diff | contains("+broken")) and .proof == ["1 proven, 0 dropped; open: 0"] and (.findings | length) == 7 and all(.findings[]; .state == "unknown")
   and (.findings[0] | .severity == "Required" and .title == "é real" and .file == "app" and .line == 1 and .repro == "`grep -q fixed app`")
   and (.findings[1] | .file == "app" and .line == 7) and .findings[6].severity == "Nit" and .unread_reviews == []'; fc_t "a case holds the commits, the plan at the reviewed commit and every finding, states unknown" $?
 fc_q r-saved '.findings[0].title == "saved" and .base == $b and .merge_commit == $m and .plan == {path:"docs/p q.md",text:"# plan é\n"}' \
-  && fc_q r-chat '.findings[0].title == "from chat" and .base == null and .merge_commit == null' \
+  && fc_q r-chat '.findings[0].title == "from chat" and .base == null and .merge_commit == null and (.diff | contains("+broken"))' \
   && fc_q r-cut '.findings == null and .unread_reviews == ["rv-chat-2"]'; fc_t "saved reviews and chats are read; a cut report is unread, not empty" $?
 fc_py --out "$FC/nochat" "$FCR"; fc_out="$(cat "$FC"/nochat/repo-*/r-chat/case.json)"; jq -e '.findings == null' <<<"$fc_out" >/dev/null; fc_t "chats are read only with --chats" $?
 [ "$(fc_hash)" = "$fc_before" ]; fc_t "the first builds changed no source" $?
@@ -12540,11 +12565,20 @@ fc_big() { # fc_big BYTES STATE: a repro that prints that many where the fault s
   fc_py --recheck "$(fc_case r-ok)"; [[ "$fc_out" == "finding 1: $2 "* ]]
 }
 fc_big 49999999 real && fc_big 50000001 unknown && [ "$(stat -c %s "$(fc_case r-ok)/recheck-1.txt")" -lt 200000 ]; fc_t "recheck: a repro stopped at the output limit is unknown, one under it is judged" $?
+# bwrap is process 1 inside the sandbox and a repro can read its environment: it must be started without the caller's
+fc_out="$(FC_SECRET=made-up-secret python3 -I -B - "$FCS" "$FC/env.log" 2>&1 <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("f", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.run_repro(["env"], 10, sys.argv[2])
+out = open(sys.argv[2]).read()
+assert out.startswith("PATH=") and "made-up-secret" not in out, "the child got the caller's environment"
+PY
+)"; fc_t "recheck: the started child does not get the caller's environment" $?
 # a made-up home with made-up keys, and one tool on PATH
-FCH="$FC/home é"; mkdir -p "$FCH/.claude" "$FCH/.ssh" "$FCH/bin" "$FCH/keys/bin"
-for fc_k in .claude/.credentials.json .ssh/id_rsa keys/bin/server.pem; do echo made-up-secret > "$FCH/$fc_k"; done
+FCH="$FC/home é"; mkdir -p "$FCH/.claude" "$FCH/.ssh" "$FCH/bin" "$FCH/keys/bin" "$FCH/k1" "$FCH/k2" "$FCH/k3"
+for fc_k in .claude/.credentials.json .ssh/id_rsa keys/bin/server.pem k1/.git-credentials k2/.pgpass k3/id_ed25519_work; do echo made-up-secret > "$FCH/$fc_k"; done
 printf '#!/bin/sh\necho tool-ran\n' > "$FCH/bin/fc-tool"; chmod +x "$FCH/bin/fc-tool"
-fc_out="$(HOME="$FCH" PATH="$FCH/bin:$FCH/keys/bin:$FCH/.ssh:$FCH:/usr/bin:/bin" python3 -I -B - "$FCS" "$FCH" 2>&1 <<'PY'
+fc_out="$(HOME="$FCH" PATH="$FCH/bin:$FCH/keys/bin:$FCH/k1:$FCH/k2:$FCH/k3:$FCH/.ssh:$FCH:/usr/bin:/bin" python3 -I -B - "$FCS" "$FCH" 2>&1 <<'PY'
 import importlib.util, os, pwd, sys
 spec = importlib.util.spec_from_file_location("f", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 home, real = os.path.realpath(sys.argv[2]), os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
@@ -12572,6 +12606,9 @@ if bwrap --unshare-all --ro-bind / / true >/dev/null 2>&1; then
   jq --arg r 'fc-tool; cat "'"$FCH"'/.claude/.credentials.json" "'"$FCH"'/.ssh/id_rsa" "'"$FCH"'/keys/bin/server.pem"; false' '.findings = [.findings[0] | .repro = $r]' "$FC/rechecked.json" > "$(fc_case r-ok)/case.json"
   HOME="$FCH" PATH="$FCH/bin:$FCH/keys/bin:$PATH" python3 "$FCS" --recheck "$(fc_case r-ok)" >/dev/null 2>&1; fc_out="$(cat "$(fc_case r-ok)/recheck-1.txt")"
   grep -q '^tool-ran$' <<<"$fc_out" && ! grep -q made-up-secret <<<"$fc_out"; fc_t "recheck: a repro cannot read the home folder's keys, and can run a tool from it" $?
+  jq '.findings = [.findings[0] | .repro = "cat /proc/1/environ; echo; echo env-read; false"]' "$FC/rechecked.json" > "$(fc_case r-ok)/case.json"
+  FC_SECRET=made-up-secret python3 "$FCS" --recheck "$(fc_case r-ok)" >/dev/null 2>&1; fc_out="$(tr '\0' '\n' < "$(fc_case r-ok)/recheck-1.txt")"
+  grep -q '^env-read$' <<<"$fc_out" && ! grep -q made-up-secret <<<"$fc_out"; fc_t "recheck: process 1 of the sandbox does not hold the caller's environment" $?
 else
   echo "  SKIP  fault-cases: bwrap cannot make a sandbox here; the real no-network check did not run"
 fi

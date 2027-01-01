@@ -34,8 +34,8 @@ git, text, maybe = roster.git, roster.text, roster.maybe
 
 KEPT = 100_000  # bytes of a repro's output that are saved
 MOST = 50_000_000  # bytes any one file of a running repro may reach
-KEYS = re.compile(r"\.env(\..*)?|\.netrc|\.npmrc|\.?credentials(\.json|\.toml)?|auth\.json|hosts\.yml"
-                  r"|id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key|p12|pfx)")
+KEYS = re.compile(r"\.env(\..*)?|\.netrc|\.npmrc|\.pgpass|\.(git-)?credentials(\.json|\.toml)?|credentials(\.json|\.toml)?"
+                  r"|auth\.json|hosts\.yml|id_(rsa|dsa|ecdsa|ed25519)([_.-].*)?|.*\.(pem|key|p12|pfx)")
 SEVERITIES = ("Critical", "Required", "Nit")
 
 
@@ -226,6 +226,14 @@ def plan_of(repo, spec, review):
     return {"path": inside, "text": None if outside else git(repo, "show", "%s:%s" % (review["head"], inside))}
 
 
+def diff_for(repo, base, head):
+    """The work the review saw: from the run's own base, since a squash merge leaves the merge-base far back."""
+    if not (base and commit(repo, base)):
+        return reflect.diff_of(repo, {"head": head})
+    out = git(repo, "diff", "--no-ext-diff", "--no-textconv", base, head)
+    return out if out and len(out) <= reflect.MAX_DIFF else None
+
+
 def case_of(repo, run, records, reviews, chat):
     """(case, None) or (None, why this run is not one)."""
     folder = os.path.join(repo, ".charles", "runs", run)
@@ -257,12 +265,13 @@ def case_of(repo, run, records, reviews, chat):
                     and text(r, "lane") == "implement" and text(r, "flow_run_id") == run and text(r, "head"))
     shipped = re.search(r"^merge commit: (\S+)", parsed["ship"], re.M)
     spec = re.search(r"^- spec: (.*)$", md, re.M)
+    base = text(mission, "base") or (starts[0][1] if starts else None)
     return {"repo": repo, "run": run,
-            "base": text(mission, "base") or (starts[0][1] if starts else None),
+            "base": base,
             "reviewed": first["head"],
             "merge_commit": text(mission, "merge_commit") or (shipped.group(1) if shipped else None),
             "plan": plan_of(repo, spec.group(1).strip() if spec else "", first),
-            "diff": reflect.diff_of(repo, {"head": first["head"]}),
+            "diff": diff_for(repo, base, first["head"]),
             "proof": parsed["reviews"],
             "findings": findings, "unread_reviews": unread}, None
 
@@ -301,7 +310,7 @@ def build(out, repos, chat_folder):
         die("no folder at %s" % chat_folder)
     repos = sorted({main_checkout(r) for r in repos})
     chat = chats(chat_folder) if chat_folder else {}
-    cases = real = outside = 0
+    cases = real = outside = past = 0
     skipped = {}
     for repo in repos:
         records = roster.records_of(repo)
@@ -312,7 +321,9 @@ def build(out, repos, chat_folder):
         # "soldier:<name>" is the log's stand-in for a sailor's turn, not a run
         outside += sum(not r["flow"] or r["flow"].startswith("soldier:") for r in reviews.values())
         name = "%s-%s" % (os.path.basename(repo), hashlib.sha256(os.fsencode(repo)).hexdigest()[:8])
-        for run in sorted(r for r in runs if r and not r.startswith("soldier:")):
+        runs = sorted(r for r in runs if r and not r.startswith("soldier:"))
+        past += len(runs)
+        for run in runs:
             label = roster.printable("%s/%s" % (os.path.basename(repo), run), 200)
             if run.startswith(".") or "/" in run or "\0" in run:
                 skipped.setdefault("unsafe run id", []).append(label)
@@ -337,7 +348,7 @@ def build(out, repos, chat_folder):
         print("  %s: %d" % (why, len(skipped[why])))
         for label in skipped[why]:
             print("    " + label)
-    print("past runs: %d" % (cases + lost))
+    print("past runs: %d" % past)
     if outside:
         print("reviews outside any run (not counted): %d" % outside)
 
@@ -370,11 +381,16 @@ def sandbox(side, objects):
             "--setenv", "HOME", "/tmp", "--setenv", "LANG", "C.UTF-8", "--"]
 
 
+def bare_env():
+    """What bwrap is started with: it is process 1 inside, and a repro can read /proc/1/environ."""
+    return {"PATH": os.environ.get("PATH", os.defpath)}
+
+
 def run_repro(command, limit, log):
     """The exit code, or None when it ran over the time limit or filled its output limit."""
     with open(log, "wb") as f:
         child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT,
-                                 start_new_session=True,
+                                 start_new_session=True, env=bare_env(),
                                  preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (MOST, MOST)))
         try:
             code = child.wait(timeout=limit)
@@ -443,7 +459,8 @@ def recheck(folder, limit):
     objects = os.path.realpath(os.path.join(common.rstrip("\n"), "objects"))
     with tempfile.TemporaryDirectory(prefix="fault-cases-") as probe:
         try:
-            works = subprocess.run(sandbox(probe, objects) + ["true"], capture_output=True, timeout=60).returncode == 0
+            works = subprocess.run(sandbox(probe, objects) + ["true"], capture_output=True, timeout=60,
+                                   env=bare_env()).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             works = False
     if not works:

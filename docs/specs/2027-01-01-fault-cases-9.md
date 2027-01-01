@@ -20,7 +20,10 @@ Aim: every past run is either a case or listed with the reason it is not; two ru
 - A run with several reviews is one case: its reviewed commit is that of the first review with findings, and each finding carries its own.
 - A repro that only prints a wrong result and exits 0 stays unknown.
 - R5: a repro cannot read the home folder, because its output is saved. Only PATH folders under home without a key file come back. A tool that needs files beside its PATH folder is then missing, and its finding stays unknown.
-- R5: a repro whose output reaches the size limit is unknown. One that hits the limit on another file and hides the exit code is not detected.
+- R5: a repro whose output reaches the size limit is unknown. One that hits the limit on another file and hides the exit code, or cuts its own log short, is not detected.
+- R5: any exit code from 1 to 125 counts as "the fault shows", and each side runs once. A test file missing at the reviewed commit or a flaky repro can look real, so a person reads the saved output before a case is used as proof.
+- R5: after a hard kill (SIGKILL) no repro keeps running, but its temporary folder stays until /tmp is cleaned.
+- R1: a case also holds the diff and the outcome counts of each review, for reading.
 
 ## Verification
 
