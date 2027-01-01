@@ -568,7 +568,8 @@ score from: each review, its reviewer, its findings' outcomes, and `missed`, the
 faults it passed. Missed means only: the merged change was reverted, the run was
 reopened, or a later round proved a Critical or Required finding on a line an
 earlier round saw, did not report, and that has not changed (the latest such
-round). Run it again to see
+round). A revert or reopen is tied only to the last review recorded before it;
+if that one did not pass or is not on record, nobody is blamed. Run it again to see
 a revert made after the close. Records that cannot be read are listed under
 `problems` and not scored.
 

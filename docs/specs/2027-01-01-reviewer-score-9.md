@@ -21,6 +21,9 @@ Aim: 100% of new reviews have a reviewer name and an outcome for every Critical 
 - A line that was changed and then changed back counts as unchanged.
 - Only Claude reviews are kept, as before. Reviews by other engines are not in the file.
 - A fault found by a later round is missed only when it is Critical or Required. It is tied to the latest earlier round that saw the line and did not report it.
+- A revert is tied to the last review recorded before ship.sh recorded that merge. Without such a record: the last review before the merge and before the first reopen. So a run that was reopened, reviewed again and then merged by hand ties a revert to the review before the reopen.
+- When the last review before a revert or reopen did not pass or is not on record, nobody is blamed and it is named under problems.
+- At a run close the line that the score step was skipped or ran too long is not shown; a run by hand shows it. The file can be written again at any time.
 - Nothing reads the file yet to choose, rank or judge anyone. That is the next job.
 
 ## Verification

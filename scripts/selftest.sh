@@ -4004,17 +4004,56 @@ rm "$SR/.charles/records.outcomes.json"; mkdir "$SR/.charles/records.outcomes.js
 ! sc_score && grep -q '^FAILED' "$SC/err" && [ "$(find "$SR/.charles" -name 'records.??????*' -type f ! -name '*.jsonl' ! -name '*.lock' | wc -l)" = 0 ]
 sc_t "a write that fails is said and leaves no half file" $?
 rmdir "$SR/.charles/records.outcomes.json"; sc_score
-python3 -I - "$REPO_ROOT/scripts/warcamp-roster.py" <<'PY'
-import runpy, sys
+python3 -I - "$REPO_ROOT/scripts/warcamp-roster.py" "$SR" <<'PY'
+import runpy, subprocess, sys
 m = runpy.run_path(sys.argv[1])
 seen = {"a:b c.py": ["abcd", [[1, 9]]]}
-assert m["place_of"]({"file": "a:b c.py", "line": 3}, seen) == ("a:b c.py", 3)
-assert m["place_of"]({"file": "b/a:b c.py:4-6", "line": None}, seen) == ("a:b c.py", 4)
-assert m["place_of"]({"file": "new", "line": "7-9"}, seen) == ("new", 7)
+assert m["place_of"]({"file": "a:b c.py", "line": 3}, seen) == ("a:b c.py", 3, 3)
+assert m["place_of"]({"file": "b/a:b c.py:4-6", "line": None}, seen) == ("a:b c.py", 4, 6)
+assert m["place_of"]({"file": "a:b c.py:3-8", "line": 3}, seen) == ("a:b c.py", 3, 8)
+assert m["place_of"]({"file": "a:b c.py:3:5", "line": None}, seen) == ("a:b c.py", 3, 3)
+assert m["place_of"]({"file": "new", "line": "7-9"}, seen) == ("new", 7, 9)
+assert m["place_of"]({"file": "/w t/a:b c.py", "line": 3}, seen, ["/other", "/w t"]) == ("a:b c.py", 3, 3)
+repo = sys.argv[2]
+blob = subprocess.check_output(["git", "-C", repo, "hash-object", "-w", "--stdin"], input=b"x\n" * 9).decode().strip()
+def review(name, line, file="a:b c.py"):
+    return {"review": name, "commit": "", "unread": False, "seen": {"a:b c.py": [blob, [[1, 9]]]}, "roots": ["/w t"],
+            "findings": [{"n": 1, "severity": "Required", "title": name, "file": file, "line": line, "outcome": "proven"}]}
+for early in (review("A", "3-8"), review("A", 3, "a:b c.py:3-8"), review("A", 5, "/w t/a:b c.py")):
+    assert m["later_misses"](repo, [early, review("B", 5)], []) == [], early
+assert [run for run, _ in m["later_misses"](repo, [review("A", "6-8"), review("B", 5)], [])] == ["A"]
 assert m["seen_of"]('diff --git a/x b/x\nindex 11..2222 100644\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n a\n+++ b/fake\n') == {"x": ["2222", [[1, 2]]]}
 assert m["kept_seen"]({"x": ["--output=f", []], "y": ["abcd", [[1]]], "z": 1}) == {}
 PY
-sc_t "paths with a colon or a space, a diff line that looks like a header, a wrong-shaped entry" $?
+sc_t "a reported range or full path covers its lines; paths with a colon or a space, a diff line that looks like a header, a wrong-shaped entry" $?
+# a small run by hand: sm_new, then sm_review RUN DAY | sm_phase RUN | sm_ship, then sm_is '<jq>'
+sm_git() { sl_git -C "$SM" "$@"; }
+sm_new() {
+  SM="$(mktemp -d "$SC/m.XXXXXX")"; sl_git init -q -b main "$SM"; sm_git commit -q --allow-empty -m base; sm_git commit -q --allow-empty -m 'feat (#7)'
+  sm_m="$(sm_git rev-parse HEAD)"; sm_git commit -q --allow-empty -m Revert -m "This reverts commit $sm_m."; sm_git update-ref refs/remotes/origin/main HEAD
+  mkdir -p "$SM/.charles/runs/f"; echo .charles/ >> "$SM/.git/info/exclude"
+}
+sm_phase() { printf -- '- [10:00Z] review\n  ```\n0 proven, 0 dropped; open: %s\n  ```\n  review-of: %s\n' "${2:-0}" "$1" >> "$SM/.charles/runs/f/RUN.md"; }
+sm_review() { jq -nc --arg r "$1" --arg t "$2" '{kind:"review",run:$r,flow_run_id:"f",rc:0,ts:$t,findings:[]}' >> "$SM/.charles/records.jsonl"; sm_phase "$1"; }
+sm_ship() { printf -- '- [10:00Z] ship\n  ```\nmerge commit: %s\n  ```\n' "$sm_m" >> "$SM/.charles/runs/f/RUN.md"; }
+sm_reopen() { printf '\n## Previous outcome (superseded by reopen %s)\n' "$1" >> "$SM/.charles/runs/f/RUN.md"; }
+sm_byhand() { echo "{\"merge_commit\":\"$sm_m\"}" > "$SM/.charles/runs/f/mission.json"; }
+sm_is() { python3 -I "$REPO_ROOT/scripts/warcamp-roster.py" reviews "$SM" >"$SC/out" 2>"$SC/err" && jq -e "$1" "$SM/.charles/records.outcomes.json" >/dev/null; }
+sm_blamed='[.reviews[] | .review as $r | .missed[] | [$r, .cause]]'
+sm_nobody='([.reviews[].missed[]] == []) and ([.problems[] | select(test("nobody is blamed"))] | length) > 0'
+sm_new; sm_review A 2000-01-01T00:00:00Z; sm_review C 2999-01-01T00:00:00Z; sm_byhand
+sm_is "$sm_blamed == [[\"A\",\"reverted\"]]"; sc_t "a review made after the merge is not blamed for its revert" $?
+sm_new; sm_review A 2000-01-01T00:00:00Z; sm_review C 2000-01-03T00:00:00Z; sm_reopen 2000-01-02T00:00:00Z; sm_byhand
+sm_is "$sm_blamed | sort == [[\"A\",\"reopened\"],[\"A\",\"reverted\"]]"; sc_t "a review made after a reopen is not blamed for the revert" $?
+sm_new; sm_review A 2000-01-01T00:00:00Z; sm_reopen 2000-01-02T00:00:00Z; sm_review D 2000-01-03T00:00:00Z; sm_ship
+sm_is "$sm_blamed | sort == [[\"A\",\"reopened\"],[\"D\",\"reverted\"]]"; sc_t "a merge ship.sh recorded is tied to the review recorded before it, also after a reopen" $?
+sm_new; sm_review A 2000-01-01T00:00:00Z; sm_phase codex-2; sm_byhand
+sm_is "$sm_nobody"; sc_t "a passing review with no record: nobody is blamed for a revert, and it is said" $?
+sm_new; sm_review A 2000-01-01T00:00:00Z; sm_phase codex-2; sm_reopen 2999-01-01T00:00:00Z
+sm_is "$sm_nobody"; sc_t "a passing review with no record: nobody is blamed for a reopen" $?
+sm_new; sm_review A 2000-01-01T00:00:00Z; sm_phase A 1; sm_byhand
+sm_is "$sm_nobody"; sc_t "a last review that did not pass: no earlier one is blamed" $?
+
 echo '!.charles/records.outcomes.json' > "$SR/.gitignore"; rm "$SR/.charles/records.outcomes.json"
 ! sc_score && grep -q 'does not ignore' "$SC/err" && [ ! -e "$SR/.charles/records.outcomes.json" ]; sc_t "where git would not ignore the file, it is not written" $?
 rm "$SR/.gitignore"
@@ -4238,6 +4277,19 @@ if [ "$(wt_ends "$WTM/.charles/dispatches.jsonl" "$wt_run")" = 1 ] && [ "$(wt_en
   echo "  PASS  a worktree lane's end event reaches the main checkout's log once, only where its start is"; pass=$((pass+1))
 else
   echo "  FAIL  a worktree lane's end event must be mirrored once, and only to a main log holding its start"; fail=$((fail+1))
+fi
+# a review in the linked worktree: what the reviewer was shown reaches the main checkout's log too
+wt_rev="20260101-000005-5-review"; wt_box="$(mktemp -d "${TMPDIR:-/tmp}/charles-review.XXXXXX")"; : > "$wt_box/.charles-review-box"
+printf 'diff --git a/x b/x\nindex 1111..2222 100644\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n' > "$wt_box/changes.diff"
+jq -nc --arg r "$wt_rev" --arg d "$WTL" '{ts:"2026-01-01T00:00:05Z",event:"start",lane:"review",engine:"review",run:$r,dir:$d,task:"t"}' \
+  | tee -a "$WTL/.charles/dispatches.jsonl" >> "$WTM/.charles/dispatches.jsonl"
+jq -nc --arg p "charles-run: $wt_rev
+charles-dir: $WTL
+charles-box: $wt_box" '{tool_name:"Agent",tool_input:{subagent_type:"cstack:claude-reviewer",prompt:$p},tool_response:"ok"}' | bash "$RECEIPT" >/dev/null 2>&1
+if jq -se --arg r "$wt_rev" 'map(select(.run == $r and .event == "end")) | length == 1 and .[0].seen == {"x":["2222",[[1,1]]]}' "$WTM/.charles/dispatches.jsonl" >/dev/null; then
+  echo "  PASS  a worktree review's end event in the main log keeps what the reviewer saw"; pass=$((pass+1))
+else
+  echo "  FAIL  the mirrored review end must keep what the reviewer saw"; fail=$((fail+1))
 fi
 # A torn line earlier in a log (seen in gtm-studio's main log, 2026-12-15) must not
 # hide the start: strict jq stopped there, the end never reached the run root, and
