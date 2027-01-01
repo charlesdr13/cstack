@@ -5,13 +5,13 @@ Aim: 100% of new reviews have a reviewer name and an outcome for every Critical 
 
 ## Requirements
 
-- [ ] **R1** Every finished review records the reviewer's name. No named reviewer: a fixed name for the plain one.
-- [ ] **R2** The captain can record an outcome per finding, proven or wrong, next to today's count line. The count line keeps working unchanged, and a missing outcome shows as unknown, never as wrong or proven.
-- [ ] **R3** A missed fault is tied to the review that passed it: (a) the merged change was reverted; (b) the run was reopened; (c) a later round proves a finding on lines that an earlier round had already seen and that did not change since. Nothing else counts as missed.
-- [ ] **R4** The same event read twice counts once. A record that cannot be read is said out loud and never scored.
-- [ ] **R5** Nothing about when a push or merge is allowed changes. Do not touch ship.sh, the merge guard, the question check or its log, or the vice admiral.
+- [x] **R1** Every finished review records the reviewer's name. No named reviewer: a fixed name for the plain one.
+- [x] **R2** The captain can record an outcome per finding, proven or wrong, next to today's count line. The count line keeps working unchanged, and a missing outcome shows as unknown, never as wrong or proven.
+- [x] **R3** A missed fault is tied to the review that passed it: (a) the merged change was reverted; (b) the run was reopened; (c) a later round proves a finding on lines that an earlier round had already seen and that did not change since. Nothing else counts as missed.
+- [x] **R4** The same event read twice counts once. A record that cannot be read is said out loud and never scored.
+- [x] **R5** Nothing about when a push or merge is allowed changes. Do not touch ship.sh, the merge guard, the question check or its log, or the vice admiral.
 
-- [ ] **R6** The version is one higher than on master in every file that carries it.
+- [x] **R6** The version is one higher than on master in every file that carries it.
 
 ## Accepted limits
 
@@ -47,3 +47,12 @@ Aim: 100% of new reviews have a reviewer name and an outcome for every Critical 
 - No deploy word in the new lines of `scripts/selftest.sh`; gitleaks clean.
 
 ## Sign-off
+
+- [x] **R1** Self-test part reviewer-score; the seventh review traced the name into the kept record.
+- [x] **R2** Only the exact line sets an outcome; the proof reader answers the same with and without the lines, also with `open: 2`.
+- [x] **R3** On a copy of real records: revert and reopen go to the right review; on two real runs 8 of 8 later-round blames are right, five of them checked by hand.
+- [x] **R4** Two runs over 27 reviews and 200 findings give the same file, 0 problems; a record that cannot be read is named.
+- [x] **R5** scripts/ship.sh has no diff; a run close ends as before when the new step fails, hangs or has no `timeout`.
+- [x] **R6** 3.41.0 to 3.42.0 in plugin.json and both places of marketplace.json.
+
+Whole self-test: 2843 passed, 0 failed; with omp and gitleaks hidden 2810 passed, 0 failed. Review 7: satisfies plan.
