@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+"""warcamp-mover.py log <repo dir> --facts DIR | compare [<repo dir>] (run as `shipyard mover compare [<dir>]`)
+
+For each card it writes down, without doing it, the next step that needs no judgment, or the decision that is the
+captain's, in ~/.warcamp/<project>/mover.jsonl. The stage and the step are `shipyard next`'s own: its facts and
+the card made of them. `log` runs at the end of `next`; `compare` says what was really done after each line.
+"""
+import argparse
+import calendar
+import contextlib
+import fcntl
+import importlib.util
+import json
+import os
+import re
+import shlex
+import sys
+import tempfile
+import time
+
+sys.dont_write_bytecode = True
+_here = os.path.dirname(os.path.realpath(__file__))
+_spec = importlib.util.spec_from_file_location("card", os.path.join(_here, "warcamp-card.py"))
+cards = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(cards)
+hand, roster, text = cards.hand, cards.roster, cards.roster.text
+
+# money, sign-in, stored data, deleting, messages to people, access: words of the piece, never next's own text
+# shortcut: words and file names only, not the lines of the diff; read those too if a replay shows a miss
+SENSITIVE = [(what, re.compile(r"\b(?:%s)\b" % words, re.I)) for what, words in (
+    ("money", r"money|pay(?:s|ing|ment|ments|out|outs|roll)?|paid|bill(?:s|ed|ing)?|invoic\w*|pric(?:e|es|ed|ing)"
+              r"|charg\w*|refund\w*|spend\w*|costs?|stripe|checkout|subscription\w*|credits?|budget\w*"),
+    ("sign-in", r"sign(?:ed|ing)? ?(?:in|up|out)|log(?:ged|ging)? ?(?:in|out)|logins?|auth(?:n|z|enticat\w*|oriz\w*|"
+                r"oris\w*)?|passwords?|sessions?|tokens?|oauth|sso|cookies?|credentials?|secrets?|api ?keys?"),
+    ("stored data", r"databases?|db|sql|migrat\w*|schemas?|backups?|(?:stored|user|member|customer) data|data loss"
+                    r"|personal data"),
+    ("deleting", r"delet\w*|remov\w*|drop(?:s|ped|ping)?|destroy\w*|destruct\w*|wip(?:e|es|ed|ing)|purg\w*"
+                 r"|truncat\w*|eras\w*|rm"),
+    ("messages to people", r"e ?mails?|sms|notif\w*|messag\w*|publish\w*|webhooks?|slack|telegram|newsletters?"
+                           r"|announc\w*|invit\w*"),
+    ("access", r"access\w*|permissions?|roles?|admins?|acls?|grant\w*|private|public|visibility"))]
+PLACEHOLDER = re.compile(r"<[^<>\n]+>")
+
+
+def about(values):
+    """Which of the captain's own subjects these words touch."""
+    words = re.sub(r"([a-z])([A-Z])", r"\1 \2", "\n".join(values))
+    words = re.sub(r"[_\-/.]+", " ", words)
+    return [what for what, pattern in SENSITIVE if pattern.search(words)]
+
+
+def step(command, act):
+    return {"kind": "step", "command": command, "act": act, "judged": True}
+
+
+def ask(question, lines=(), judged=True):
+    return {"kind": "captain", "question": question, "lines": list(lines), "judged": judged}
+
+
+def unknown(why):
+    return ask("the script cannot judge this: what is the next step?", [why], judged=False)
+
+
+def outside(folder, files):
+    """Uncommitted paths that are not the piece's; None when git cannot say."""
+    out = roster.git(folder, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--", ".",
+                     ":(exclude).charles")
+    if out is None:
+        return None
+    wanted = [f.rstrip("/") for f in files]
+    return [p for p in (e[3:] for e in out.split("\0") if e)
+            if not any(p == f or p.startswith(f + "/") for f in wanted)]
+
+
+def judge(card, folder):
+    """The step or the decision for a card `next` has just confirmed; its next text is the command."""
+    stage, said, sailor = text(card, "stage"), text(card, "next"), text(card, "sailor")
+    findings = [str(v) for v in card.get("findings") or []]
+    reviews = [str(v) for v in card.get("decisions") or [] if str(v).startswith("review ")]
+    disputed = any(re.search(r"\b[1-9]\d* dropped", r) for r in reviews)
+    still = re.search(r"\bopen: ([1-9]\d*)", reviews[-1]) if reviews else None
+    if stage == "dropped" or stage == "done" or stage.startswith("done:"):
+        return step(said, "none")
+    if stage.startswith("cannot ") and "cstack:claude-reviewer" not in said:
+        return unknown(stage)
+    if "cstack:claude-reviewer" in said:
+        if stage == "soldier work after the last review" and (still or disputed):
+            return ask("did %s dispute a finding, or only fix them? Then start the review" % sailor, [said, *reviews, *findings])
+        if PLACEHOLDER.search(said.replace("charles-base", "")):
+            return ask("the review needs a plan or goal only you can write: what are they?", [said])
+        return step(said, "review")
+    if stage == "soldier working" or stage == "started, no result yet":
+        return step(said, "wait")
+    if stage == "review running" or said.startswith("ship.sh is already"):
+        return step(said, "wait")
+    if stage == "queued" or stage.startswith(("queued,", "start not confirmed", "start failed")):
+        return step("shipyard handout", "handout")
+    if stage == "uncommitted work" and "then: " in said and folder:
+        stray = outside(folder, card.get("files") or [])
+        if stray is None:
+            return unknown("git status of %s cannot be read" % folder)
+        if stray:
+            return ask("files outside the piece changed: keep them?", stray)
+        return step(said.split("then: ", 1)[1], "commit")
+    if stage == "a finished review is not recorded":
+        if "worked after it" in said:
+            return ask("did %s dispute a finding? Then record the review" % sailor, [said, *findings])
+        if "open:" not in said or not any(f.startswith(("Critical:", "Required:")) for f in findings):
+            return ask("how many findings and failed proofs are proven, dropped and open?", [said, *findings])
+        return step("send %s with j5_send_message, word for word, every Critical and Required finding of run %s in "
+                    ".charles/records.jsonl and every failed proof: run each Repro first; where it shows the fault, write a "
+                    "failing test and fix it; where not, change nothing and send back the command and its output"
+                    % (sailor, card.get("run")), "send")
+    if stage == "findings open" and said.startswith("send every proven finding"):
+        if disputed:
+            return ask("a finding was dropped: is there a dispute left before sending the rest?", [*reviews, *findings])
+        return step(said, "send")
+    if stage.startswith("reviewed and not pushed") and said.startswith("shipyard push ") and " --title " in said:
+        goal = roster.printable(str(card.get("goal") or ""), 2000)
+        body = " ".join(shlex.quote(v) for v in [goal, *("- " + str(m) for m in card.get("must") or [])])
+        return step('f=$(mktemp) && printf \'%%s\\n\' %s > "$f" && %s --title %s --body-file "$f"'
+                    % (body, said.split(" --title ", 1)[0], shlex.quote(goal[:70])), "push")
+    if re.fullmatch(r"pull request #\d+ open, checks (running|passed)", stage) and "/ship.sh " in said:
+        # the merge carries the captain's own word (--commander): the script never writes it
+        return ask("is a revert enough to undo this?", [said])
+    if re.fullmatch(r"pull request #\d+ open, no checks yet", stage):
+        return step("sleep 60; shipyard next", "wait")
+    if re.match(r"pull request #\d+ open, checks failed", stage):
+        return ask("the checks are red: send it to %s, or is this status not the repo's tests?" % sailor, [stage, said])
+    if stage.startswith("merged") and stage.endswith("run still open"):
+        return ask("does this need a deploy by hand before the run is closed?", [stage, said])
+    # every other stage `next` names leaves a choice: redo, remove, drop, change the approach
+    if stage.startswith(("findings open", "soldier stopped", "failed to start", "its worktree is gone",
+                         "run closed, not merged", "no commits beyond", "reviewed and not pushed")):
+        return ask("%s: what now?" % stage, [said])
+    return unknown("a stage the script does not know: %s" % stage)
+
+
+def decide(repo, project, key, piece, facts, trees):
+    """One log entry, without its time."""
+    start = piece["start"] or {}
+    branch = text(start, "branch")
+    entry = {"id": key, "stage": "", "commit": "", "branch": branch, "dir": trees.get(branch, ""), "run": ""}
+    try:
+        card = cards.load(project, key)
+    except cards.Damaged as e:
+        return dict(entry, **unknown(str(e)))
+    if card is None:
+        return dict(entry, **unknown("there is no card"))
+    entry.update(stage=text(card, "stage"), commit=text(card, "commit"), run=text(card, "run"))
+    done = entry["stage"] == "dropped" or entry["stage"].startswith("done")
+    # a card `next` did not confirm in this pass is old news
+    if not done and card.get("source") == "next" and not (card.get("branch") in facts):
+        return dict(entry, **unknown("`shipyard next` did not read this piece now; its card is from %s" % card.get("updated")))
+    try:
+        found = judge(card, entry["dir"])
+        changed = []
+        if entry["commit"] and not done:
+            ref = (roster.git(repo, "symbolic-ref", "-q", "refs/remotes/origin/HEAD") or "").strip() \
+                or "refs/remotes/origin/main"
+            out = roster.git(repo, "diff", "--name-status", "--no-renames", "-z", "%s...%s" % (ref, entry["commit"]), "--")
+            if out is None:
+                return dict(entry, **unknown("cannot tell what commit %s changes" % entry["commit"]))
+            parts = out.split("\0")
+            changed = list(zip(parts[::2], parts[1::2]))
+        touched = about([str(v) for v in [card.get("goal"), card.get("order"), card.get("aim"), *(card.get("must") or []),
+                                          *(card.get("target_block") or {}).values(), *(card.get("files") or []),
+                                          *(card.get("findings") or []),
+                                          # the review lines say "0 dropped" of findings, not of anything stored
+                                          *(d for d in card.get("decisions") or [] if not str(d).startswith("review ")),
+                                          *(name for _, name in changed)] if v])
+        deleted = [name for status, name in changed if status == "D"]
+        if deleted and "deleting" not in touched:
+            touched.append("deleting")
+    except Exception as e:  # never a guess
+        return dict(entry, **unknown("%s: %s" % (type(e).__name__, e)))
+    if touched and not done and found["judged"]:
+        would = found.get("command") or found.get("question")
+        found = ask("this piece is about %s: what do you decide?" % ", ".join(touched),
+                    [would, *["deleted: " + name for name in deleted], *found.get("lines", [])])
+    return dict(entry, **found)
+
+
+def cut(lines, key):
+    """A few printable lines for the captain; what is left out is said."""
+    more = " (cut: shipyard card %s)" % key
+    shown = [roster.printable(v, 2000) + (more if len(v) > 2000 else "") for x in lines for v in str(x).split("\n")]
+    if len(shown) > 12:
+        shown = shown[:12] + ["(%d more lines: shipyard card %s)" % (len(shown) - 12, key)]
+    return shown
+
+
+def log_path(project):
+    return os.path.join(roster.HOME, project, "mover.jsonl")
+
+
+@contextlib.contextmanager
+def locked(folder):
+    """On the folder itself: the log stays the only file written."""
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def write(path, data):
+    """Whole, flushed, then renamed: a kill leaves the old log or the new one."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+
+
+def state(entry):
+    return [entry.get(k) for k in ("stage", "commit", "kind", "command", "question", "lines")]
+
+
+def log(repo, project, facts):
+    with locked(os.path.join(roster.HOME, project)):
+        path = log_path(project)
+        try:
+            with open(path, "rb") as f:
+                old = f.read()
+        except FileNotFoundError:
+            old = b""
+        last = {r.get("id"): r for r in map(parsed, old.split(b"\n")) if r}
+        trees, new = hand.worktrees(repo), []
+        for key, piece in hand.pieces(project).items():
+            entry = decide(repo, project, key, piece, facts, trees)
+            if entry["kind"] == "captain":
+                entry["lines"] = cut(entry["lines"], key)
+            if key not in last or state(last[key]) != state(entry):
+                new.append(json.dumps(dict(entry, time=hand.now())) + "\n")
+        if new:
+            if old and not old.endswith(b"\n"):
+                old += b"\n"
+            write(path, old + "".join(new).encode())
+
+
+def parsed(line):
+    try:
+        r = json.loads(line)
+    except (ValueError, RecursionError):
+        return None
+    return r if isinstance(r, dict) and isinstance(r.get("id"), str) else None
+
+
+def seconds(stamp):
+    try:
+        return calendar.timegm(time.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ"))
+    except (TypeError, ValueError):
+        return None
+
+
+def events(repo, project, line, seen):
+    """(time, action) of everything on record that was done to this piece."""
+    dispatches, queue, landed, pushed, ref = seen
+    branch, folder, run = text(line, "branch"), text(line, "dir"), text(line, "run")
+
+    def mine(r):
+        return (branch and r.get("branch") == branch) or (folder and r.get("dir") == folder)
+
+    for r in dispatches:
+        act = None
+        if r.get("event") == "start" and r.get("lane") == "review" and mine(r):
+            act = "review"
+        elif r.get("event") == "start" and r.get("lane") == "implement" and r.get("soldier") and mine(r):
+            act = "send"
+        elif r.get("event") == "warcamp" and r.get("action") in ("pushed", "refused") and mine(r):
+            act = "push"
+        if act:
+            yield seconds(r.get("ts")), act
+    for r in queue:
+        if r.get("id") == line["id"] and r.get("event") in ("start", "drop"):
+            yield seconds(r.get("at")), "handout" if r["event"] == "start" else "drop"
+    if re.fullmatch(r"[A-Za-z0-9][\w.-]*", run):
+        closed = re.search(r"^closed: (\S+)$", roster.maybe(os.path.join(repo, ".charles", "runs", run, "RUN.md")), re.M)
+        if closed:
+            yield seconds(closed.group(1)), "close"
+    if branch:
+        seen_by_line = ["^" + line["commit"]] if re.fullmatch(r"[0-9a-f]{40,64}", text(line, "commit")) else []
+        out = roster.git(repo, "log", "--format=%ct", "refs/heads/" + branch, "^" + ref, *seen_by_line, "--")
+        for when in (out or "").split():
+            yield int(when), "commit"
+        for _, when in landed.get(pushed.get(branch), []):
+            yield when, "ship"
+
+
+def verdict(line, later, done):
+    """(what was done, same | different | no record | captain | cannot judge)"""
+    begin, end = seconds(line.get("time")), seconds(later.get("time")) if later else None
+    act = line.get("act")
+    skip = {"commit"} if act == "review" else set()
+    window = sorted((t, a) for t, a in done if t is not None and begin is not None and t >= begin
+                    and (end is None or t <= end) and a not in skip)
+    did = window[0][1] if window else "no record"
+    if line.get("kind") != "step":
+        return did, "captain" if line.get("judged") else "cannot judge"
+    # nothing on record is never counted as a match
+    return did, "no record" if not window else "same" if did == act else "different"
+
+
+def compare(repo, project):
+    try:
+        with open(log_path(project), "rb") as f:
+            raw = [l for l in f.read().split(b"\n") if l.strip()]
+    except FileNotFoundError:
+        raw = []
+    lines = [r for r in map(parsed, raw) if r]
+    _, pushed = hand.log_of(repo)
+    ref = (roster.git(repo, "symbolic-ref", "-q", "refs/remotes/origin/HEAD") or "").strip() or "refs/remotes/origin/main"
+    seen = (list(hand.records(os.path.join(repo, ".charles", "dispatches.jsonl"))),
+            list(hand.records(os.path.join(roster.HOME, project, "queue.jsonl"))), roster.merges(repo)[0], pushed, ref)
+    later, after = [None] * len(lines), {}
+    for i in range(len(lines) - 1, -1, -1):
+        later[i], after[lines[i]["id"]] = after.get(lines[i]["id"]), lines[i]
+    count = dict.fromkeys(("same", "different", "no record", "captain", "cannot judge"), 0)
+    for line, following in zip(lines, later):
+        did, how = verdict(line, following, events(repo, project, line, seen))
+        count[how] += 1
+        print(roster.printable("%s %s [%s] would: %s | did: %s | %s" % (
+            line.get("time"), line["id"], line.get("stage"),
+            line.get("act") if line.get("kind") == "step" else "ask the captain", did, how), 500))
+    print("steps: %d same, %d different, %d no record; captain decisions: %d; cannot judge: %d"
+          % (count["same"], count["different"], count["no record"], count["captain"], count["cannot judge"]))
+    if len(raw) != len(lines):
+        print("damaged log lines, not compared: %d" % (len(raw) - len(lines)))
+
+
+def main():
+    os.environ["GIT_OPTIONAL_LOCKS"] = "0"  # `git status` must not rewrite the index
+    sys.stdout.reconfigure(errors="replace")
+    top = argparse.ArgumentParser(prog="shipyard mover")
+    sub = top.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("log")
+    p.add_argument("repo")
+    p.add_argument("--facts", required=True)
+    sub.add_parser("compare").add_argument("repo", nargs="?", default=".")
+    args = top.parse_args()
+    try:
+        repo, project = cards.project_of(args.repo)
+        if not project or not os.path.isfile(os.path.join(roster.HOME, project, "queue.jsonl")):
+            raise hand.Refused("this folder's project has no list")
+        if args.cmd == "log":
+            log(repo, project, cards.read_facts(args.facts))
+        else:
+            compare(repo, project)
+        return 0
+    except hand.Refused as e:
+        print("REFUSED: %s" % roster.printable(str(e), 300), file=sys.stderr)
+    except OSError as e:
+        print("FAILED: %s: %s" % (e.strerror, e.filename), file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

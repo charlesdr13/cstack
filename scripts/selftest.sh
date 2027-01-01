@@ -11846,6 +11846,121 @@ ho_new; cd_w="$WCS"; WCS="$HO/k/warcamp.sh"; ho_out="$(ho_piece one app/one | jq
 rm -f "$ho_wh/lock-seen"; WCS="$HO/k/warcamp.sh"; ho_w handout >/dev/null; WCS="$cd_w"
 ho_out="$(cat "$ho_wh/lock-seen")"; [ "$ho_out" = "free free" ]; ho_t "cards: a pass writes them without either hand-out lock" $?
 
+# --- [mover: cards] the next steps written down and never done (mv_): made-up names, no network ---------
+mv_line() { jq -sc --arg i "${1:-parser}" 'map(select(.id == $i)) | last' "$W/wh/proj/mover.jsonl" 2>/dev/null; }
+mv_n() { wc -l < "$W/wh/proj/mover.jsonl"; }
+mv_is() { # mv_is LABEL JQ: after next's pass, the last line of the card is this
+  wn_next; wc_out="$(mv_line)"; jq -e "$2" <<<"$wc_out" >/dev/null 2>&1; wc_t "mover: $1" $?
+}
+mv_step() { mv_is "$1" ".kind == \"step\" and .act == \"$2\" and (.command | contains(\"$3\"))"; }
+mv_ask() { mv_is "$1" ".kind == \"captain\" and .judged and ((.question + \" \" + (.lines | join(\" \"))) | contains(\"$2\"))"; }
+mv_py() { env WARCAMP_HOME="$W/wh" PATH="$W/bin:$PATH" python3 -I "$WN_ROOT/scripts/warcamp-mover.py" "$@" 2>&1; }
+
+# R1, R3, R8: each stage `next` names
+cd_new mv-working; wn_start "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; mv_step "a working sailor is waited for, in next's own words" wait "wait for rex: call t3_thread_wait on its thread"
+[ "next: $(jq -r .command <<<"$wc_out")" = "$(wn_next; grep '^next: ' <<<"$wc_out")" ]; wc_t "mover: the command is next's line itself" $?
+wc_out="$(mv_line)"; jq -e --arg h "$(wc_head)" '.id == "parser" and .stage == "soldier working" and .commit == $h and (.time | test("^2.*Z$"))' <<<"$wc_out" >/dev/null; wc_t "mover: card id, stage, commit and time" $?
+[ "$(mv_n)" = 1 ]; wc_t "mover: the same state seen twice is one line" $?
+cd_new mv-dirty; echo x > "$W/wt/src/new é.txt"; mv_step "uncommitted work inside the piece is committed" commit "git -C $W/wt add -A"
+echo x > "$W/wt/stray.txt"; mv_ask "a changed file outside the piece" "stray.txt"
+cd_new mv-noreview; wn_drop '/"lane":"review"/d'; mv_step "never reviewed" review "charles-base: origin/main"
+rm -r "$W/proj/.charles/runs/r1"; mv_ask "a review that needs a plan written" "plan or goal"
+cd_new mv-late; wn_seen; wc_commit src/late.txt; mv_step "a commit moved after the review" review "cstack:claude-reviewer"
+jq -e --arg h "$(wc_head)" '.commit == $h and (.stage | contains("changed after the last review"))' <<<"$(mv_line)" >/dev/null; wc_t "mover: and the line names the new commit" $?
+cd_new mv-running; wc_add start review rv2 r1 "{ts:\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"; mv_step "a running review" wait "wait for the reviewer"
+cd_new mv-open; sed -i 's/open: 0/open: 2/' "$W/proj/.charles/runs/r1/RUN.md"; mv_step "open findings go to the sailor" send "send every proven finding to rex"
+sed -i 's/0 dropped; open: 2/1 dropped; open: 2/' "$W/proj/.charles/runs/r1/RUN.md"; mv_ask "a dropped finding is a dispute" "dropped"
+cd_new mv-rework; sed -i 's/open: 0/open: 1/' "$W/proj/.charles/runs/r1/RUN.md"; wc_add end implement im2 r1 '{soldier:"rex",rc:0}'; mv_ask "the sailor answered open findings" "dispute"
+cd_new mv-after; wc_add end implement im2 r1 '{soldier:"rex",rc:0}'; mv_step "sailor work after a clean review" review "cstack:claude-reviewer"
+cd_new mv-third; wn_third; mv_ask "the third round" "stop patching"
+cd_new mv-unrec; wc_add start review rv2 r1; wc_add end review rv2 r1 '{rc:0}'; mv_ask "a review not recorded, its list not kept" "proven"
+jq -nc '{kind:"review",run:("rv1","rv2"),flow_run_id:"r1",findings:[{severity:"Required",title:"empty row",file:"src/a",line:3}]}' > "$W/proj/.charles/records.jsonl"
+mv_step "its findings are sent on" send "every Critical and Required finding of run r1"
+wc_add end implement im2 r1 '{soldier:"rex",rc:0}'; mv_ask "the sailor answered an unrecorded review" "dispute"
+cd_new mv-unpushed; mv_step "reviewed, not pushed" push "shipyard push $W/wt --title 'read every row' --body-file"
+bash -n <<<"$(jq -r .command <<<"$wc_out")"; wc_t "mover: the push command is whole shell" $?
+cd_new mv-pending; wn_pr OPEN "$(wc_head)" "[$(wn_check build IN_PROGRESS)]"; mv_ask "checks running: the merge is the captain's" "is a revert enough to undo this?"
+mv_is "and its ship.sh line leaves the reason open" '.lines | any(contains("ship.sh") and contains("--commander \"<why a revert puts everything back>\""))'
+cd_new mv-red; wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED FAILURE)]"; mv_ask "a red test" "checks failed (build)"
+cd_new mv-green; wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED SUCCESS)]"; mv_ask "checks passed: the merge is the captain's" "is a revert enough to undo this?"
+cd_new mv-nochecks; wn_pr OPEN "$(wc_head)"; mv_step "no checks yet" wait "shipyard next"
+cd_new mv-merged; wn_pr MERGED "$(wc_head)"; mv_ask "merged, run open" "deploy by hand"
+printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; mv_step "done: nothing to do" none "this piece is done"
+cd_new mv-stopped; wn_start 2026-01-01T00:09:00Z; mv_ask "a stopped sailor" "soldier stopped"
+cd_new mv-nothing; sl_git -C "$W/wt" reset -q --hard origin/main; sed -i '/"lane":"review"/d' "$W/proj/.charles/dispatches.jsonl"; mv_ask "no commits" "no commits beyond"
+cd_new mv-gh; : > "$W/gh-fail"; mv_is "what next cannot read is not judged" '.kind == "captain" and (.judged | not)'
+rm "$W/gh-fail"
+
+cd_new mv-long; sed -i 's/open: 0/open: 1/' "$W/proj/.charles/runs/r1/RUN.md"; wc_add end implement im2 r1 '{soldier:"rex",rc:0}'
+jq -nc '{kind:"review",run:"rv1",flow_run_id:"r1",findings:[range(20) | {severity:"Required",title:("row \(.)" + (if . == 0 then " " + "x" * 2100 else "" end)),file:"src/a",line:1}]}' > "$W/proj/.charles/records.jsonl"
+mv_is "a cut list and a cut line say so" '(.lines | length) == 13 and (.lines[-1] | contains("more lines: shipyard card parser")) and any(.lines[]; endswith("(cut: shipyard card parser)"))'
+cd_new mv-two; : > "$W/gh-fail"; wn_next; rm "$W/gh-fail" "$W/wh/proj/mover.jsonl"; mkdir "$W/none"
+exec {mv_fd}< "$W/wh/proj"; flock "$mv_fd"   # another writer holds the log
+mv_py log "$W/proj" --facts "$W/none" {mv_fd}<&- >/dev/null & mv_p=$!
+sleep 1; [ ! -e "$W/wh/proj/mover.jsonl" ] && kill -0 "$mv_p"; wc_t "mover: a second writer waits its turn" $?
+flock -u "$mv_fd"; exec {mv_fd}<&-; wait "$mv_p"; [ "$(mv_n)" = 1 ]; wc_t "mover: and then writes its line" $?
+
+cd_new mv-broken; mkdir "$W/wh/proj/mover.jsonl"; wn_has "a log that cannot be written is said, and next goes on" "next: shipyard push" "next steps not logged" "FAILED: "
+
+# R4: the captain's own subjects
+for mv_v in "refund the buyer|money" "fix sign-in|sign-in" "migrate the database|stored data" "delete old rows|deleting" "email every member|messages to people" "give admins the page|access"; do
+  cd_new mv-subject; jq -c --arg g "${mv_v%|*}" 'if .event == "piece" then .goal = $g else . end' "$W/wh/proj/queue.jsonl" > "$W/q"; cp "$W/q" "$W/wh/proj/queue.jsonl"
+  mv_ask "'${mv_v%|*}' is the captain's" "about ${mv_v#*|}"
+done
+cd_new mv-deleted; sl_git -C "$W/wt" rm -q src/api.txt; sl_git -C "$W/wt" commit -qm less; mv_ask "a branch that deletes a file" "deleted: src/api.txt"
+
+# R5, R8: no card, a damaged one, an old one
+cd_new mv-card; mkdir "$W/none"; wn_next; mv_f="$W/wh/proj/.cards/parser.json"; rm "$mv_f"; mv_py log "$W/proj" --facts "$W/none" >/dev/null
+wc_out="$(mv_line)"; jq -e '(.judged | not) and .lines == ["there is no card"]' <<<"$wc_out" >/dev/null; wc_t "mover: a missing card is not judged" $?
+echo '{"id":' > "$mv_f"; mv_py log "$W/proj" --facts "$W/none" >/dev/null; wc_out="$(mv_line)"; jq -e '(.judged | not) and (.lines[0] | contains("damaged"))' <<<"$wc_out" >/dev/null; wc_t "mover: a damaged card is not judged" $?
+rm "$mv_f"; wn_next; mv_py log "$W/proj" --facts "$W/none" >/dev/null; wc_out="$(mv_line)"; jq -e '(.judged | not) and (.lines[0] | contains("did not read"))' <<<"$wc_out" >/dev/null; wc_t "mover: a card next did not confirm is not judged" $?
+
+# R2: only the log changes
+cd_new mv-only; echo x > "$W/wt/src/new.txt"; wn_next; mkdir "$W/facts"; rm "$W/wh/proj/mover.jsonl"
+printf '%s\0' "uncommitted work" "x; then: git add" "$W/wt" feat "$(wc_head)" r1 "" rex > "$W/facts/card.1"
+touch -d '2001-01-01' "$W/wt/src/api.txt"   # a stale index, which `git status` would rewrite
+mv_snap() { find "$W" -printf '%y %p %s %T@\n' | grep -vE "^d |/mover\.jsonl " | sort; find "$W" -type f ! -name mover.jsonl -exec sha256sum {} + | sort; }
+mv_was="$(mv_snap)"; wc_out="$(mv_py log "$W/proj" --facts "$W/facts")"; [ "$(mv_snap)" = "$mv_was" ] && [ "$(mv_n)" = 1 ]; wc_t "mover: only the log changed" $?
+
+# R6: killed in the middle of a write
+cat > "$W/kill.py" <<'EOF2'
+import os, runpy, signal, sys
+os.fsync = lambda fd: os.kill(os.getpid(), signal.SIGKILL)
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+EOF2
+echo x > "$W/wt/stray.txt"; mv_was="$(cat "$W/wh/proj/mover.jsonl")"
+env WARCAMP_HOME="$W/wh" python3 -I "$W/kill.py" "$WN_ROOT/scripts/warcamp-mover.py" log "$W/proj" --facts "$W/facts" >/dev/null 2>&1; mv_rc=$?
+[ "$mv_rc" -eq 137 ] && [ "$(cat "$W/wh/proj/mover.jsonl")" = "$mv_was" ]; wc_t "mover: a kill mid-write loses no earlier line" $?
+mv_py log "$W/proj" --facts "$W/facts" >/dev/null; mv_py log "$W/proj" --facts "$W/facts" >/dev/null
+[ "$(mv_n)" = 2 ] && [ "$(head -n 1 "$W/wh/proj/mover.jsonl")" = "$mv_was" ]; wc_t "mover: and the next run writes the line once" $?
+printf '{"id":"par' >> "$W/wh/proj/mover.jsonl"; rm "$W/wt/stray.txt"; mv_py log "$W/proj" --facts "$W/facts" >/dev/null
+wc_out="$(cat "$W/wh/proj/mover.jsonl")"; [ "$(mv_n)" = 4 ] && [ "$(jq -cR 'fromjson?' "$W/wh/proj/mover.jsonl" | wc -l)" = 3 ]; wc_t "mover: a half line is left alone and does not spoil the next" $?
+
+# R7: what was done after each line
+mv_cmp() { wc_out="$(env WARCAMP_HOME="$W/wh" bash "$WCS" mover compare "$W/proj" 2>&1)"; wc_rc=$?; [[ "$wc_out" == *"$2"* ]]; wc_t "mover compare: $1" $?; }
+mv_later() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+cd_new mv-same; wn_next; mv_cmp "an empty record gives 0 same" "steps: 0 same, 0 different, 1 no record; captain decisions: 0; cannot judge: 0"
+wc_add warcamp x y z "{event:\"warcamp\",action:\"pushed\",pr:\"u/pull/7\",ts:\"$(mv_later)\"}"; mv_cmp "the push it named was made" "would: push | did: push | same"
+cd_new mv-diff; wn_next; wc_add start implement im3 r1 "{soldier:\"rex\",ts:\"$(mv_later)\"}"; mv_cmp "something else was done" "would: push | did: send | different"
+cd_new mv-commit; echo x > "$W/wt/src/new.txt"; wn_next; sl_git -C "$W/wt" add -A; sl_git -C "$W/wt" commit -qm new; mv_cmp "the commit it named was made" "would: commit | did: commit | same"
+cd_new mv-wait; wn_start "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; wn_next; echo x > "$W/wt/src/new.txt"; sed -i '/"run":"im9"/d' "$W/proj/.charles/dispatches.jsonl"; wn_next
+mv_cmp "a wait with nothing on record is no match, also with a later line" "would: wait | did: no record | no record"
+cd_new mv-record; wc_add start review rv2 r1; wc_add end review rv2 r1 '{rc:0}'; wn_next
+mv_cmp "a review to record leaves no record" "would: ask the captain | did: no record | captain"
+cd_new mv-counted; : > "$W/gh-fail"; wn_next; rm "$W/gh-fail"; wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED FAILURE)]"; wn_next
+mv_cmp "captain decisions and what cannot be judged are counted apart" "steps: 0 same, 0 different, 0 no record; captain decisions: 1; cannot judge: 1"
+echo 'not json' >> "$W/wh/proj/mover.jsonl"; mv_cmp "a damaged line is said" "damaged log lines, not compared: 1"
+
+# no logged line anywhere above carries the captain's word filled in
+wc_out="$(cat "$WC"/wn-cd-mv-*/wh/proj/mover.jsonl 2>/dev/null | jq -rR 'fromjson? | (.command // empty), (.lines // [])[]')"
+[[ "$wc_out" == *'--commander "<why'* ]] && ! grep -qE -- '--approved|--commander([^ ]| +([^"]|"[^<]))' <<<"$wc_out"; wc_t "mover: no logged command fills in --commander or --approved" $?
+
+# the stages before a worktree
+ho_new; ho_add "$(ho_piece one app/one)" "$(ho_piece two app/one)"; mkdir -p "$HO/none"
+WARCAMP_HOME="$ho_wh" python3 -I "${WCS%/*}/warcamp-mover.py" log "$ho_p" --facts "$HO/none"; ho_out="$(cat "$ho_wh/proj/mover.jsonl")"
+jq -se '(map(select(.id == "one")) | last | .act == "wait") and (map(select(.id == "two")) | last | .command == "shipyard handout")' <<<"$ho_out" >/dev/null; ho_t "mover: a started piece waits, a queued one is handed out" $?
+
 # --- [captain-page] captain's page (pg_, R1-R4): temp WARCAMP_HOME, no network ---------------------------------
 PG="$BOX/pg_"; pg_root="$(cd "$(dirname "$0")/.." && pwd)"; pg_wh="$PG/wh"; pg_p="$PG/proj"; mkdir -p "$pg_wh/proj" "$pg_wh/.hidden" "$pg_p/sub" "$PG/out"
 pg_w() { (cd "${PG_CWD:-$PG/out}" && env WARCAMP_HOME="$pg_wh" bash "$pg_root/scripts/warcamp.sh" "$@" 2>&1); }

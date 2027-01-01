@@ -16,6 +16,7 @@
 #   shipyard vice <project> | --brainstorm ... (warcamp-vice.py)
 #   shipyard queue | handout ...         (warcamp-handout.py)
 #   shipyard card <id> [<dir>]           (warcamp-card.py)
+#   shipyard mover compare [<dir>]       (warcamp-mover.py)
 #   shipyard idle [on|off|pass]          (warcamp-idle.py)
 #   shipyard sweep [--dry-run]           (warcamp-sweep.py)
 #
@@ -29,10 +30,11 @@ set -uo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
 . "$SCRIPT_DIR/run-common.sh"
 
-usage() { echo "usage: shipyard push <dir> --title T --body-file F|--first [--false-alarm <fingerprint>]... | next [<dir>] | rules [vice] | golive ... | show | rank | recruit | page <project> [--file F] | ship <name> <repo dir>... | inspector <project> [<name>|off] | reflect <project> [<run>] | reflect --undo <project>/<soldier> | queue <dir> --file F|--drop <id> | card <id> [<dir>] | handout [--replay] | idle [on|off|pass] | sweep [--dry-run] | block <project> on|off | vice <project> [on|off|undo <id>|test] | vice --brainstorm [<dir>]" >&2; exit 2; }
+usage() { echo "usage: shipyard push <dir> --title T --body-file F|--first [--false-alarm <fingerprint>]... | next [<dir>] | rules [vice] | golive ... | show | rank | recruit | page <project> [--file F] | ship <name> <repo dir>... | inspector <project> [<name>|off] | reflect <project> [<run>] | reflect --undo <project>/<soldier> | queue <dir> --file F|--drop <id> | card <id> [<dir>] | mover compare [<dir>] | handout [--replay] | idle [on|off|pass] | sweep [--dry-run] | block <project> on|off | vice <project> [on|off|undo <id>|test] | vice --brainstorm [<dir>]" >&2; exit 2; }
 case "${1:-}" in
   show|rank|recruit|page|ship|inspector) exec python3 -I "$SCRIPT_DIR/warcamp-roster.py" "$@" ;;
   reflect) shift; exec python3 -I "$SCRIPT_DIR/warcamp-reflect.py" "$@" ;;
+  mover) shift; exec python3 -I "$SCRIPT_DIR/warcamp-mover.py" "$@" ;;
   idle) shift; exec python3 -I "$SCRIPT_DIR/warcamp-idle.py" "$@" ;;
   sweep) shift; exec python3 -I "$SCRIPT_DIR/warcamp-sweep.py" "$@" ;;
   block) exec python3 -I "$SCRIPT_DIR/warcamp-block.py" "$@" ;;
