@@ -35,3 +35,15 @@ Aim: every past run is either a case or listed with the reason it is not; two ru
 `bash scripts/selftest.sh`
 
 ## Sign-off
+
+Commit 3f5f2ac, five reviews, the last without a Critical or Required finding. Tried on the server against real run history.
+
+- [x] **R1** 19 cases from 19 past runs; five cases compared by hand with the records and git.
+- [x] **R2** every state is unknown until a recheck proves it; 15 findings in 6 cases came out real.
+- [x] **R3** a folder git does not ignore, a symlink into it and the source's own .charles are refused with exit 2, nothing written.
+- [x] **R4** the self-test compares hashes of every source before and after; the real sandbox cannot write the source.
+- [x] **R5** no network, home and the caller's environment unreadable, time and size limit, nothing left behind.
+- [x] **R6** 19 cases plus 0 skipped are 19 past runs; 2 reviews outside any run are named.
+- [x] **R7** two builds: `diff -r` is empty, also in another time zone, language and folder.
+
+Whole self-test on the server: 2538 passed, 0 failed, 0 skipped; without omp and gitleaks 2505 passed, 0 failed, 2 skipped.
