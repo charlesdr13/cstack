@@ -26,6 +26,8 @@ Aim: every past run is either a case or listed with the reason it is not; two ru
 - R1: a case also holds the diff and the outcome counts of each review, for reading. The diff is null above the size cap, and holds main's commits too when the branch took in a newer main after its base was recorded. The two commits are the truth.
 - R5: files outside home, /tmp and /run that this user may read stay readable in the sandbox. There is no network, and the saved output is private.
 - R3: an --out inside the --chats folder is accepted. A case of an earlier build stays in --out when its run is skipped now: use an empty folder.
+- R1: the merge commit is taken as the record wrote it, and a plan path that is a folder gives git's listing. If one review run had two successful end records, the later one wins; nothing writes that today.
+- R4: in a partial clone git may fetch missing objects into the source. The repos it was tried on are full clones.
 - The real sandbox tests are skipped where bwrap cannot run, so the server's run is the proof of R5.
 
 ## Verification

@@ -12465,6 +12465,9 @@ fc_report="$(printf 'Report.\n\n```json\n{"verdict":"GAPS FOUND","findings":[%s]
 fc_run r-cut; fc_ev r-cut rv-chat-2 "$fc_head" 0
 { jq -nc '{type:"user",message:{role:"user",content:[{type:"text",text:"charles-run: rv-chat-2"}]}}'
   jq -nc --arg t "$fc_report"$'\n```json\n{' '{type:"assistant",message:{role:"assistant",content:$t}}'; } > "$FC/chats/p/subagents/agent-2.jsonl"
+{ jq -nc '{type:"user",message:{role:"user",content:"charles-run: rv-nowhere"}}'
+  jq -nc --arg t "$fc_report" '{type:"assistant",message:{role:"assistant",content:$t}}'; } > "$FC/chats/p/subagents/agent-3.jsonl"
+echo '{"event":"end","lane":"review","rc":0,"flow_run_id":"r-saved"}' >> "$FCR/.charles/dispatches.jsonl"
 fc_run s-none; fc_run s-md 'clean; open: 0'
 fc_run s-failed; fc_ev s-failed rv-f "$fc_head" 1
 fc_run s-nohead; fc_ev s-nohead rv-n "" 0 '[]'
@@ -12492,7 +12495,9 @@ skipped runs: 6
   unsafe run id: 1
     repo/../evil
 past runs: 10
-reviews outside any run (not counted): 1'
+reviews outside any run (not counted): 1
+log lines that cannot be read or name no review run: 2
+chat reports of a review that no log names: 1'
 [ "$fc_rc" -eq 0 ] && [ "$fc_sum" = "$fc_want" ]; fc_t "every run is a case or listed with its reason, and they add up" $?
 fc_case() { echo "$FCO"/repo-*/"$1"; }
 # a copy that loses one run on the way must still count it
@@ -12535,6 +12540,14 @@ printf '{"base":"%s"}\n' "$fc_sqh" > "$FCS2/.charles/runs/mnull/mission.json"; p
 fc_py --out "$FC/late" "$FCS2"; fc_out="$(cat "$FC"/late/squash-*/{same,child,aside,short,mixed,mnull,mlane}/case.json)"
 jq -se --arg b "$fc_sqb" 'length == 7 and all(.[0:4][]; .base == null and (.diff | contains("+reviewed-work") and (contains("after-review") or contains("later-work") | not)))
   and .[4].base == $b and .[5].base == null and .[6].base == $b' <<<"$fc_out" >/dev/null; fc_t "a lane's head or mission base is used only when it is a strict ancestor of the reviewed commit" $?
+mkdir -p "$FCS2/.charles/runs/lost"
+for fc_k in "rv-l1 0123456789abcdef 0 1 lost-fault" "rv-l2 $fc_sqh 0 2" "rv-l3 $fc_sqh 1 3 half-done"; do read -r fc_r fc_h fc_c fc_ts fc_title <<<"$fc_k"
+  jq -nc --arg r "$fc_r" --arg h "$fc_h" --argjson c "$fc_c" --arg ts "$fc_ts" --arg t "$fc_title" \
+    '{kind:"review",run:$r,flow_run_id:"lost",commit:$h,rc:$c,ts:$ts,findings:(if $t == "" then [] else [{severity:"Required",title:$t}] end)}' >> "$FCS2/.charles/records.jsonl"
+done
+fc_py --out "$FC/lost2" "$FCS2"; fc_out="$(cat "$FC"/lost2/squash-*/lost/case.json)"
+jq -e --arg h "$fc_sqh" '.reviewed == $h and ([.findings[] | [.title, .reviewed]] == [["lost-fault","0123456789abcdef"]]) and .unread_reviews == ["rv-l3"]' <<<"$fc_out" >/dev/null
+fc_t "a finding stays when its review's commit is gone, and an unfinished review is named" $?
 fc_q() { fc_out="$(cat "$(fc_case "$1")/case.json")"; jq -e --arg b "$fc_base" --arg h "$fc_head" --arg m "$fc_merge" --arg repo "$FCR" "$2" <<<"$fc_out" >/dev/null; }
 fc_q r-ok '.repo == $repo and .run == "r-ok" and .base == $b and .reviewed == $h and .merge_commit == $m and .plan == {path:"docs/p q.md",text:"# plan é\n"}
   and (.diff | contains("+broken")) and .proof == ["1 proven, 0 dropped; open: 0"] and (.findings | length) == 7 and all(.findings[]; .state == "unknown")
@@ -12580,6 +12593,11 @@ fc_big() { # fc_big BYTES STATE: a repro that prints that many where the fault s
   fc_py --recheck "$(fc_case r-ok)"; [[ "$fc_out" == "finding 1: $2 "* ]]
 }
 fc_big 49999999 real && fc_big 50000001 unknown && [ "$(stat -c %s "$(fc_case r-ok)/recheck-1.txt")" -lt 200000 ]; fc_t "recheck: a repro stopped at the output limit is unknown, one under it is judged" $?
+fc_tick() { # fc_tick REPRO -> recheck says real
+  jq --arg r "$1" '.findings = [.findings[0] | .repro = $r]' "$FC/rechecked.json" > "$(fc_case r-ok)/case.json"
+  fc_py --recheck "$(fc_case r-ok)"; [[ "$fc_out" == "finding 1: real "* ]]
+}
+fc_tick 'grep -q fixed `echo app`' && fc_tick '`echo grep` -q fixed `echo app`' && fc_tick '  `grep -q fixed app` '; fc_t "recheck: backticks are taken off only when one pair wraps the whole command" $?
 # bwrap is process 1 inside the sandbox and a repro can read its environment: it must be started without the caller's
 fc_out="$(FC_SECRET=made-up-secret python3 -I -B - "$FCS" "$FC/env.log" 2>&1 <<'PY'
 import importlib.util, sys

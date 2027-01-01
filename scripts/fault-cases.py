@@ -195,6 +195,19 @@ def reviews_of(repo, records):
     return found
 
 
+def lost_lines(repo):
+    """Lines of the two logs that reviews_of cannot put under a review run: broken ones, and reviews with no run id."""
+    lost = 0
+    for name, field, value in (("dispatches.jsonl", "lane", "review"), ("records.jsonl", "kind", "review")):
+        for line in maybe(os.path.join(repo, ".charles", name)).split("\n"):
+            try:
+                r = json.loads(line) if line.strip() else {}
+            except (ValueError, RecursionError):
+                r = None
+            lost += not isinstance(r, dict) or text(r, field) == value and not text(r, "run")
+    return lost
+
+
 # ---- the cases -------------------------------------------------------------------------------------
 
 def commit(repo, sha):
@@ -256,15 +269,18 @@ def case_of(repo, run, records, reviews, chat):
     usable = [r for r in done if commit(repo, r["head"])]
     if not usable:
         return None, "reviewed commit is not in the repo"
-    findings, unread, seen = None, [r["run"] for r in done if r not in usable], []
-    for r in usable:
+    findings, seen = None, []
+    unread = sorted(r["run"] for r in reviews if not r["done"])  # named, so that no review drops out unseen
+    for r in done:  # also one whose commit is gone: its findings are recorded all the same
         got = next((g for g in (r["saved"], r["logged"], chat.get(r["run"])) if g is not None), None)
         if got is None:
             unread.append(r["run"])
             continue
         findings = (findings or []) + [finding(repo, r, f) for f in got]
         seen.append((r, bool(got)))
-    first = next((r for r, some in seen if some), seen[0][0] if seen else usable[0])
+    # the case's own commit is one the repo still has
+    held = [(r, some) for r, some in seen if r in usable]
+    first = next((r for r, some in held if some), held[0][0] if held else usable[0])
     mission = load(os.path.join(folder, "mission.json"))
     mission = mission if isinstance(mission, dict) else {}
     starts = sorted((text(r, "ts"), text(r, "head")) for r in records if text(r, "event") == "start"
@@ -317,11 +333,13 @@ def build(out, repos, chat_folder):
         die("no folder at %s" % chat_folder)
     repos = sorted({main_checkout(r) for r in repos})
     chat = chats(chat_folder) if chat_folder else {}
-    cases = real = outside = past = 0
-    skipped = {}
+    cases = real = outside = past = lost_in_logs = 0
+    skipped, logged = {}, set()
     for repo in repos:
         records = roster.records_of(repo)
         reviews = reviews_of(repo, records)
+        logged.update(reviews)
+        lost_in_logs += lost_lines(repo)
         runs = {text(r, "flow_run_id") for r in records} | {r["flow"] for r in reviews.values()}
         with contextlib.suppress(FileNotFoundError):
             runs |= set(roster.folders(os.path.join(repo, ".charles", "runs")))
@@ -358,6 +376,10 @@ def build(out, repos, chat_folder):
     print("past runs: %d" % past)
     if outside:
         print("reviews outside any run (not counted): %d" % outside)
+    if lost_in_logs:
+        print("log lines that cannot be read or name no review run: %d" % lost_in_logs)
+    if set(chat) - logged:
+        print("chat reports of a review that no log names: %d" % len(set(chat) - logged))
 
 
 # ---- recheck ---------------------------------------------------------------------------------------
@@ -421,7 +443,9 @@ def tail(log):
 
 def check(repo, objects, f, merge, limit):
     """(state, why, output): real only when the repro fails at the reviewed commit and passes at the merge."""
-    repro = (f.get("repro") or "").strip().strip("`").strip()
+    repro = (f.get("repro") or "").strip()
+    if re.fullmatch(r"`[^`]*`", repro):  # one pair around the whole command, not a substitution inside it
+        repro = repro[1:-1].strip()
     if not repro or re.match(r"none\b", repro, re.I):
         return "unknown", "no repro command", b""
     if not commit(repo, f.get("reviewed") or ""):
