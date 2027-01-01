@@ -112,17 +112,29 @@ now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 review=""
 if [ "$lane" = "review" ] && [ -n "$final" ]; then
   review="$(printf '%s' "$final" | jq -Rsc '
-    [scan("(?:^|\\n)```json[ \\t]*\\r?\\n([\\s\\S]*?)\\n```[ \\t]*\\r?(?:\\n|$)")] | last | .[0] | fromjson
+    [scan("(?:^|\\n)```json[ \\t]*\\r?\\n([\\s\\S]*?)\\n```[ \\t]*\\r?(?:\\n|$)")] as $closed
+    # a block cut off before its end must not leave an earlier one to speak for it
+    | select([scan("(?:^|\\n)```json[ \\t]*\\r?(?=\\n|$)")] | length == ($closed | length))
+    | $closed | last | .[0] | fromjson
     | select(type == "object" and (.verdict | IN("SATISFIES PLAN", "GAPS FOUND", "CANNOT TELL"))
         and (.findings | type == "array")
         and all(.findings[]; type == "object" and (.severity | IN("Critical", "Required", "Nit"))
-          and all(.title, .file, .repro; . == null or type == "string")))
-    | {verdict, findings: [.findings[] | {severity, title, file, repro}]}' 2>/dev/null)" || review=""
+          and all(.title, .file, .repro; . == null or type == "string")
+          and (.line | type | IN("null", "number", "string"))))
+    | {verdict, findings: [.findings[] | {severity, title, file, repro} + (if has("line") then {line} else {} end)]}' 2>/dev/null)" || review=""
 fi
 # On stdin, not --argjson: one argument over 128 KB would stop jq and lose the event.
 end_record="$(printf '%s\n' "$start_record" "${review:-null}" | jq -nc --arg ts "$now" --arg model "$model" --argjson rc "$rc" \
   'input as $start | input as $review | $start | .ts = $ts | .event = "end" | .engine = "claude" | .model = $model | .rc = $rc
    | if $review == null then . else .review = $review end' 2>/dev/null)" || exit 0
+# The whole report, kept once per run; a failure is said on stderr and changes nothing else.
+if [ "$lane" = "review" ]; then
+  printf '%s\n' "$end_record" "${review:-null}" "$(printf '%s' "$final" | jq -Rsc .)" \
+    | jq -nc 'input as $e | input as $r | input as $text
+        | $e | {kind: "review", run, flow_run_id, commit: .head, lane, engine, model, rc, text: $text,
+          findings: (if $r == null then null else [$r.findings[] | {severity, title, file, line, repro}] end)}' \
+    | charles_save_record "$dir" || true
+fi
 charles_append_line "$log" <<<"$end_record" 2>/dev/null || exit 0
 
 # In a linked worktree codex-run mirrored the start to the main checkout's log
