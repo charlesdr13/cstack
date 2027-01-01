@@ -10816,7 +10816,9 @@ ho_new() { # a fresh repo with origin, one sailor ann, no list
 }
 ho_piece() { jq -nc --arg i "$1" --arg f "$2" --argjson x "${3:-null}" '{id:$i,goal:("do "+$i),files:[$f],prove:["true"],sailor:"ann",aim:"small"} + ($x // {}) | with_entries(select(.value != null))'; }
 ho_wait() { # until no pass is asked for and none runs; a new account alone takes a pass 30 seconds
-  local end=$((SECONDS+100)); while [ "$SECONDS" -lt "$end" ]; do [ ! -e "$ho_wh/.handout.again" ] && { [ ! -e "$ho_wh/.handout.live" ] || flock -n "$ho_wh/.handout.live" flock -n "$ho_wh/.handout.lock" true; } && return 0; sleep 0.05; done; return 1; }
+  local end=$((SECONDS+100)); while [ "$SECONDS" -lt "$end" ]; do [ ! -e "$ho_wh/.handout.again" ] && { [ ! -e "$ho_wh/.handout.live" ] || flock -n "$ho_wh/.handout.live" flock -n "$ho_wh/.handout.lock" true; } && ! ho_passing && return 0; sleep 0.05; done; return 1; }
+ho_passing() { # a pass of this home still runs: it writes the cards after it gives up its locks
+  local p; for p in $(pgrep -f 'warcamp-handout\.py handout$'); do grep -qzxF "WARCAMP_HOME=$ho_wh" "/proc/$p/environ" 2>/dev/null && return 0; done; return 1; }
 ho_queue() { # queue, wait for its detached pass, then print what that pass started and left waiting, in its words
   local n rc; n="$(wc -l < "$ho_q" 2>/dev/null || echo 0)"; ho_w queue "$@"; rc=$?; ho_wait || echo "the pass did not end"
   [ "$rc" -eq 0 ] || return "$rc"
@@ -11790,6 +11792,29 @@ for cd_v in 1 2; do env WARCAMP_HOME="$W/wh" python3 -I "$WN_ROOT/scripts/warcam
 wc_out="$(env WARCAMP_HOME="$W/wh" bash "$WCS" card parser "$W/proj" 2>&1)"
 [[ "$wc_out" == *"stage: its worktree is gone"*"commit: $cd_head"*"Required: lost row"* ]]; wc_t "card: a gone worktree keeps its commit and open findings" $?
 
+# review 2: merged stays merged; an older next does not write over a newer card
+cd_gone() { # the worktree goes, then two passes of the hand-out
+  sed -i 's/"lane":"implement",/"lane":"implement","branch":"feat",/' "$W/proj/.charles/dispatches.jsonl"
+  sl_git -C "$W/proj" worktree remove --force "$W/wt"; local i
+  for i in 1 2; do env WARCAMP_HOME="$W/wh" python3 -I "$WN_ROOT/scripts/warcamp-card.py" refresh "$W/proj"; done
+  wc_out="$(env WARCAMP_HOME="$W/wh" bash "$WCS" card parser "$W/proj" 2>&1)"
+}
+cd_new done-gone; wn_pr MERGED "$(wc_head)"; printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; wn_next
+cd_f="$W/wh/proj/.cards/parser.json"; [ "$(jq -r .stage "$cd_f")" = done ] && cd_gone
+[[ "$wc_out" == *"stage: done: merged"*"next: nothing: this piece is done" ]]; wc_t "card: done stays done once the worktree is gone" $?
+cd_new open-gone; wn_pr MERGED "$(wc_head)"; wn_next; cd_f="$W/wh/proj/.cards/parser.json"; [[ "$(jq -r .stage "$cd_f")" == "merged (#7)"* ]] && cd_gone
+[[ "$wc_out" == *"stage: done: merged"*"next: nothing: this piece is done" ]]; wc_t "card: merged with the run open stays merged once the worktree is gone" $?
+cd_new done-unread; wn_pr MERGED "$(wc_head)"; printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; wn_next; touch "$W/gh-fail"; wn_next
+wc_out="$(env WARCAMP_HOME="$W/wh" bash "$WCS" card parser "$W/wt" 2>&1)"; [[ "$wc_out" == *"stage: done"* ]]; wc_t "card: a GitHub that cannot be read does not undo done" $?
+cd_new unsure-gone; wn_next; cd_gone
+[[ "$wc_out" == *"stage: its worktree is gone"*"next: first find out whether it merged (gh pr list --head feat --state all) or is still worked on"* ]]; wc_t "card: a gone worktree asks to check before a redo" $?
+cd_new older; wn_next; cd_f="$W/wh/proj/.cards/parser.json"; cd_was="$(cat "$cd_f")"; mkdir "$W/old-facts"
+printf '%s\0' "soldier working" "wait for rex" "$W/wt" feat h r1 "" rex > "$W/old-facts/card.1"; touch -d '2000-01-01' "$W/old-facts/card.1"
+env WARCAMP_HOME="$W/wh" python3 -I "$WN_ROOT/scripts/warcamp-card.py" refresh "$W/wt" --facts "$W/old-facts"
+wc_out="$(cat "$cd_f")"; [ "$wc_out" = "$cd_was" ]; wc_t "card: facts older than the card leave it" $?
+touch "$W/old-facts/card.1"; sleep 1; env WARCAMP_HOME="$W/wh" python3 -I "$WN_ROOT/scripts/warcamp-card.py" refresh "$W/wt" --facts "$W/old-facts"
+wc_out="$(cat "$cd_f")"; [ "$(jq -r .stage "$cd_f")" = "soldier working" ] && [ "$(jq -r .updated "$cd_f")" = "$(date -u -r "$W/old-facts/card.1" +%Y-%m-%dT%H:%M:%SZ)" ]; wc_t "card: newer facts are taken, dated when next read them" $?
+
 ho_new; ho_add "$(ho_piece one app/one)"; rm -r "$ho_wh/proj/.cards"; : > "$ho_wh/proj/.cards"; cd_bad=""
 for cd_v in "next $ho_p" "handout" "queue $ho_p --drop one"; do
   ho_out="$(env HOME="$HO/home" PATH="$HO/bin:$PATH" WARCAMP_HOME="$ho_wh" WARCAMP_C13_SETTINGS="$HO/settings.json" WARCAMP_J5="$HO/bin/j5" \
@@ -11806,18 +11831,20 @@ ho_out="$cd_bad"; [ -z "$cd_bad" ]; ho_t "cards: a card script that fails says s
 rm -rf "$HO/k"; cp -r "$WN_ROOT/scripts" "$HO/k"; cp -r "$WN_ROOT/.claude-plugin" "$WN_ROOT/rules" "$HO/" 
 cat > "$HO/k/warcamp-card.py" <<'EOF2'
 import fcntl, os, signal
-fd = os.open(os.path.join(os.environ["WARCAMP_HOME"], ".handout.lock"), os.O_RDWR | os.O_CREAT)
-try:
-    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); held = "free"
-except BlockingIOError:
-    held = "held"
-open(os.path.join(os.environ["WARCAMP_HOME"], "lock-seen"), "a").write(held + "\n")
+seen = []
+for name in (".handout.lock", ".handout.live"):
+    fd = os.open(os.path.join(os.environ["WARCAMP_HOME"], name), os.O_RDWR | os.O_CREAT)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); seen.append("free")
+    except BlockingIOError:
+        seen.append("held")
+open(os.path.join(os.environ["WARCAMP_HOME"], "lock-seen"), "a").write(" ".join(seen) + "\n")
 os.kill(os.getppid(), signal.SIGKILL)
 EOF2
 ho_new; cd_w="$WCS"; WCS="$HO/k/warcamp.sh"; ho_out="$(ho_piece one app/one | jq -c '[.]' | ho_w queue "$ho_p" --file -)"; ho_wait; WCS="$cd_w"
 [ "$(ho_chats)" -eq 1 ]; ho_t "cards: queue killed while writing cards still starts the piece" $?
 rm -f "$ho_wh/lock-seen"; WCS="$HO/k/warcamp.sh"; ho_w handout >/dev/null; WCS="$cd_w"
-ho_out="$(cat "$ho_wh/lock-seen")"; [ "$ho_out" = free ]; ho_t "cards: a pass writes them without the hand-out lock" $?
+ho_out="$(cat "$ho_wh/lock-seen")"; [ "$ho_out" = "free free" ]; ho_t "cards: a pass writes them without either hand-out lock" $?
 
 # --- [captain-page] captain's page (pg_, R1-R4): temp WARCAMP_HOME, no network ---------------------------------
 PG="$BOX/pg_"; pg_root="$(cd "$(dirname "$0")/.." && pwd)"; pg_wh="$PG/wh"; pg_p="$PG/proj"; mkdir -p "$pg_wh/proj" "$pg_wh/.hidden" "$pg_p/sub" "$PG/out"

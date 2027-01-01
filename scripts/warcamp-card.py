@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sys
+import time
 
 sys.dont_write_bytecode = True
 _here = os.path.dirname(os.path.realpath(__file__))
@@ -62,11 +63,17 @@ def read_facts(folder):
     for name in os.listdir(folder):
         if not re.fullmatch(r"card\.\d+", name):
             continue
-        values = roster.read(os.path.join(folder, name)).split("\0")
+        path = os.path.join(folder, name)
+        values = roster.read(path).split("\0")
         if len(values) == len(FACTS) + 1:  # one cut short is not used
-            fact = dict(zip(FACTS, values))
+            fact = dict(zip(FACTS, values), at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(os.path.getmtime(path))))
             found[fact["branch"]] = fact
     return found
+
+
+def finished(card, branch):
+    """True when this card already found the piece on this branch merged: nothing later undoes that."""
+    return bool(card and branch) and card.get("branch") == branch and str(card.get("stage")).startswith(("done", "merged"))
 
 
 def run_notes(repo, run):
@@ -167,11 +174,13 @@ def place(repo, p, fact, old, why, seen):
                       "the hand-out")
         return at("queued", "shipyard handout", "the hand-out")
     if branch not in trees:
-        if merged:
+        # `next` asks GitHub and the default branch; the recorded push here is only part of that
+        if merged or finished(old, branch):
             return at("done: merged", "nothing: this piece is done", "nobody")
         if branch in worked:
-            return at("its worktree is gone", "%s --drop %s, then queue it under a new id if it is still wanted"
-                      % (queue, p["id"]))
+            return at("its worktree is gone", "first find out whether it merged (gh pr list --head %s --state all) or is "
+                      "still worked on; only if neither and it is still wanted: %s --drop %s, then queue it under a new id"
+                      % (branch, queue, p["id"]))
     if old and old.get("source") == "next" and old.get("branch") == branch:
         # whole, with its time: fresh findings beside an old step would contradict it
         return {k: old.get(k, "") for k in ("stage", "next", "commit", "run", "holds", "source",
@@ -213,12 +222,18 @@ def refresh(repo, project, facts, only=None):
             try:
                 old = load(project, key)
                 fact = p["start"] and facts.get(text(p["start"], "branch"))
+                # a `next` that waited for the lock holds older news than the card
+                if fact and old and str(old.get("updated")) > fact["at"]:
+                    cards[key] = old
+                    continue
+                if fact and fact["stage"].startswith("cannot ") and finished(old, text(p["start"], "branch")):
+                    fact = None
                 card = build(repo, p, fact or None, old, why.get(key), seen)
                 cards[key] = card
                 same = {k: v for k, v in (old or {}).items() if k != "updated"} \
                     == {k: v for k, v in card.items() if k != "updated"}
-                if fact or not same:  # what next has just confirmed is as of now
-                    card = dict(card, updated=card.get("updated") or hand.now())
+                if fact or not same:  # what next has confirmed is as of when it read it
+                    card = dict(card, updated=fact["at"] if fact else card.get("updated") or hand.now())
                     roster.replace(card_path(project, key), json.dumps(card).encode(), 0o600)
             except Damaged as e:
                 damaged.append(str(e))

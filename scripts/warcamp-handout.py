@@ -940,8 +940,8 @@ def handout():
                     repos = one_pass(lock) or []
                 except Exception as e:
                     crash = e
-            for repo in repos:  # outside the hand-out lock: a slow card holds up no start
-                cards(repo)
+        for repo in repos:  # outside both locks: a slow card holds up no start
+            cards(repo)
         # looked at after the release, so a mark left at any earlier moment is seen
         if not os.path.exists(AGAIN):
             if crash:
