@@ -825,9 +825,10 @@ It prints ids and counts only. What it cannot read is `unknown`, and an unknown 
 
 - A captain's chat for a job is one whose calls name the job exactly (id, branch, worktree, run id, sailor's thread, pull request, card
   or plan file). A sailor's or helper's chat is not one, nor is a chat whose first folder is a worktree and not a repo's
-  main folder, or is gone. A call that names no job and runs `shipyard`
+  main folder, or is gone. A call that names no job and runs `shipyard` or `warcamp`
   is split among the open jobs that chat steers.
-- Captain chats outside Claude's own logs (Codex, Grok) are not read.
+- Captain chats outside Claude's own logs (Codex, Grok) are not read. Captain work before the hand-out, such as
+  filling in the card, is in no number.
 - A call made inside a job's folder that names no job is that job's. A job that did not merge takes a share only until its
   drop or its last run's close, else until its last record. A close does not count when its branch was started or pushed
   after it: such a job is still open. Fetch first: reverts are read from the local origin branch.

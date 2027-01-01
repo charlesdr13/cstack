@@ -10,7 +10,7 @@ captain chat      a chat that did not begin in a worktree (or a folder now gone)
                   whose calls name the job exactly: id, branch, worktree, run id, sailor's thread, pull request, card or plan file.
 captain step      one tool call of such a chat between the job's first start and its merge. A call that names jobs is
                   shared among them; one made inside a job's folder that names no job is that job's; one that names none
-                  and runs `shipyard`, among the open jobs its chat steers. A job that did not merge is open until its
+                  and runs `shipyard` (or `warcamp`), among the open jobs its chat steers. A job that did not merge is open until its
                   drop or its last run's close, else only to its last record; a close followed by a start
                   or push of its branch does not count. Unknown when a log line of its time is
                   unreadable or no chat log reaches back to its start.
@@ -166,7 +166,7 @@ def words_of(given):
     return "\n".join(v if isinstance(v, str) else json.dumps(v, ensure_ascii=False) for v in given.values())
 
 
-def chats(folder, job_dirs, mains):
+def chats(folder, mains):
     """({model message id: message}, [chat], [calls of a skipped chat], the oldest time in any chat): the chats are
     those that are not a sailor's or a helper's; skipped are those begun in a worktree or a folder now gone."""
     messages, found, tools = {}, [], {}  # a resumed chat holds its earlier lines again
@@ -185,9 +185,8 @@ def chats(folder, job_dirs, mains):
             oldest = min([oldest, *(at for at, _ in rows if at is not None)])
             cwds = [r["cwd"] for _, r in rows if isinstance(r.get("cwd"), str)]
             first = os.path.realpath(cwds[0]) if cwds else None
-            # where a chat began says whose it is; a captain may step into a job's folder later
-            if first and (any(p.endswith(".soldier") for p in first.split(os.sep))
-                          or any(under(first, d) for d in job_dirs)):
+            # where a chat began says whose it is; only a soldier's own folder says a sailor's
+            if first and any(p.endswith(".soldier") for p in first.split(os.sep)):
                 continue
             if first and in_worktree(first, mains):
                 skipped.append([{"at": at, "cwd": first, "all": words_of(given)}
@@ -256,7 +255,7 @@ def share(messages, talk, jobs):
         for tool in call["tools"]:
             mine = tool["mine"]
             # a call that names a job which is not open is not shared out to others
-            if not mine and re.search(r"\bshipyard\b", tool["command"]) and not any(names(tool, j) for j in jobs):
+            if not mine and re.search(r"(?<![\w.-])(?:shipyard|warcamp)(?![\w/-])", tool["command"]) and not any(names(tool, j) for j in jobs):
                 mine = [j for j in jobs if open_at(j, tool["at"]) and j["chats"] & tool["chats"]]
             nobody += not mine and any(j["counted"] and j["chats"] & tool["chats"] for j in jobs)
             for j in mine:
@@ -309,6 +308,8 @@ def events(job, line, later):
 
     ends = {(r.get("lane"), str(r.get("run"))): (at, r.get("rc")) for at, r in job["dispatches"] if r.get("event") == "end"}
     turns, unsure, found = [], [], []  # turns: the sailor's own time; unsure: time a commit may not be the captain's
+    # a second hand-out writes the start line again, so a later turn is then no proof of a send
+    again = sum(r.get("event") == "start" for _, r in job["queue"]) > 1
     for at, r in job["dispatches"]:
         event, lane, act = r.get("event"), r.get("lane"), None
         if event == "start" and lane in ("review", "implement"):
@@ -317,7 +318,7 @@ def events(job, line, later):
                 act = "?" if end and end[1] != 0 else "review"
             elif r.get("soldier") and own:
                 # a first turn starts by the hand-out; a later one because the captain sent something
-                act = "send" if turns else None
+                act = ("?" if again else "send") if turns else None
                 turns.append((at, end[0] if end else None))
             else:  # a helper's run, or a turn that may be this job's: its commits are not surely the captain's
                 act = "?"
@@ -714,7 +715,7 @@ def main():
         for j in counted:
             j["counted"] = True
         started = [j for j in jobs if j["start"] is not None]
-        messages, talk, left, oldest = chats(args.chats, set().union(*(j["dirs"] for j in jobs)) - mains, mains)
+        messages, talk, left, oldest = chats(args.chats, mains)
         nobody = share(messages, talk, started)
         named = [j for j in counted if j["start"] is not None
                  and any(open_at(j, t["at"]) and names(t, j) for calls in left for t in calls)]

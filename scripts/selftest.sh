@@ -13129,7 +13129,7 @@ for number, (g, i) in enumerate(jobs, 1):
 git("update-ref", "refs/remotes/origin/main", "HEAD")
 call(70, "shipyard next", 200)  # o0 and o1 are both open: half each
 call(8000, "shipyard next", 200)  # no job is open: nobody's
-for number, cwd in enumerate((root + "/trees/deckhand-o0", root + "/copies/x.soldier")):  # sailors' own chats
+for number, cwd in enumerate((root + "/trees/o0.soldier", root + "/copies/x.soldier")):  # sailors' own chats
     call(15, "echo s/deckhand-o0-o0", 9999, cwd=cwd)
     open(logs + "/sailor%d.jsonl" % number, "w").write(json.dumps(chat.pop()) + "\n")
 call(15, "echo deckhand-o0 src/o0.py; shipyard next", 9999)  # a sailor's name and a file are not the job
@@ -13467,6 +13467,35 @@ grep -qE '^without +proj/o3 +steps=unknown .* tokens=unknown ' <<<"$ct_out"; ct_
 ct_new cleared; sed -i '/T\|/{/"type": "user"/d}' "$CTW/chats/p/captain.jsonl"; rm "$CTW/chats/p/"sailor* "$CTW/chats/p/bystander.jsonl"; ct_run
 grep -qE '^without +proj/o0 +steps=unknown .* tokens=unknown ' <<<"$ct_out"; ct_t "a job older than every chat log has unknown steps" $?
 
+# only a .soldier folder says a chat is a sailor's: one begun in a job's folder is skipped, and said
+ct_new byhand; ct_chat 2027-01-10T06:15:00Z "$CTW/trees/deckhand-n3" "shipyard push s/deckhand-n3-n3" 90000
+tail -n 1 "$CTW/chats/p/captain.jsonl" > "$CTW/chats/p/byhand.jsonl"; sed -i '$d' "$CTW/chats/p/captain.jsonl"; ct_run
+grep -qE '^with +proj/n3 +steps=unknown .* tokens=unknown ' <<<"$ct_out"; ct_t "a chat begun in a job's folder that names it leaves its steps and tokens unknown" $?
+ct_has "and it is counted as skipped" "that named a counted job: 1 (proj/n3)"
+ct_last "and nothing is kept over it" drop
+
+# the shared command under its older name, and not the folder of that name
+ct_new oldname; ct_chat 2027-01-10T06:15:00Z "$CTM" "warcamp next" 10; ct_chat 2027-01-10T06:16:00Z "$CTM" "cat ~/.warcamp/proj/notes" 10; ct_run
+ct_proj n3 "steps=4 " "a call that names no job and runs warcamp is shared like shipyard's"
+
+# a second hand-out writes the start line again: a later turn is then no proof of a send
+ct_out="$(python3 -I -B - "$REPO_ROOT/scripts/card-trial.py" 2>&1 <<'CTPY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("t", sys.argv[1]); t = importlib.util.module_from_spec(spec); spec.loader.exec_module(t)
+q = lambda n: "2027-01-01T00:%02d:00Z" % n
+e = lambda m, **k: (t.when(q(m)), k)
+b = dict(branch="b", dir="/w", head="a" * 40)
+def said(*starts):
+    return t.compare(dict(main=".", ref="refs/heads/main", merges=[], queue=[e(m, event="start", branch="b") for m in starts],
+        entries=[e(10, kind="step", act="send", judged=True, time=q(10), **b), e(30, kind="captain", time=q(30), **b)],
+        dispatches=[e(0, event="start", lane="implement", run="1", soldier="x", branch="b"), e(5, event="end", lane="implement", run="1", rc=0),
+                    e(20, event="start", lane="implement", run="2", soldier="x", branch="b")]))
+assert said(0)["same"] == 1, said(0)
+assert said(0, 20) == {"same": 0, "different": 0, "no record": 1}, said(0, 20)
+print("ok")
+CTPY
+)"; [ "$ct_out" = ok ]; ct_t "a turn after a second start line is never a send" $?
+
 # skipped chats that named a job are counted, and partial counts say so
 ct_new skipped; jq -nc '{type:"assistant",timestamp:"2027-01-01T00:15:00Z",cwd:"/gone/tree",message:{id:"g",content:[{type:"tool_use",id:"ug",input:{command:"git log s/deckhand-o0-o0"}}]}}' > "$CTW/chats/p/gone.jsonl"; ct_run
 ct_has "a skipped chat that named a job is counted" "skipped chats (begun in a worktree or a folder now gone) that named a counted job: 1"
@@ -13484,7 +13513,7 @@ ct_proj n2 "minutes=90 " "a second pull request from the branch leaves the merge
 ct_proj n2 "faults-after-merge=1 " "and its merge is a fault after merge"
 ct_last "so nothing is kept" drop
 # and the mover is right to say merge before the second one too
-ct_new twice; ct_push 2027-01-10T07:00:00Z 90; ct_merge 2027-01-10T08:00:00Z 90; printf '\nclosed: 2027-01-10T08:05:00Z\n' >> "$CTM/.charles/runs/run-n2/RUN.md"
+ct_new merged-twice; ct_push 2027-01-10T07:00:00Z 90; ct_merge 2027-01-10T08:00:00Z 90; printf '\nclosed: 2027-01-10T08:05:00Z\n' >> "$CTM/.charles/runs/run-n2/RUN.md"
 echo '{"id":"n2","kind":"step","act":"merge","judged":true,"time":"2027-01-10T07:05:00Z","head":"'"$(sl_git -C "$CTM" rev-parse s/deckhand-n2-n2)"'","branch":"s/deckhand-n2-n2","dir":"'"$CTW"'/trees/deckhand-n2","run":"run-n2"}' >> "$CTS/mover.jsonl"; ct_run
 ct_proj n2 "named-right=3/3 " "every merge of the job counts as a merge done"
 ct_new reopened; printf '\n## Previous outcome (superseded by reopen 2027-01-10T06:00:00Z)\n' >> "$CTM/.charles/runs/run-n2/RUN.md"
