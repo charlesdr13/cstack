@@ -33,7 +33,8 @@ clean, maybe, Refused = roster.printable, roster.maybe, roster.Refused
 J5 = os.environ.get("WARCAMP_J5") or os.path.expanduser("~/.local/bin/j5")
 MODEL = "claude-sonnet-5-6"
 ID = re.compile(r"[a-z][a-z0-9-]{0,39}")
-KEYS = {"id", "goal", "files", "prove", "brief", "after", "sailor", "field", "heavy", "aim", "row", "must"}
+TARGET = ("settle_for", "target", "must_not_break", "proof", "floor")  # the target block of a piece that is not small
+KEYS = {"id", "goal", "files", "prove", "brief", "after", "sailor", "field", "heavy", "aim", "row", "must", "order", *TARGET}
 SMALL = re.compile(r"small( *: *\S.*)?", re.I)
 EXAMPLE = 'e.g. "aim": "200 files/s", "must": ["an empty file gives no rows"]'
 HEADER = re.compile(r"^(\(detached \w+\)|\S+)  (\S+)  (.+?)  \(review rounds: [^)]*\)$")
@@ -144,6 +145,20 @@ def one_line(value):
     return isinstance(value, str) and value.strip() and len(value.splitlines()) == 1
 
 
+def bigger(p):
+    aim = p.get("aim")  # pieces queued before aim have none
+    return isinstance(aim, str) and bool(aim.strip()) and not SMALL.fullmatch(aim.strip())
+
+
+def answers(p):
+    """The target block's answers that are there, each one line."""
+    return {k: p[k] for k in TARGET if bigger(p) and one_line(p.get(k)) and p[k].splitlines() == [p[k]]}
+
+
+def missing(p):
+    return [k for k in TARGET if k not in answers(p)] if bigger(p) else []
+
+
 def literal(path):
     if not (one_line(path) and path.isprintable()) or re.search(r"[*?\[\]{}\\]", path) or path.startswith("/"):
         return False
@@ -180,6 +195,9 @@ def check(new, known, sailors):
              and all(one_line(m) and m.splitlines() == [m] for m in must),
              "must lists one line per provable thing%s, %s"
              % ("" if SMALL.fullmatch(aim.strip()) else ", unless aim is small", EXAMPLE))
+        if os.environ.get("WARCAMP_CARDS") in ("1", "on"):
+            need(not missing(p), "missing answers: %s. A piece whose aim is not small gives each in one line"
+                 % ", ".join(missing(p)))
         need(isinstance(p.get("files"), list) and p["files"] and all(map(literal, p["files"])),
              "files must list literal repo paths, or folders ending in /")
         need(isinstance(p.get("prove"), list) and p["prove"]
@@ -240,8 +258,18 @@ def queue(args):
             roster.replace(os.path.join(base, "path"), (main + "\n").encode(), 0o644)
             append(project, *[dict(p, event="piece", captain="agent:j5:a2a:" + thread) for p in new])
             print("QUEUED %s: %s" % (project, ", ".join(p["id"] for p in new)))
+    cards(main)
     wake()
     return 0
+
+
+def cards(repo):
+    """Rewrites the project's cards; a card that cannot be is said, and stops nothing."""
+    try:
+        done = run([sys.executable, "-I", os.path.join(_here, "warcamp-card.py"), "refresh", repo], 30)
+        print(done.stdout if not done.returncode else "cards not written\n", end="", flush=True)
+    except (OSError, subprocess.TimeoutExpired):
+        print("cards not written")
 
 
 def wake():
@@ -738,6 +766,10 @@ def message(p):
         *(["Aim: " + aim, "The goal is what must be done; the aim is how far to push the same line, in the same files, "
            "no new scope. Report the number you reached and what stopped you: an unclear goal, a missing check or a "
            "real limit."] if aim and not SMALL.fullmatch(aim) else []), "",
+        *(["Aim this high, never wider: no extra features, no more spend.",
+           *["%s: %s" % a for a in answers(p).items()],
+           "End your report with the number you reached and, if it is short of the target, which stopped you: "
+           "unclear goal, missing check or real limit.", ""] if answers(p) else []),
         *(["Build against each requirement, and give a proof for each by its number in your report:",
            *["%s %s" % r for r in requirements(p)], ""] if requirements(p) else []),
         "Change only these files (a path ending in / is a folder); nothing else may change:",
@@ -878,6 +910,9 @@ def one_pass(lock):
                        "".join("waiting: %s  %s\n" % w for w in mine).encode("utf-8", "replace"), 0o644)
         for w in mine:
             print("waiting: %s/%s  %s" % ((project,) + w))
+        repo = maybe(os.path.join(roster.HOME, project, "path")).strip()
+        if os.path.isdir(repo):
+            cards(repo)
     roster.promote()
 
 

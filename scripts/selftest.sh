@@ -11637,6 +11637,119 @@ bash "$SY_SH" nope "$SYW" "$SYC" >/dev/null 2>&1; sy_t usage [ "$?" -eq 2 ]
 bash "$SY_SH" out "$SYW" >/dev/null 2>&1; sy_t 'usage args' [ "$?" -eq 2 ]
 sy_done "sync: out still works after gc --prune=now; bad usage exits 2"
 
+# --- [cards: queue shipyard-next] one card per piece, the target block, WARCAMP_CARDS (cd_): made-up names, no network ---------
+cd_card() { ho_w card "$@"; }
+cd_block='{"aim":"200 files/s","must":["a"],"settle_for":"50 files/s","target":"500 files/s, 20 today","must_not_break":"order é \"q\"","proof":"count the files","floor":"one disk read"}'
+cd_five="settle_for, target, must_not_break, proof, floor"
+
+# R5, R6: the switch
+ho_new; ho_add "$(ho_piece one app/one '{"aim":"200 files/s","must":["a"]}')"
+ho_has "cards off: a bigger piece without answers is queued and starts" "QUEUED proj: one" "STARTED proj/one"
+ho_plain="$(cat "$HO/bin/msg")"; [[ "$ho_plain" != *"Aim this high"* ]]; ho_t "cards off: and its message has no target block" $?
+ho_new; ho_before="$(ho_snap)"; ho_bad=""
+for cd_k in ${cd_five//,/}; do
+  for cd_v in null '""' '"a\nb"' 5; do
+    ho_out="$(ho_piece one app/one "$cd_block" | jq -c --arg k "$cd_k" --argjson v "$cd_v" '[. + {($k):$v} | with_entries(select(.value != null))]' | WARCAMP_CARDS=on ho_w queue "$ho_p" --file -)"
+    [ "$ho_out" = "REFUSED: one: missing answers: $cd_k. A piece whose aim is not small gives each in one line" ] || ho_bad="$ho_bad $cd_k=$cd_v:$ho_out"
+  done
+done
+ho_out="$(ho_piece one app/one '{"aim":"200 files/s","must":["a"]}' | jq -c '[.]' | WARCAMP_CARDS=1 ho_w queue "$ho_p" --file -)"; [[ "$ho_out" == "REFUSED: one: missing answers: $cd_five. "* ]] || ho_bad="$ho_bad all:$ho_out"
+ho_out="$ho_bad"; [ -z "$ho_bad" ] && [ "$(ho_snap)" = "$ho_before" ]; ho_t "cards on: each missing or unusable answer is refused by name, and nothing is written" $?
+ho_out="$(jq -sc . <<<"$(ho_piece one app/one)" | WARCAMP_CARDS=on ho_queue "$ho_p" --file -)"; ho_has "cards on: a small piece needs none" "STARTED proj/one"
+! grep -q 'Aim this high' "$HO/bin/msg" && [[ "$(cd_card one "$ho_p")" != *"missing answers"* ]]; ho_t "cards: a small piece has no target block and misses nothing" $?
+ho_new; ho_out="$(jq -sc . <<<"$(ho_piece one app/one "$cd_block")" | WARCAMP_CARDS=on ho_queue "$ho_p" --file -)"; ho_has "cards on: a bigger piece with all five is queued" "STARTED proj/one"
+[[ "$(cat "$HO/bin/msg")" == *$'Aim this high, never wider: no extra features, no more spend.\nsettle_for: 50 files/s\ntarget: 500 files/s, 20 today\nmust_not_break: order é "q"\nproof: count the files\nfloor: one disk read\nEnd your report with the number you reached and, if it is short of the target, which stopped you: unclear goal, missing check or real limit.\n'* ]]
+ho_t "cards: the sailor's message shows the five answers and asks for the number and the reason" $?
+
+# R8, R5: a list from before cards, and the one line of next
+ho_new; echo "$ho_p" > "$ho_wh/proj/path"
+jq -nc '{event:"piece",at:"t",id:("one","two"),goal:"do it",aim:(if input_line_number == 0 then "9 files" else "9 files" end),files:["app/one"],prove:["true"],sailor:"ann",captain:"agent:j5:a2a:cap-1"}' > "$ho_q"
+for cd_v in "" on; do
+  ho_out="$(WARCAMP_CARDS=$cd_v ho_w next "$ho_p")"; [ "$(grep -c '^targets missing: ' <<<"$ho_out")" = 1 ] && grep -qxF "targets missing: one ($cd_five); two ($cd_five)" <<<"$ho_out" && [[ "$ho_out" != *REFUSED* ]]
+  ho_t "cards ${cd_v:-off}: next names an old list's missing answers in one line" $?
+  ho_out="$(WARCAMP_CARDS=$cd_v ho_w handout)"; [[ "$ho_out" == *"one"* && "$ho_out" != *REFUSED* ]]; ho_t "cards ${cd_v:-off}: and its pieces keep moving" $?
+  ho_wait
+done
+ho_out="$(cd_card two "$ho_p")"; ho_has "cards: a piece waiting for another has a card that says so" "stage: queued, waiting: shares app/one with one" "next: nothing to run: the hand-out starts it when it can (shipyard handout)"
+
+# R1, R2, R7: what a fresh card holds
+ho_new; ho_add "$(ho_piece one app/one | jq -c '. + {order:"make it\nfast \u001b[31m"}')"
+ho_out="$(cd_card one "$ho_p")"; ho_has "card: goal, order, files, proof commands, sailor and next step" "piece proj/one  (as of 2" "goal: do one" "ordered with: make it fast  [31m" "files: app/one" $'proof commands:\n  - true' "sailor: ann" "stage: started, no result yet" "next: wait for ann: call t3_thread_wait on its thread" "open findings: none"
+[[ "$ho_out" != *$'\e'* ]]; ho_t "card: no escape reaches the terminal" $?
+[ "$(jq -r .id "$ho_wh/proj/.cards/one.json")" = one ]; ho_t "card: queueing writes it to disk" $?
+ho_out="$(ho_w queue "$ho_p" --drop one)"; ho_wait; ho_out="$(cd_card one "$ho_p")"; ho_has "card: a dropped piece says so" "stage: dropped" "holds it: nobody"
+rm -r "$ho_wh/proj/.cards"; ho_out="$(cd_card one "$ho_p")"; ho_has "card: one queued before cards is made when asked for" "stage: dropped"
+ho_out="$(cd_card nope "$ho_p")"; [ $? -eq 1 ] && [[ "$ho_out" == "REFUSED: nope is not on the list"* ]]; ho_t "card: an unknown id is refused" $?
+ho_out="$(cd_card one "$HO")"; [ $? -eq 1 ] && [[ "$ho_out" == "REFUSED: "* ]]; ho_t "card: outside a repository is refused" $?
+sl_git init -q -b main "$HO/other dir/proj"; sl_git -C "$HO/other dir/proj" commit -q --allow-empty -m x; ho_out="$(cd_card one "$HO/other dir/proj")"; [ $? -eq 1 ] && [[ "$ho_out" == "REFUSED: "* ]]; ho_t "card: another repo of the same name gets nothing" $?
+rm -rf "$HO/other dir"
+
+# R3: damaged, half written, two writers
+cd_f="$ho_wh/proj/.cards/one.json"
+for cd_v in '{"id":"one","goal":' '[]' '{"id":"one-more"}' ''; do
+  printf '%s' "$cd_v" > "$cd_f"; ho_out="$(cd_card one "$ho_p")"; cd_rc=$?; ho_n="$(ho_w next "$ho_p")"; ho_w handout >/dev/null; ho_wait
+  [ "$cd_rc" -eq 1 ] && [[ "$ho_out" == "FAILED: cannot read card one: "* && "$ho_n" == *"cannot read card one: "*"left as it is"* ]] && [ "$(cat "$cd_f")" = "$cd_v" ]
+  ho_t "card: a damaged one '$cd_v' is reported and left as it is" $?
+done
+rm "$cd_f"; echo '{"id":"on' > "$ho_wh/proj/.cards/.tmp-left"; ho_out="$(cd_card one "$ho_p")"; ho_has "card: a leftover half-written file does not count" "goal: do one"
+ho_new; ho_add "$(ho_piece one app/one)"; mkdir -p "$HO/f a" "$HO/f b"
+for cd_v in a b; do printf '%s\0' "state $cd_v $(printf '%0100000d' 0)" "step $cd_v" /w s/ann-one h "" "" ann > "$HO/f $cd_v/card.1"; done
+# a reader that keeps looking while the writers run, for at most 60 s
+rm -f "$HO/reader.stop"
+python3 -I - "$ho_wh/proj/.cards/one.json" "$HO/reader" <<'EOF2' &
+import json, os, sys, time
+card, mark, bad = sys.argv[1], sys.argv[2], 0
+end = time.time() + 60
+while not os.path.exists(mark + ".stop") and time.time() < end:
+    try:
+        bad += json.load(open(card))["id"] != "one"
+    except FileNotFoundError:
+        pass
+    except (ValueError, KeyError):
+        bad += 1
+open(mark, "w").write(str(bad))
+EOF2
+cd_r=$!
+for i in $(seq 8); do
+  cd_w=""; for cd_v in a b; do WARCAMP_HOME="$ho_wh" python3 -I "${WCS%/*}/warcamp-card.py" refresh "$ho_p" --facts "$HO/f $cd_v" & cd_w="$cd_w $!"; done
+  wait $cd_w
+done
+: > "$HO/reader.stop"; wait "$cd_r"; cd_bad="$(cat "$HO/reader")"; [ "$cd_bad" != 0 ] || cd_bad=""
+ho_out="$cd_bad $(jq -r '.stage[:7] + "|" + .next' "$ho_wh/proj/.cards/one.json")"; [ -z "$cd_bad" ] && [[ "$ho_out" =~ "state a|step a" || "$ho_out" =~ "state b|step b" ]]; ho_t "card: two writers at once leave one whole card" $?
+
+# the aim: from the card alone, the next step in each state, as `next` works it out
+cd_new() { # wn_new's piece, queued as `parser`
+  wn_new "cd-$1"; echo "$W/proj" > "$W/wh/proj/path"
+  jq -nc '({event:"piece",id:"parser",goal:"read every row",aim:"small",files:["src/"],prove:["true"],sailor:"rex",captain:"cap"},
+    {event:"start",id:"parser",sailor:"rex",branch:"feat",at:"2026-01-01T00:00:00Z"},{event:"seated",id:"parser"})' > "$W/wh/proj/queue.jsonl"
+}
+cd_has() { # cd_has LABEL NEXT-TEXT CARD-TEXT...: the card's next step is next's own, and holds NEXT-TEXT
+  local label="$1" step="$2" t rc=0 said card; shift 2
+  wn_next; said="$(sed -n '/^next: /,$p' <<<"$wc_out" | sed '/^targets missing: /,$d')"
+  card="$(env WARCAMP_HOME="$W/wh" bash "$WCS" card parser "$W/wt" 2>&1)"
+  [[ -n "$said" && "$(sed -n '/^next: /,$p' <<<"$card")" == "$said" && "$said" == *"$step"* ]] || rc=1
+  for t in "$@"; do [[ "$card" == *"$t"* ]] || rc=1; done
+  wc_out="$card"; wc_t "card names the next step: $label" "$rc"
+}
+cd_new working; wn_start "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; cd_has "1 sailor working" "wait for rex" "stage: soldier working" "holds it: rex" "commit: $(wc_head)"
+cd_new dirty; echo x > "$W/wt/new.txt"; cd_has "2 uncommitted work" "git -C $W/wt add -A" "stage: uncommitted work" "holds it: captain (cap)"
+cd_new noreview; wn_drop '/"lane":"review"/d'; cd_has "3 never reviewed, the whole prompt" "charles-base: origin/main" "stage: never reviewed"
+cd_new running; wc_add start review rv2 r1 "{ts:\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"; cd_has "4 review running" "wait for the reviewer" "holds it: the reviewer"
+cd_new open; sed -i 's/1 proven, 0 dropped; open: 0/1 proven, 0 dropped; open: 1/; s/^## Open items/&\n- [x] **DEFERRED** — no cache — resolved: one reader only/' "$W/proj/.charles/runs/r1/RUN.md"
+jq -nc '{kind:"review",run:"rv1",flow_run_id:"r1",findings:[{severity:"Required",title:"empty row é",file:"src/a b.txt",line:3},{severity:"Nit",title:"spacing",file:"x",line:1}]}' > "$W/proj/.charles/records.jsonl"
+cd_has "5 findings open" "send every proven finding to rex" $'open findings:\n  - Required: empty row é (src/a b.txt:3)\ndecided:\n  - review 1: 1 proven, 0 dropped; open: 1\n  - [x] DEFERRED — no cache — resolved: one reader only'
+[[ "$wc_out" != *spacing* ]]; wc_t "card: a nit is not an open finding" $?
+cd_new unrec; wc_add start review rv2 r1; wc_add end review rv2 r1 '{rc:0}'
+jq -nc '{kind:"review",run:("rv1","rv2"),flow_run_id:"r1",findings:[{severity:"Critical",title:"lost row",file:"src/a",line:null}]}' > "$W/proj/.charles/records.jsonl"
+cd_has "6 a review not recorded" "review \"0 proven, 0 dropped; open: 0\"" "Critical: lost row (src/a:None)"
+cd_new unpushed; cd_has "7 reviewed, not pushed" "shipyard push $W/wt" "open findings: none" "stage: reviewed and not pushed"
+cd_new green; wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED SUCCESS)]"; cd_has "8 checks passed" "scripts/ship.sh $W/proj 7" "stage: pull request #7 open, checks passed"
+cd_new merged; wn_pr MERGED "$(wc_head)"; cd_has "9 merged, run open" "run-state.sh close $W/wt" "stage: merged (#7), run still open"
+printf '\n## Outcome\n\ndone\n' >> "$W/proj/.charles/runs/r1/RUN.md"; wn_next; wc_out="$(env WARCAMP_HOME="$W/wh" bash "$WCS" card parser "$W/wt" 2>&1)"
+[[ "$wc_out" == *"stage: done"*"next: nothing: this piece is done" ]]; wc_t "card names the next step: 10 done" $?
+cd_new kept; wn_pr OPEN "$(wc_head)" "[$(wn_check build COMPLETED FAILURE)]"; wn_next; ho_w_out="$(env WARCAMP_HOME="$W/wh" python3 -I "$WN_ROOT/scripts/warcamp-card.py" refresh "$W/wt")"
+wc_out="$(env WARCAMP_HOME="$W/wh" bash "$WCS" card parser "$W/wt" 2>&1)"; [[ "$wc_out" == *"stage: pull request #7 open, checks failed (build)"* ]]; wc_t "card: a pass without next's facts keeps the stage next found" $?
+
 # --- [captain-page] captain's page (pg_, R1-R4): temp WARCAMP_HOME, no network ---------------------------------
 PG="$BOX/pg_"; pg_root="$(cd "$(dirname "$0")/.." && pwd)"; pg_wh="$PG/wh"; pg_p="$PG/proj"; mkdir -p "$pg_wh/proj" "$pg_wh/.hidden" "$pg_p/sub" "$PG/out"
 pg_w() { (cd "${PG_CWD:-$PG/out}" && env WARCAMP_HOME="$pg_wh" bash "$pg_root/scripts/warcamp.sh" "$@" 2>&1); }
