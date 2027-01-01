@@ -122,7 +122,7 @@ charles_save_record() { # charles_save_record DIR < record
     [ "$seen" = 0 ] || exit 0
     line="$(jq -c --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson n "$done_n" '
       {kind, run, flow_run_id, round: (if .flow_run_id == null then null elif .kind == "review" then $n + 1 else $n end),
-       commit, lane, engine, model, rc, ts: $ts, text, findings}' <<<"$rec")" && [ -n "$line" ] || exit 1
+       commit, lane, engine, model, rc, ts: $ts, text, findings} + (if has("reviewer") then {reviewer} else {} end)' <<<"$rec")" && [ -n "$line" ] || exit 1
     charles_append_line "$f" <<<"$line"
   ) 7>>"$root/.charles/records.lock" || { _unsaved "$1" "cannot write $f"; return 1; }
 }

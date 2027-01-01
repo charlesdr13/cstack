@@ -555,6 +555,36 @@ Only you can read the file, and the clone's `.git/info/exclude` keeps it out of
 commits; a record that cannot be saved is said on stderr. Codex, Grok and omp
 reviews are not kept.
 
+A review's record also names its `reviewer`: the ship's inspector, or
+`plain reviewer`. A record without the field has an unknown reviewer. To record
+what became of its findings, add one line per Critical and Required finding to
+the review proof, above the count line: `finding 1: proven` or `finding 2: wrong`
+(the number counts from 1 in the report's json list). The count line is unchanged,
+and a finding with no line is `unknown`.
+
+`python3 scripts/warcamp-roster.py reviews <repo>` (also run by `mission.sh`, so
+at every close) writes `.charles/records.outcomes.json`, the file to count a
+score from: each review, its reviewer, its findings' outcomes, and `missed`, the
+faults it passed. Missed means only:
+
+- a merge that `ship.sh` recorded in the run was reverted: the last review
+  recorded before that merge's first ship record. A merge made any other way is
+  not counted.
+- the run was reopened: the last review before the reopen.
+- a later round proved a Critical or Required finding: the latest earlier round
+  that saw every one of its lines, unchanged. Nobody is blamed when an earlier
+  round cannot be judged (no record, or nothing kept of what it saw), may have
+  reported it (it saw some of the lines and has a finding on that file, on those
+  lines if it saw them all), or saw some of the lines and has a finding on a file
+  it was not shown by that name, or on that file with no readable line. A line is
+  readable as a whole number or `a-b`.
+
+A revert or reopen whose review did not pass or is not on record blames nobody.
+Where it cannot tell, it says so under `problems`, as it does for records that
+cannot be read, which are not scored. A proof line that holds "finding", a number
+and "proven" or "wrong" but is not written as above is listed there too. Run it
+again to see a revert made after the close.
+
 The pasted receipt line in a report is a courtesy: an agent can type it without
 running anything. The dispatch log is written by the wrapper itself and cannot be
 forged from inside a report, so that is what gets checked.

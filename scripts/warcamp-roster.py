@@ -3,10 +3,12 @@
    | recruit <repo dir> <name> --agent-file F [--rank R]
    | page <project> [--file F] | ship <name> <repo dir>...
    | inspector <project> [<name>|off]     (run as `shipyard ...`)
+warcamp-roster.py reviews <repo dir>   (writes <repo>/.charles/records.outcomes.json)
 
 Points are worked out from each project's records on every `show` and never stored.
 """
 import argparse
+import codecs
 import datetime
 import json
 import os
@@ -461,8 +463,8 @@ def show(args):
 
 # ---- rank, recruit -----------------------------------------------------------------------------------
 
-def replace(path, data, mode):
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-")
+def replace(path, data, mode, prefix=".tmp-"):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=prefix)
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
@@ -876,6 +878,315 @@ def mates_cmd(args):
     return 0
 
 
+# ---- reviews -----------------------------------------------------------------------------------------
+
+HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+OUTCOME = re.compile(r"\s*finding (\d+): (proven|wrong)\s*")
+SERIOUS = ("Critical", "Required")
+
+
+def seen_of(diff):
+    """path -> [blob, [[first, last], ...]]: the new-side lines a review's diff showed."""
+    seen, blob, path, old, new = {}, None, None, 0, 0
+    for line in diff.split("\n"):
+        if old > 0 or new > 0:  # a hunk's body: it may look like a header
+            old -= line[:1] in ("-", " ", "")
+            new -= line[:1] in ("+", " ", "")
+            continue
+        found = HUNK.match(line)
+        if found:
+            old, start, new = int(found.group(2) or 1), int(found.group(3)), int(found.group(4) or 1)
+            if path and blob and new:
+                seen.setdefault(path, [blob, []])[1].append([start, start + new - 1])
+        elif line.startswith("diff --git "):
+            blob, path = None, None
+        elif line.startswith("index "):
+            found = re.match(r"index [0-9a-f]+\.\.([0-9a-f]+)", line)
+            blob = found.group(1) if found else None
+        elif line.startswith("+++ "):
+            name = line[4:].rstrip("\t")
+            if len(name) > 1 and name[0] == name[-1] == '"':
+                name = codecs.escape_decode(name[1:-1].encode())[0].decode("utf-8", "replace")
+            # shortcut: the default and mnemonic prefixes only; with diff.noprefix a folder b/ loses its name
+            path = None if name == "/dev/null" else re.sub(r"^[bw2]/", "", name)
+    return seen
+
+
+def seen_cmd(_args):
+    """For the receipt hook: the review box's diff on stdin."""
+    print(json.dumps(seen_of(sys.stdin.buffer.read().decode("utf-8", "replace"))))
+    return 0
+
+
+def kept_seen(value):
+    """The end event's `seen`, or {} when any entry has the wrong shape: that round cannot be judged."""
+    good = isinstance(value, dict) and all(
+        isinstance(v, list) and len(v) == 2 and isinstance(v[0], str) and re.fullmatch(r"[0-9a-f]{4,64}", v[0])
+        and isinstance(v[1], list)
+        and all(isinstance(x, list) and len(x) == 2 and all(type(n) is int for n in x) for x in v[1])
+        for v in value.values())
+    return value if good else {}
+
+
+def log_of(repo, name, problems):
+    """The records of a .charles log; a line that cannot be read is said."""
+    records = []
+    try:
+        lines = read(os.path.join(repo, ".charles", name)).split("\n")
+    except FileNotFoundError:
+        return []
+    for number, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            r = json.loads(line)
+        except (ValueError, RecursionError):
+            r = None
+        if isinstance(r, dict):
+            records.append(r)
+        else:
+            problems.append("%s line %d cannot be read" % (name, number))
+    return records
+
+
+def review_phases(md):
+    """(the recorded review phases of RUN.md, {merge commit ship.sh recorded: how many of them came before it})."""
+    phases, ships, current, fence, shipping = [], {}, None, False, False
+    for line in md.split("\n"):
+        if fence:
+            if line.startswith("  ```"):
+                fence = False
+            elif current:
+                current["proof"].append(line)
+            elif shipping and line.startswith("merge commit: "):
+                ships.setdefault(line[len("merge commit: "):].strip(), len(phases))
+        elif line.startswith("  ```"):
+            fence = True
+        elif line == "## Open items":
+            break
+        elif line.startswith("- ["):
+            current, shipping = None, re.match(r"- \[\d\d:\d\dZ\] ship", line) is not None
+            if re.match(r"- \[\d\d:\d\dZ\] review", line):
+                current = {"proof": [], "of": None}
+                phases.append(current)
+        elif current and line.startswith("  review-of: "):
+            current["of"] = line[len("  review-of: "):].strip()
+    for p in phases:
+        p["passed"] = (bool(p["proof"]) and not any("CANNOT TELL" in x for x in p["proof"])
+                       and re.search(r"(?:^|; )open: 0\s*$", p["proof"][-1]) is not None)
+    return phases, ships
+
+
+def place_of(finding, seen, roots):
+    """(path as the diffs name it, first line, last line); the lines None when the finding names none."""
+    name = text(finding, "file")
+    suffix = re.search(r":(\d+)(?:-(\d+))?(?::\d+)*$", name)
+    if name not in seen and suffix:
+        name = name[:suffix.start()]
+    for root in roots:
+        if root and name.startswith(root + "/"):
+            name = name[len(root) + 1:]
+            break
+    if name not in seen:
+        name = re.sub(r"^(\./|b/)", "", name)
+    line = finding.get("line")
+    span = re.fullmatch(r"([1-9]\d{0,8})(?:-([1-9]\d{0,8}))?", str(line))  # the whole text, or it is not a line
+    spans = [(int(m.group(1)), int(m.group(2) or m.group(1))) for m in (span, suffix) if m]
+    if line is not None and not span or not spans or any(first > last for first, last in spans):
+        return name, None, None
+    return name, min(first for first, _ in spans), max(last for _, last in spans)
+
+
+def seen_of_lines(repo, old, ranges, new, first, last):
+    """The numbers in blob `old`, among those `ranges` showed, of the unchanged lines first..last of blob `new`;
+    None: cannot tell."""
+    diff = git(repo, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U0", new, old, "--")
+    if diff is None or "\nBinary files " in diff:
+        return None
+    hunks = [(int(h.group(2) or 1), int(h.group(3)), int(h.group(4) or 1))
+             for h in filter(None, map(HUNK.match, diff.split("\n")))]
+    found = set()
+    for line in (n for a, b in ranges for n in range(a, b + 1)):  # bounded by what was shown, not by what is reported
+        now = line + sum(removed - added for removed, start, added in hunks if line >= start + max(added, 1))
+        if first <= now <= last and not any(added and start <= line < start + added for _, start, added in hunks):
+            found.add(line)
+    return sorted(found)
+
+
+def later_misses(repo, rounds, problems):
+    """R3c: a proven finding of a later round is a miss of the latest earlier round that saw every line of it unchanged,
+    and of nobody when any earlier round may have reported it or cannot be judged."""
+    missed = {}
+    for at, later in enumerate(rounds):
+        for f in later["findings"]:
+            if f["outcome"] != "proven" or f["severity"] not in SERIOUS or not at:
+                continue
+            what = "%s finding %d" % (later["review"], f["n"])
+            name, first, last = place_of(f, later["seen"], later["roots"])
+            blob = later["seen"].get(name, [None])[0]
+            if first is None or not blob:
+                problems.append("%s: no line in a known file, so nobody is blamed" % what)
+                continue
+            passed = None
+            for early in rounds[:at]:
+                old, ranges = early["seen"].get(name, (None, []))
+                lines = [] if old is None else seen_of_lines(repo, old, ranges, blob, first, last)
+                if early["unread"] or not early["seen"] or lines is None:
+                    doubt = "%s cannot be judged" % early["review"]
+                elif not lines:
+                    continue  # saw none of it: neither to blame nor to clear anyone
+                else:
+                    whole = len(lines) == last - first + 1
+                    said = [place_of(g, early["seen"], early["roots"]) for g in early["findings"]]
+                    unplaced = any(other not in early["seen"] or other == name and start is None for other, start, _ in said)
+                    mine = [(start, end) for other, start, end in said if other == name]
+                    if whole and any(start is not None and any(start <= n <= end for n in lines) for start, end in mine):
+                        passed = None  # reported
+                        break
+                    if not unplaced and (whole or not mine):
+                        passed = (early["review"], lines[0]) if whole else passed
+                        continue
+                    doubt = "cannot tell whether %s reported it" % early["review"]
+                problems.append("%s: %s, so nobody is blamed" % (what, doubt))
+                passed = None
+                break
+            if passed:  # two later rounds proving one line are one fault
+                missed.setdefault((passed[0], name, passed[1]),
+                                  {"cause": "later round", "by": later["review"], "finding": f["n"]})
+    return [(key[0], miss) for key, miss in missed.items()]
+
+
+def score(repo):
+    """Every finished review of the run root `repo`, its findings' outcomes and the faults it passed."""
+    problems, reviews, ends = [], {}, {}
+    for r in log_of(repo, "dispatches.jsonl", problems):
+        if text(r, "event") == "end" and text(r, "lane") == "review" and r.get("rc") == 0:
+            ends.setdefault(text(r, "run"), r)
+    for r in log_of(repo, "records.jsonl", problems):
+        run = text(r, "run")
+        if text(r, "kind") != "review" or r.get("rc") != 0:
+            continue
+        findings, end = r.get("findings"), ends.get(run, {})
+        unread = not (isinstance(findings, list) and all(isinstance(f, dict) for f in findings))
+        if not run or unread:
+            problems.append("review %s: its findings cannot be read, so it is not scored" % (run or "with no run id"))
+        reviews[run] = {
+            "review": run, "flow_run_id": text(r, "flow_run_id") or None, "round": r.get("round"),
+            "reviewer": text(r, "reviewer") or None,
+            "ts": text(r, "ts"), "unread": unread,
+            "seen": kept_seen(end.get("seen")), "missed": [], "roots": [text(end, "dir"), repo],
+            "findings": [] if unread else [
+                {"n": n, "severity": f.get("severity"), "title": f.get("title"), "file": f.get("file"),
+                 "line": f.get("line"), "outcome": "unknown"} for n, f in enumerate(findings, 1)]}
+
+    flows = {}
+    for review in reviews.values():
+        if review["flow_run_id"]:
+            flows.setdefault(review["flow_run_id"], []).append(review)
+    # a review that ended with no record (another engine's, or a lost one) is a round nobody can judge
+    for run, end in ends.items():
+        if run not in reviews:
+            if "seen" in end:  # only reviews of this version on have it: older ones never had a record to lose
+                problems.append("review %s: no record of it was kept, so it is not scored" % run)
+            flows.get(text(end, "flow_run_id"), []).append(
+                {"review": run, "round": None, "ts": text(end, "ts"), "unread": True, "seen": {}, "findings": [],
+                 "missed": [], "roots": []})
+    landed, reverted = merges(repo)
+    for flow, rounds in sorted(flows.items()):
+        rounds.sort(key=lambda v: (v["ts"], v["round"] if type(v["round"]) is int else 0))
+        folder = os.path.join(repo, ".charles", "runs", flow)
+        try:
+            if flow in (".", "..") or "/" in flow or "\0" in flow:
+                raise OSError
+            md = read(os.path.join(folder, "RUN.md"))
+        except OSError:
+            problems.append("run %s: its RUN.md cannot be read" % flow)
+            continue
+        phases, ships = review_phases(md)
+        by = {v["review"]: v for v in rounds}
+        said = {}
+        for p in phases:
+            for line in p["proof"][:-1]:  # the last is the count line
+                words = set(re.findall(r"[a-z]+", line.lower()))
+                if not (words & {"finding", "findings"} and words & {"proven", "wrong"} and re.search(r"\d", line)):
+                    continue
+                found, review = OUTCOME.fullmatch(line), by.get(p["of"])
+                if not found or not review or not 0 < int(found.group(1)) <= len(review["findings"]):
+                    problems.append("run %s: outcome line %r names no finding or cannot be read" % (flow, line.strip()))
+                    continue
+                said.setdefault((p["of"], int(found.group(1))), set()).add(found.group(2))
+        for (run, n), outcomes in said.items():
+            if len(outcomes) == 1:
+                by[run]["findings"][n - 1]["outcome"] = outcomes.pop()
+            else:
+                problems.append("review %s finding %d: recorded both proven and wrong" % (run, n))
+
+        def known(p):
+            v = by.get(p["of"])
+            return v if v and not v["unread"] else None
+
+        def time_of(p):  # its record's time, else the local time its id starts with
+            if p["of"] in by:
+                return by[p["of"]]["ts"]
+            try:
+                started = time.mktime(time.strptime((p["of"] or "")[:15], "%Y%m%d-%H%M%S"))
+            except (ValueError, OverflowError):
+                return ""
+            return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started))
+
+        def until(stamp):  # the phases before the first review known to be later
+            return phases[:next((i for i, p in enumerate(phases) if time_of(p) > stamp), len(phases))]
+
+        def blame(before, miss, what):  # only the last review before the event, never an older one in its place
+            last = before[-1] if before else None
+            if last and last["passed"] and known(last):
+                known(last)["missed"].append(miss)
+            else:
+                problems.append("run %s: %s, but the last review before it did not pass or is not on record, "
+                                "so nobody is blamed" % (flow, what))
+
+        # R3b: a reopened run, unless what was reopened had been abandoned
+        abandoned = set(re.findall(r"^## Previous abandoned marker \(superseded by reopen (\S+)\)$", md, re.M))
+        reopens = sorted(set(re.findall(r"^## Previous outcome \(superseded by reopen (\S+)\)$", md, re.M)) - abandoned)
+        for stamp in reopens:
+            blame(until(stamp), {"cause": "reopened", "at": stamp}, "reopened at %s" % stamp)
+        # R3a: a merge ship.sh recorded here was reverted
+        if ships and not (landed or reverted):
+            problems.append("run %s: no history of origin here, so a revert cannot be seen" % flow)
+        for sha, count in ships.items():
+            for commit in [c for c in reverted if len(sha) >= 7 and c.startswith(sha)]:
+                blame(phases[:count], {"cause": "reverted", "commit": commit}, "merge %s was reverted" % commit[:12])
+        for run, miss in later_misses(repo, rounds, problems):
+            by[run]["missed"].append(miss)
+
+    keys = ("review", "flow_run_id", "round", "reviewer", "findings", "missed")
+    return {"reviews": [{k: v[k] for k in keys} for v in reviews.values() if not v["unread"] and v["review"]],
+            "problems": list(dict.fromkeys(problems))}
+
+
+def reviews_cmd(args):
+    try:
+        trees = git(args.repo, "worktree", "list", "--porcelain")
+        repo = trees.split("\n", 1)[0].removeprefix("worktree ") if trees else args.repo
+        if not os.path.isfile(os.path.join(repo, ".charles", "records.jsonl")):
+            print("no review records in %s" % printable(repo, 4000))
+            return 0
+        out = score(repo)
+        name = os.path.join(".charles", "records.outcomes.json")
+        # titles are private: the record writer's ignore rule must cover this file too
+        if trees and git(repo, "check-ignore", "-q", name) is None:
+            print("FAILED: git does not ignore %s, so it is not written" % name, file=sys.stderr)
+            return 1
+        replace(os.path.join(repo, name), (json.dumps(out, indent=1) + "\n").encode(), 0o600, "records.")
+    except OSError as e:
+        print("FAILED: %s: %s" % (e.strerror, e.filename), file=sys.stderr)
+        return 1
+    for problem in out["problems"]:
+        print(printable("problem: " + problem, 500), file=sys.stderr)
+    print(printable("%d reviews scored in %s" % (len(out["reviews"]), os.path.join(repo, name)), 4000))
+    return 0
+
+
 def main():
     sys.stdout.reconfigure(errors="replace")
     top = argparse.ArgumentParser(prog="shipyard")
@@ -896,6 +1207,10 @@ def main():
     sub.add_parser("here").set_defaults(run=here)
     sub.add_parser("mates").set_defaults(run=mates_cmd)
     sub.add_parser("inspect").set_defaults(run=inspect)
+    sub.add_parser("seen").set_defaults(run=seen_cmd)
+    p = sub.add_parser("reviews")
+    p.add_argument("repo")
+    p.set_defaults(run=reviews_cmd)
     p = sub.add_parser("inspector")
     p.add_argument("project")
     p.add_argument("name", nargs="?")
