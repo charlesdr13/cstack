@@ -814,6 +814,38 @@ a dispute between sailor and reviewer, is always the captain's. What it cannot j
 apart. The merge is always the captain's: the script never writes `--commander` or `--approved`.
 The log only collects for now. A step keeps `next`'s line in `command`; what to run instead of it is in `filled`.
 
+The cards are a trial: no proven saving over 10 real jobs and they go.
+`python3 scripts/card-trial.py --since <time the cards came, UTC> [repo ...]` counts the 10 merged jobs first started
+before that time against the 10 after, reading only `queue.jsonl`, `mover.jsonl`, the cards, `.charles`, git and the
+chat logs (`--chats`, default `~/.claude/projects`). Per job it gives captain steps (tool calls), clerk steps the mover
+named right, tokens reread, minutes from start to merge, review rounds, faults found in review and after merge, the
+target and the number reached, and how many answers the card lacks; then both groups' middle value with the number of
+jobs behind it, every job it did not count with the reason, and `keep`, `drop` or `not enough jobs yet` with the rule.
+It prints ids and counts only. What it cannot read is `unknown`, and an unknown number the rule uses never keeps.
+
+- A captain's chat for a job is one whose calls name the job exactly (id, branch, worktree, run id, sailor's thread, pull request, card
+  or plan file). A sailor's or helper's chat is not one, nor is a chat whose first folder is a worktree and not a repo's
+  main folder, or is gone. A call that names no job and runs `shipyard` or `warcamp`
+  is split among the open jobs that chat steers.
+- Captain chats outside Claude's own logs (Codex, Grok) are not read. Captain work before the hand-out, such as
+  filling in the card, is in no number.
+- A call made inside a job's folder that names no job is that job's. A job that did not merge takes a share only until its
+  drop or its last run's close, else until its last record. A close does not count when its branch was started or pushed
+  after it: such a job is still open. Fetch first: reverts are read from the local origin branch.
+- A number is unknown when an unreadable line or a cleared log could make it smaller: steps and tokens need a chat log
+  reaching back to the job's start; rounds need every finished review recorded in the run.
+- Tokens are `cache_read_input_tokens`: each model message counted once, split like its tool calls, and a message of
+  words only goes where the message before it went.
+- Named right compares each step line of the mover's log with git, the run and the logs, never with chat text: same,
+  different or no record. Commit, send, review, push, merge and close can be judged; any doubt is no record.
+- Only a job that ended without a merge and whose card lacked an answer failed for missing information.
+- The target is the one number in the card's `target` answer, the number reached the one on the last sailor report's "number reached"
+  line, right after that label; none, several or one with a size suffix is unknown.
+- A job's merge is the first merge of any pull request of its branch. A fault after merge is one the logs show: a
+  revert, a reopen, a later review finding, another merge from the branch.
+- A skipped chat (begun in a worktree or a folder now gone) that named a job with a card leaves its steps and tokens
+  unknown. While a job with a card that started before the tenth is still open, it is too early to say.
+
 A recruit is a lasting soldier with a person's name (folder `abel-tasman`, account `soldier-abel-tasman`;
 `deckhand-<n>` when the names run out). When it returns, the piece's files are added to its `## Yours` (at
 most 40 paths); its `Field:` and `Name:` stay, and the commands that prove a piece come with the piece.
