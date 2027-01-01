@@ -746,8 +746,12 @@ refuses a longer one and a line shaped like a secret, and keeps every version in
 prints it when run in the project's folder or one of its git worktrees.
 
 `queue` takes a JSON list of pieces (`id`, `goal`, `aim`, `files`, `prove`, `sailor` or `field`, and optional
-`brief`, `after`, `heavy`, and `row`: the job's work-log row, which `show --json` gives back), all or none, from a C13 thread, which becomes their captain. `aim` is `small`,
-`small: <why>` or one line with a number; the sailor's message shows one that is not small. `handout` starts
+`must`, `brief`, `after`, `heavy`, and `row`: the job's work-log row, which `show --json` gives back), all or none, from a C13 thread, which becomes their captain. `aim` is `small`,
+`small: <why>` or one line with a number; the sailor's message shows one that is not small. `must` is a list
+of lines, each one thing a test or command can prove, what may not break included; a piece that is not small is
+refused without it. The sailor sees them as R1..Rn and reports a proof for each. `scripts/warcamp-plan.sh <worktree>`
+writes `docs/specs/<date>-<id>.md` there from the queued piece (goal, aim, the same R lines, Sign-off) and keeps a
+plan that exists, refusing one that lacks a queued line; `next` prints that command before the first review. `handout` starts
 each piece the moment it can run, with the ship's past mistakes in its first message, and prints what it
 started and why the rest waits. A piece that names a
 soldier goes to it or, when that one is busy, to a numbered twin. A piece that names none goes to the

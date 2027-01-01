@@ -79,7 +79,11 @@ review_next() { # review_next STATE: the run first if there is none, then the re
   [ -z "$RUN" ] || [ "$CLOSED" = 1 ] || spec="$(sed -n 's/^- spec: //p' "$ROOT/.charles/runs/$RUN/RUN.md" | head -n 1)"
   case "$spec" in ""|/*) ;; *) spec="$W/$spec" ;; esac
   if [ -z "$RUN" ] || [ "$CLOSED" = 1 ]; then
-    first="bash $(printf %q "$SCRIPT_DIR")/run-state.sh init $(printf %q "$W") fast-flow \"<goal>\" --spec <plan>, commit everything, then "
+    # a piece queued with must has its plan written by script; any other, by hand
+    if first="$(timeout 10 python3 -I "$SCRIPT_DIR/warcamp-handout.py" plan --command "$W" 2>/dev/null)"; then
+      spec="${first%%$'\n'*}"; first="${first#*$'\n'}, commit everything, then "
+    else first="bash $(printf %q "$SCRIPT_DIR")/run-state.sh init $(printf %q "$W") fast-flow \"<goal>\" --spec <plan>, commit everything, then "
+    fi
   else first="for run $RUN, "
   fi
   say "$1" "${first}Agent tool, subagent_type cstack:claude-reviewer, and in the same step have cstack:claude-checker (Agent tool) run the piece's proof commands, unless it is a small fix. The reviewer's prompt starts:
