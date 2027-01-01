@@ -33,7 +33,8 @@ clean, maybe, Refused = roster.printable, roster.maybe, roster.Refused
 J5 = os.environ.get("WARCAMP_J5") or os.path.expanduser("~/.local/bin/j5")
 MODEL = "claude-sonnet-5-6"
 ID = re.compile(r"[a-z][a-z0-9-]{0,39}")
-KEYS = {"id", "goal", "files", "prove", "brief", "after", "sailor", "field", "heavy", "aim", "row", "must"}
+TARGET = ("settle_for", "target", "must_not_break", "proof", "floor")  # the target block of a piece that is not small
+KEYS = {"id", "goal", "files", "prove", "brief", "after", "sailor", "field", "heavy", "aim", "row", "must", "order", *TARGET}
 SMALL = re.compile(r"small( *: *\S.*)?", re.I)
 EXAMPLE = 'e.g. "aim": "200 files/s", "must": ["an empty file gives no rows"]'
 HEADER = re.compile(r"^(\(detached \w+\)|\S+)  (\S+)  (.+?)  \(review rounds: [^)]*\)$")
@@ -144,6 +145,20 @@ def one_line(value):
     return isinstance(value, str) and value.strip() and len(value.splitlines()) == 1
 
 
+def bigger(p):
+    aim = p.get("aim")  # pieces queued before aim have none
+    return isinstance(aim, str) and bool(aim.strip()) and not SMALL.fullmatch(aim.strip())
+
+
+def answers(p):
+    """The target block's answers that are there, each one line."""
+    return {k: p[k] for k in TARGET if bigger(p) and one_line(p.get(k)) and p[k].splitlines() == [p[k]]}
+
+
+def missing(p):
+    return [k for k in TARGET if k not in answers(p)] if bigger(p) else []
+
+
 def literal(path):
     if not (one_line(path) and path.isprintable()) or re.search(r"[*?\[\]{}\\]", path) or path.startswith("/"):
         return False
@@ -180,6 +195,9 @@ def check(new, known, sailors):
              and all(one_line(m) and m.splitlines() == [m] for m in must),
              "must lists one line per provable thing%s, %s"
              % ("" if SMALL.fullmatch(aim.strip()) else ", unless aim is small", EXAMPLE))
+        if os.environ.get("WARCAMP_CARDS") in ("1", "on"):
+            need(not missing(p), "missing answers: %s. A piece whose aim is not small gives each in one line"
+                 % ", ".join(missing(p)))
         need(isinstance(p.get("files"), list) and p["files"] and all(map(literal, p["files"])),
              "files must list literal repo paths, or folders ending in /")
         need(isinstance(p.get("prove"), list) and p["prove"]
@@ -192,6 +210,7 @@ def check(new, known, sailors):
         # a line break at the end passes one_line; the id must come back character for character
         need("row" not in p or one_line(p["row"]) and p["row"].splitlines() == [p["row"]], "row must be one line")
         need(isinstance(p.get("brief", ""), str), "brief must be text")
+        need(isinstance(p.get("order", ""), str), "order must be text")
         need(isinstance(p.get("heavy", False), bool), "heavy must be true or false")
         need(isinstance(p.get("after", []), list) and all(isinstance(a, str) for a in p.get("after", [])),
              "after must list ids")
@@ -240,8 +259,21 @@ def queue(args):
             roster.replace(os.path.join(base, "path"), (main + "\n").encode(), 0o644)
             append(project, *[dict(p, event="piece", captain="agent:j5:a2a:" + thread) for p in new])
             print("QUEUED %s: %s" % (project, ", ".join(p["id"] for p in new)))
-    wake()
+    wake()  # first: a kill while the cards are written must not leave a piece without a start
+    cards(main)
     return 0
+
+
+def cards(repo):
+    """Rewrites the project's cards; a card that cannot be is said, and stops nothing."""
+    try:
+        done = run([sys.executable, "-I", os.path.join(_here, "warcamp-card.py"), "refresh", repo], 30)
+        print(done.stdout, end="", flush=True)
+        print(done.stderr, end="", file=sys.stderr)
+        if done.returncode:
+            print("cards not written", file=sys.stderr)
+    except (OSError, subprocess.TimeoutExpired):
+        print("cards not written", file=sys.stderr)
 
 
 def wake():
@@ -736,8 +768,12 @@ def message(p):
     return "\n".join([
         "Goal: " + p["goal"],
         *(["Aim: " + aim, "The goal is what must be done; the aim is how far to push the same line, in the same files, "
-           "no new scope. Report the number you reached and what stopped you: an unclear goal, a missing check or a "
-           "real limit."] if aim and not SMALL.fullmatch(aim) else []), "",
+           "no new scope." + ("" if answers(p) else " Report the number you reached and what stopped you: an unclear "
+           "goal, a missing check or a real limit.")] if aim and not SMALL.fullmatch(aim) else []), "",
+        *(["Aim this high, never wider: no extra features, no more spend.",
+           *["%s: %s" % a for a in answers(p).items()],
+           "End your report with the number you reached and, if it is short of the target, which stopped you: "
+           "unclear goal, missing check or real limit.", ""] if answers(p) else []),
         *(["Build against each requirement, and give a proof for each by its number in your report:",
            *["%s %s" % r for r in requirements(p)], ""] if requirements(p) else []),
         "Change only these files (a path ending in / is a folder); nothing else may change:",
@@ -835,6 +871,7 @@ def attempt(p, lock, start=None):
 
 
 def one_pass(lock):
+    """Starts what can run; returns the repos whose cards are then to be written."""
     def listed():
         return {n: pieces(n) for n in roster.folders(roster.HOME)
                 if os.path.isfile(os.path.join(roster.HOME, n, "queue.jsonl"))}
@@ -865,6 +902,7 @@ def one_pass(lock):
         problem = attempt(p, lock, start)
         if problem:
             why[key], ended = problem, problem.startswith("start failed")
+    repos = []
     for project, found in lists.items():
         try:
             worked = log_of(maybe(os.path.join(roster.HOME, project, "path")).strip())[0]
@@ -878,7 +916,11 @@ def one_pass(lock):
                        "".join("waiting: %s  %s\n" % w for w in mine).encode("utf-8", "replace"), 0o644)
         for w in mine:
             print("waiting: %s/%s  %s" % ((project,) + w))
+        repo = maybe(os.path.join(roster.HOME, project, "path")).strip()
+        if os.path.isdir(repo):
+            repos.append(repo)
     roster.promote()
+    return repos
 
 
 def handout():
@@ -886,7 +928,7 @@ def handout():
     os.makedirs(roster.HOME, exist_ok=True)
     open(AGAIN, "a").close()
     while True:
-        crash = None
+        crash, repos = None, []
         with locked(".handout.live", fcntl.LOCK_EX | fcntl.LOCK_NB) as alone:  # no child inherits it: taken means alive
             if alone is None:
                 print("a hand-out is running: it will do one more pass")
@@ -895,9 +937,11 @@ def handout():
                 with contextlib.suppress(FileNotFoundError):
                     os.remove(AGAIN)
                 try:
-                    one_pass(lock)
+                    repos = one_pass(lock) or []
                 except Exception as e:
                     crash = e
+        for repo in repos:  # outside both locks: a slow card holds up no start
+            cards(repo)
         # looked at after the release, so a mark left at any earlier moment is seen
         if not os.path.exists(AGAIN):
             if crash:

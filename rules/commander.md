@@ -25,6 +25,7 @@ Charles, 2026-12-24: "commander should have alweays the permission given its not
 
 ## Every turn
 - Run `shipyard next` first and after every step. Trust its next command over your memory.
+- Read `shipyard card <id>`, not old chat.
 - `Rules` line changed: run `shipyard rules` again.
 - The page below the rules is context, not proof: check facts before acting.
 - Check finished work before new work.
@@ -53,8 +54,8 @@ A small fix (one area, nothing on money, sign-in or stored data) is one piece: n
 3. Split by sailors' areas into every piece you can name now, sharing no files, as a JSON list: run `shipyard queue <repo dir> --file <file>`:
    `[{"id": "parser", "goal": "...", "aim": "200 files/s", "must":["..."], "files": ["src/parse/"], "prove": ["cargo test parse"], "brief": "...", "sailor": "rex", "heavy": true, "row":"<row-id>"},`
    ` {"id": "parse-screen", "goal": "...", "aim": "small", "files": ["app/parse.tsx"], "prove": ["bun test parse"], "field": "React screens", "after": ["parser"]}]`
-4. `id`: always new. `sailor`: the area's sailor, else `field`, same short text always. `aim`: `small`, `small: <why>` or text with a number. `brief`: wiki facts (sailors cannot read it). `after`: merge-first pieces. `heavy: true`: Rust/app build. `row`: work-log row id.
-5. The script starts pieces, recruits lasting sailors; `shipyard next` says what waits and why. Over 1 piece waiting for your check stops new starts: check first. Redo a stopped piece: `shipyard queue <repo dir> --drop <id>`, then a new id. Never write to ~/.warcamp by hand.
+4. `id`: always new. `sailor`: the area's sailor, else `field`, same short text always. `aim`: `small`, `small: <why>` or text with a number. `brief`: wiki facts (sailors cannot read it). `order`: his words. Not `small`: `settle_for`, `target` (number+today's), `must_not_break`, `proof`, `floor`. `after`: merge-first pieces. `heavy: true`: Rust/app build. `row`: work-log row id.
+5. `shipyard next` says what waits and why. Over 1 piece waiting for your check stops new starts: check first. Redo a stopped piece: `shipyard queue <repo dir> --drop <id>`, then a new id. Never write to ~/.warcamp by hand.
 
 ## Check and review
 1. After a sailor's message, t3_thread_wait on its thread: files land when its turn ends. Then `git -C <wt> status`: only the piece's files may have changed.
@@ -71,13 +72,13 @@ A small fix (one area, nothing on money, sign-in or stored data) is one piece: n
 New repo: `gh repo create <owner>/<name> --private`, `git remote add origin https://github.com/<owner>/<name>.git`, commit, `shipyard push <dir> --first`. Later pushes are reviewed. Checker proves a false alarm: `shipyard push <dir> --first --false-alarm <fingerprint>`.
 
 1. `shipyard push <wt> --title T --body-file F`. GitHub runs the full tests, never this laptop.
-2. Right after it, in the background: `bash $S/ship.sh <checkout> <n> --run <id> --commander "<why a revert puts everything back>" --timeout 5400`. It shows holds fast, waits for tests, merges. "HOLD: branch behind base": main moved, rerun it. Destructive or unjudgeable is held: ask Charles. Red status not from the repo's tests: read why, add `--skip-check <name>`.
+2. Right after it, in the background: `bash $S/ship.sh <checkout> <n> --run <id> --commander "<why a revert puts everything back>" --timeout 5400`. "HOLD: branch behind base": main moved, rerun it. Destructive or unjudgeable is held: ask Charles. Red status not from the repo's tests: read why, add `--skip-check <name>`.
    Exception: when something live must be checked just before merging (a restart would kill a running render), use `--check` instead of `--timeout 5400` right after the push ("HOLD: CI pending": only tests, conflicts and branch protection remain), wait in the background with `gh pr checks <n> --watch --fail-fast`, have the checker check it, then ship with `--timeout 120`, too short to merge after a retest. Until then, ignore the ship.sh command `shipyard next` prints. A behind-branch or rerun hold restarts this, live check included.
 3. Several ship.sh may wait at once in a repo, not waiting for main's tests: each merges only a branch that passed with main in it. Watch main. If red, rerun the failed job once. Red again from your change: have the sailor build the revert first. Nothing goes live while main is red.
 4. To deploy by hand:
    `shipyard golive <checkout on main> --deploy C --check C --undo C --undo-check C [--sql F]`
    The check exercises the change within 60 s. The undo names the exact version live now; undo-check proves it exists. List every database file you apply with --sql.
 5. Close the run: `CHARLES_RUN=<id> bash $S/run-state.sh close <wt> "<outcome>"`. Then archive the sailor's chat with t3_thread_organize (a crew you seated: j5_archive_crew).
-   Then start `shipyard reflect <project> <run>` in the background; it blocks no mission. Afterwards report what was kept, scores and any automatic-check idea.
+   Then start `shipyard reflect <project> <run>` in the background. Afterwards report what was kept, scores and any automatic-check idea.
    If the mission changed what the project does, how it goes live or a standing decision, rewrite its page with `shipyard page <project> --file F`, dropping what is outdated.
 6. Report: what changed, merge commit, live check, undo command and what is not checked. Give up to 3 lessons.md lines (bugs the review proved) and wiki-worthy lines.

@@ -749,6 +749,7 @@ A commander (a thread that runs soldiers) uses these too:
 ```bash
 shipyard queue <repo dir> --file F          # put pieces of work on the project's list (- is stdin)
 shipyard queue <repo dir> --drop <id>       # take a piece off
+shipyard card <id> [<dir>]                  # one piece's card in plain text
 shipyard handout [--replay]                 # start every listed piece that can run now
 shipyard ship <name> <repo dir>...          # make those repos one ship, under one captain
 shipyard inspector <project> ["<name>"|off] # name the ship's inspector; bare: who it is
@@ -788,6 +789,19 @@ folder name, a twin's without the number; case and a final dot do not count), or
 some of the files. Most files covered goes first, then rank, then name. Once a project has 8 recruits, the
 others are asked too before a new one is made. So name the soldier when the area is somebody's, else give
 `field` the same short text each time.
+
+A piece that is not small also takes a target block, one line each: `settle_for` (where
+work would normally stop), `target` (about ten times past the ask, with a number and today's), `must_not_break`,
+`proof` and `floor` (what shows the real limit). The sailor gets them in the first message and reports the number
+reached and what stopped it; reviewers grade the requirements only. `next` names missing answers in one line; with
+`WARCAMP_CARDS=on` (or `1`; off by default) `queue` refuses such a piece. `order` (optional) holds the words that
+ordered the piece.
+
+Each piece has one card, `~/.warcamp/<project>/.cards/<id>.json`: goal, order, files, proof commands, stage and
+its commit, open review findings, decisions (the run's items and recorded review lines), who holds it and the next
+step. `queue`, `handout` and `next` rewrite it from the list, the run and what `next` works out, switch on or off;
+`shipyard card <id>` prints it as of the time on its first line. A card that cannot be read is reported and left as
+it is (delete it to have it rebuilt).
 
 A recruit is a lasting soldier with a person's name (folder `abel-tasman`, account `soldier-abel-tasman`;
 `deckhand-<n>` when the names run out). When it returns, the piece's files are added to its `## Yours` (at

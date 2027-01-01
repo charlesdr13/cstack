@@ -60,9 +60,14 @@ outcome_only() { # outcome_only WORKTREE STATUS
 }
 
 # ---- one piece (runs in a subshell of its own) ------------------------------------------------------
+fact() { # fact STATE NEXT: what this says of the piece, for its card
+  printf '%s\0' "$1" "$2" "$W" "$BRANCH" "$HEAD" "${RUN:-}" "${RHEAD:-}" "$SOLD" > "$CARD"
+}
+gone() { fact "done" "nothing: this piece is done"; exit 0; }   # merged and closed: next shows no line
 say() { # say STATE [NEXT]
   printf '%s  %s  %s  (review rounds: %s)\n' "${BRANCH:-(detached ${HEAD:0:12})}" "$SOLD" "$1" "$ROUNDS"
   printf 'next: %s\n' "${2:-fix that, then run shipyard next again}"
+  fact "$1" "${2:-fix that, then run shipyard next again}"
   exit 0
 }
 run_is_closed() { grep -q '^## Outcome' "$ROOT/.charles/runs/$1/RUN.md"; }
@@ -174,13 +179,13 @@ piece() { # piece WORKTREE BRANCH HEAD RAW-DIRS-JSON
     fi
 
     if [ -n "$merged" ] && [ -z "$covers" ]; then
-      [ -n "$RUN" ] && [ "$CLOSED" = 0 ] || exit 0
+      [ -n "$RUN" ] && [ "$CLOSED" = 0 ] || gone
       merged_next "merged (#$merged)"
     fi
   }
   pulls --cache 3m
   if [ -z "$open" ] && g -C "$W" merge-base --is-ancestor "$HEAD" "$DEF"; then
-    [ "$CLOSED" = 0 ] || exit 0
+    [ "$CLOSED" = 0 ] || gone
     stopped
     [ "$reviewed" = 0 ] || [ "$AFTER" = 1 ] || merged_next "merged into $DEF"
     say "no commits beyond $DEF" "send the piece to $SOLD (j5_send_message), or remove the worktree if it is not wanted"
@@ -267,7 +272,7 @@ while IFS= read -r line; do
       raw="$(W="$(realpath -m -- "$W")" awk -F'\t' '$1 == ENVIRON["W"] { print $2 }' "$TMP/dirs" | jq -Rnc '[inputs]')"
       if [ "$raw" != "[]" ]; then
         n=$((n+1)); names[n]="${BRANCH:-$W}"
-        ( piece "$W" "$BRANCH" "$HEAD" "$raw" ) </dev/null >"$TMP/out.$n" 2>/dev/null &
+        ( CARD="$TMP/card.$n"; piece "$W" "$BRANCH" "$HEAD" "$raw" ) </dev/null >"$TMP/out.$n" 2>/dev/null &
         pids[n]=$!
       fi ;;
   esac
@@ -294,6 +299,12 @@ f="${WARCAMP_HOME:-$HOME/.warcamp}/${ROOT##*/}/waiting"
 if [ -f "$f" ] && waiting="$(LC_ALL=C grep -a '^waiting: ' "$f" | clean)"; then printf '%s\nnext: shipyard handout\n' "$waiting"; fi
 if read -r due < "$TMP/reflect" && [[ "$due" =~ ^[1-9][0-9]*$ ]]; then
   printf 'reflect: %s shipped, not reflected on yet\nnext: shipyard reflect %q\n' "$due" "${ROOT##*/}" | clean
+fi
+# the cards of a project with a list, and the one line on missing answers
+if [ -f "${WARCAMP_HOME:-$HOME/.warcamp}/${ROOT##*/}/queue.jsonl" ]; then
+  timeout -k 1 5 python3 -I "$SCRIPT_DIR/warcamp-card.py" refresh "$ROOT" --facts "$TMP" --next 2>"$TMP/cards.err" >"$TMP/cards" \
+    || echo "cards not written" >>"$TMP/cards.err"
+  clean < "$TMP/cards"; clean < "$TMP/cards.err" >&2
 fi
 for ((i = 1; i <= m; i++)); do
   wait "${mpids[i]}"; rc=$?
