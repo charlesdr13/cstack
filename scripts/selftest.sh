@@ -10758,18 +10758,64 @@ ho_out="$ho_bad"; [ -z "$ho_bad" ] && [ "$(ho_snap)" = "$ho_before" ]; ho_t "que
 
 # --- [queue-message: queue] shipyard queue: the aim and past mistakes in the message
 # the aim on every piece
-ho_new; ho_add "$(ho_piece one app/one '{"aim":null}')"; [ "$ho_out" = 'REFUSED: one: aim must be "small" or one line with a number' ]; ho_t "queue says what an aim must be" $?
-ho_add "$(ho_piece one app/one)" "$(ho_piece two app/two '{"aim":"small: a typo"}')" "$(ho_piece three docs/x '{"aim":"200 files a second"}')"
+ho_new; ho_add "$(ho_piece one app/one '{"aim":null}')"; [ "$ho_out" = 'REFUSED: one: aim must be "small" or one line with a number, e.g. "aim": "200 files/s", "must": ["an empty file gives no rows"]' ]; ho_t "queue says what an aim must be" $?
+# must: a piece that is not small has it
+ho_before="$(ho_snap)"; ho_bad=""
+for ho_x in null '[]' '"a"' '[""]' '["  "]' '["a","b\nc"]' '["a\n"]' '["a\u2028b"]' '[5]'; do
+  ho_out="$(ho_piece one app/one '{"aim":"200 files/s"}' | jq -c --argjson v "$ho_x" '[. + (if $v == null then {} else {must:$v} end)]' | ho_w queue "$ho_p" --file -)"
+  [ "$ho_out" = 'REFUSED: one: must lists one line per provable thing, unless aim is small, e.g. "aim": "200 files/s", "must": ["an empty file gives no rows"]' ] || ho_bad="$ho_bad $ho_x=$ho_out"
+done
+ho_add "$(ho_piece one app/one '{"must":[]}')"; [[ "$ho_out" == "REFUSED: one: must lists"* ]] || ho_bad="$ho_bad small-empty"
+ho_out="$ho_bad"; [ -z "$ho_bad" ] && [ "$(ho_snap)" = "$ho_before" ]; ho_t "queue refuses a piece that is not small without good must lines, with an example, and writes nothing" $?
+ho_add "$(ho_piece one app/one)" "$(ho_piece two app/two '{"aim":"small: a typo"}')" "$(ho_piece three docs/x '{"aim":"200 files a second","must":["a"]}')"
 ho_has "queue takes small, small with why and a numbered aim" "QUEUED proj: one, two, three"
-ho_new; ho_add "$(ho_piece one app/one '{"aim":"200 files a second"}')"
-[[ "$(cat "$HO/bin/msg")" == $'Goal: do one\nAim: 200 files a second\nThe goal is what must be done; the aim is how far to push the same line, in the same files, no new scope. Report the number you reached and what stopped you: an unclear goal, a missing check or a real limit.\n\nChange only'* ]]
+ho_new; ho_add "$(ho_piece one app/one '{"aim":"200 files a second","must":["a"]}')"
+[[ "$(cat "$HO/bin/msg")" == $'Goal: do one\nAim: 200 files a second\nThe goal is what must be done; the aim is how far to push the same line, in the same files, no new scope. Report the number you reached and what stopped you: an unclear goal, a missing check or a real limit.\n\nBuild against each requirement, and give a proof for each by its number in your report:\nR1 a\n\nChange only'* ]]
 ho_t "handout: a numbered aim is in the message, under the goal" $?
 ho_new; ho_add "$(ho_piece one app/one '{"aim":"Small : 1 typo"}')"; [[ "$(cat "$HO/bin/msg")" == $'Goal: do one\n\nChange only'* ]]; ho_t "handout: a small piece shows no aim" $?
 ho_new; echo "$ho_p" > "$ho_wh/proj/path"
 jq -nc '{event:"piece",at:"t",id:("one","two"),goal:"do it",files:["app/one"],prove:["true"],sailor:"ann",captain:"agent:j5:a2a:cap-1"}' > "$ho_q"
 ho_out="$(ho_w handout)"; ho_has "handout: an old piece without aim starts, the next one waits" "STARTED proj/one ann " "waiting: proj/two  shares app/one with one"
-! grep -q '^Aim:' "$HO/bin/msg"; ho_t "handout: and its message has no aim" $?
+! grep -q '^Aim:' "$HO/bin/msg" && ! grep -q 'requirement' "$HO/bin/msg"; ho_t "handout: and its message has no aim and no requirements" $?
+ho_out="$(ho_w show proj --json)" && jq -e '.problems == []' <<<"$ho_out" >/dev/null; ho_t "show: rows without must are read" $?
+ho_out="$(ho_w next "$ho_p")"; [ $? -eq 0 ] && [[ "$ho_out" != *Traceback* ]]; ho_t "next: rows without must are read" $?
 ho_out="$(ho_queue "$ho_p" --drop one)"; ho_has "handout: an old piece drops, and the one after it starts" "DROPPED proj/one" "STARTED proj/two "
+
+# the plan file of a piece, written by script
+ho_m1='say "hi" to `ls` for $HOME $(id) \ é '\''q'\''  * '
+ho_must="$(jq -nc --arg a "$ho_m1" '[$a,"second line"]')"
+ho_planned() { # ho_planned [EXTRA]: a started piece `one` and its worktree $ho_t1
+  ho_new; ho_add "$(ho_piece one app/one "$(jq -nc --argjson m "$ho_must" '{aim:"200 files/s",must:$m,goal:"do \"it\" for $5 `now`"}')")"
+  ho_t1="$HO/tree one é"; rm -rf "$ho_t1"; sl_git -C "$ho_p" worktree add -q -b s/ann-one "$ho_t1" origin/main
+  ho_spec="$ho_t1/docs/specs/$(jq -r 'select(.event == "start") | .at[:10]' "$ho_q" | head -n 1)-one.md"; }
+ho_plan() { ho_out="$(env HOME="$HO/home" WARCAMP_HOME="$ho_wh" bash "${WCS%/*}/warcamp-plan.sh" "${1-$ho_t1}" 2>&1)"; }
+ho_planned
+ho_out="$(ho_w next "$ho_p")"
+mkdir -p "$ho_p/.charles"; jq -nc --arg d "$ho_t1" '({event:"start"},{event:"end"}) + {lane:"implement",run:"i1",dir:$d,soldier:"ann",branch:"s/ann-one",ts:"2026-01-01T00:00:00Z",rc:0}' > "$ho_p/.charles/dispatches.jsonl"
+sl_git -C "$ho_t1" commit -q --allow-empty -m work
+ho_out="$(ho_w next "$ho_p")"
+ho_cmd="$(sed -n 's/^next: \(bash .*warcamp-plan\.sh .*\), commit everything, then .*/\1/p' <<<"$ho_out")"
+[ -n "$ho_cmd" ] && [[ "$ho_out" == *"charles-plan: $ho_spec"* ]]; ho_t "next: prints the plan command and the file for a piece with must" $?
+printf '%s\n' "$ho_cmd" | jq -Rc --arg d "$ho_p" '{tool:"Bash",input:{command:.},cwd:$d,background:false}' | python3 -I "${WCS%/*}/warcamp-block.py" --replay 2>&1 | grep -q '^pass'; ho_t "next: the captain block lets that command through" $?
+ho_out="$(cd "$ho_p" && env HOME="$HO/home" WARCAMP_HOME="$ho_wh" bash -c "$ho_cmd" 2>&1)"; ho_rc=$?
+[ "$ho_rc" -eq 0 ] && grep -qF -- "- spec: $ho_spec" "$ho_p"/.charles/runs/*/RUN.md && grep -qF -- '- goal: do "it" for $5 `now`' "$ho_p"/.charles/runs/*/RUN.md; ho_t "next: run as printed, it writes the plan and starts the run on it" $?
+ho_want="$(printf '%s\n' '# one' '' 'Goal: do "it" for $5 `now`' 'Aim: 200 files/s' '' '## Requirements' '' "- [ ] **R1** $ho_m1" '- [ ] **R2** second line' '' '## Sign-off')"
+[ "$(cat "$ho_spec")" = "$ho_want" ]; ho_t "plan: goal, aim, the must lines and Sign-off, character for character" $?
+[ "$(grep -E '^R[0-9]+ ' "$HO/bin/msg")" = "$(sed -n 's/^- \[ \] \*\*\(R[0-9]*\)\*\* /\1 /p' "$ho_spec")" ] && [ "$(grep -cE '^R[0-9]+ ' "$HO/bin/msg")" -eq 2 ]; ho_t "plan: the R lines are the ones the sailor got" $?
+[ -z "$(find "$ho_t1/docs/specs" -name '.tmp-*')" ]; ho_t "plan: leaves no half-written file" $?
+echo '- [ ] **R3** the captain adds' >> "$ho_spec"; ho_x="$(cat "$ho_spec")"; ho_plan
+[ "$ho_out" = "KEPT $ho_spec" ] && [ "$(cat "$ho_spec")" = "$ho_x" ]; ho_t "plan: a plan that is there is never written over" $?
+ho_planned; sl_git -C "$ho_t1" switch -qc s/ann-one-two; ho_plan
+[[ "$ho_out" == "REFUSED: no queued piece with must on branch s/ann-one-two"* ]] && [ ! -e "$ho_t1/docs" ]; ho_t "plan: a branch that only starts the same gets nothing" $?
+sl_git -C "$ho_t1" switch -q s/ann-one; sl_git init -q -b s/ann-one "$HO/other/proj"; sl_git -C "$HO/other/proj" commit -q --allow-empty -m x; ho_plan "$HO/other/proj"
+[[ "$ho_out" == "REFUSED: no queued piece with must"* ]] && [ ! -e "$HO/other/proj/docs" ]; ho_t "plan: another repo of the same name gets nothing" $?
+rm -rf "$HO/other"; mkdir "$HO/outside"; ln -s "$HO/outside" "$ho_t1/docs"; ho_plan
+[[ "$ho_out" == "REFUSED: "*"leads outside the worktree" ]] && [ -z "$(ls -A "$HO/outside")" ]; ho_t "plan: a link out of the worktree writes nothing" $?
+rm "$ho_t1/docs"; mkdir -p "$ho_t1/docs"; : > "$ho_t1/docs/specs"; ho_plan; ho_rc=$?
+[ "$ho_rc" -eq 1 ] && [[ "$ho_out" == "FAILED: "* ]]; ho_t "plan: a write that fails says so" $?
+jq -c 'del(.must)' "$ho_q" > "$HO/h"; cp "$HO/h" "$ho_q"; rm "$ho_t1/docs/specs"; ho_plan
+[[ "$ho_out" == "REFUSED: no queued piece with must"* ]] && ! ho_w plan --command "$ho_t1" >/dev/null; ho_t "plan: a piece without must is left to the captain" $?
+rm -rf "$HO/outside"; sl_git -C "$ho_p" worktree remove --force "$ho_t1"
 
 # past mistakes of the ship in the start message
 ho_rec() { jq -nc --arg r "$1" --arg at "2026-01-$2T00:00:00Z" --arg w "$3" '{run:$r,at:$at,state:"done",wrong:$w}'; }

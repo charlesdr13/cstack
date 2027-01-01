@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """warcamp-handout.py queue <repo dir> (--file F | --drop ID) | handout [--replay]   (run as `shipyard ...`)
+warcamp-handout.py plan [--command] <worktree>   (run as `warcamp-plan.sh <worktree>`)
 
 The captain lists pieces of work once; a pass starts each one the moment it can run, on its sailor or a
 new recruit. A sailor is what the code calls a soldier, the captain what it calls the commander.
@@ -14,6 +15,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -31,8 +33,9 @@ clean, maybe, Refused = roster.printable, roster.maybe, roster.Refused
 J5 = os.environ.get("WARCAMP_J5") or os.path.expanduser("~/.local/bin/j5")
 MODEL = "claude-sonnet-5-6"
 ID = re.compile(r"[a-z][a-z0-9-]{0,39}")
-KEYS = {"id", "goal", "files", "prove", "brief", "after", "sailor", "field", "heavy", "aim", "row"}
+KEYS = {"id", "goal", "files", "prove", "brief", "after", "sailor", "field", "heavy", "aim", "row", "must"}
 SMALL = re.compile(r"small( *: *\S.*)?", re.I)
+EXAMPLE = 'e.g. "aim": "200 files/s", "must": ["an empty file gives no rows"]'
 HEADER = re.compile(r"^(\(detached \w+\)|\S+)  (\S+)  (.+?)  \(review rounds: [^)]*\)$")
 # states of `shipyard next` in which a piece waits for the captain
 CAPTAIN = re.compile(r"uncommitted work|never reviewed|soldier work after|.* changed after the last review|cannot tell what the "
@@ -171,7 +174,11 @@ def check(new, known, sailors):
         need(one_line(p.get("goal")), "goal must be one line")
         aim = p.get("aim")
         need(one_line(aim) and (SMALL.fullmatch(aim.strip()) or re.search(r"\d", aim)),
-             'aim must be "small" or one line with a number')
+             'aim must be "small" or one line with a number, ' + EXAMPLE)
+        must = p.get("must")
+        need("must" not in p and SMALL.fullmatch(aim.strip()) or isinstance(must, list) and must
+             and all(one_line(m) and m.splitlines() == [m] for m in must),
+             "must lists one line per provable thing, unless aim is small, " + EXAMPLE)
         need(isinstance(p.get("files"), list) and p["files"] and all(map(literal, p["files"])),
              "files must list literal repo paths, or folders ending in /")
         need(isinstance(p.get("prove"), list) and p["prove"]
@@ -664,6 +671,56 @@ def mistakes(project):
     return [head, *["- " + w for w in wrong], ""] if wrong else []
 
 
+def requirements(p):
+    """[(R number, the words)] of a piece's `must`: the sailor's message and the plan file both read this."""
+    must = p.get("must")  # rows queued before must have none
+    return [("R%d" % n, m) for n, m in enumerate(must, 1)] if isinstance(must, list) else []
+
+
+def plan(args):
+    """Writes docs/specs/<date>-<id>.md from the queued row of the piece on this worktree's branch.
+    --command only prints that path and the commands `shipyard next` shows for it."""
+    top = (roster.git(args.dir, "rev-parse", "--show-toplevel") or "").rstrip("\n")
+    trees = roster.git(args.dir, "worktree", "list", "--porcelain")
+    branch = (roster.git(args.dir, "symbolic-ref", "--short", "-q", "HEAD") or "").strip()
+    if not top or not trees or not branch:
+        raise Refused("%s is not a git worktree on a branch" % args.dir)
+    main = trees.split("\n", 1)[0].removeprefix("worktree ")
+    project = os.path.basename(main)
+    path = maybe(os.path.join(roster.HOME, project, "path")).strip()
+    mine = [p for p in pieces(project).values() if p["start"] and roster.text(p["start"], "branch") == branch] \
+        if path and os.path.realpath(path) == os.path.realpath(main) else []
+    if not mine or not requirements(mine[-1]):
+        raise Refused("no queued piece with must on branch %s: write the plan by hand" % branch)
+    p = mine[-1]
+    day = re.match(r"\d{4}-\d\d-\d\d", roster.text(p["start"], "at"))  # of the start, so every run names one file
+    folder = os.path.join(top, "docs", "specs")
+    spec = os.path.join(folder, "%s-%s.md" % (day.group() if day else now()[:10], p["id"]))
+    if args.command:
+        print(spec)
+        print("bash %s %s && bash %s init %s fast-flow %s --spec %s" % tuple(map(shlex.quote, (
+            os.path.join(_here, "warcamp-plan.sh"), top, os.path.join(_here, "run-state.sh"), top, p["goal"], spec))))
+        return 0
+    # the sailor wrote this folder: a link in it must not lead the write outside
+    if not os.path.realpath(folder).startswith(os.path.realpath(top) + os.sep):
+        raise Refused("%s leads outside the worktree" % folder)
+    os.makedirs(folder, exist_ok=True)
+    text = "\n".join(["# " + p["id"], "", "Goal: " + p["goal"], "Aim: " + p.get("aim", ""), "", "## Requirements", "",
+                      *["- [ ] **%s** %s" % r for r in requirements(p)], "", "## Sign-off", ""])
+    with tempfile.NamedTemporaryFile(dir=folder, prefix=".tmp-") as f:
+        f.write(text.encode("utf-8", "replace"))
+        f.flush()
+        os.fsync(f.fileno())
+        os.chmod(f.name, 0o644)
+        try:
+            os.link(f.name, spec)  # whole or not at all, and never over a plan that is there
+        except FileExistsError:
+            print("KEPT %s" % spec)
+            return 0
+    print("PLAN %s" % spec)
+    return 0
+
+
 def message(p):
     aim = p.get("aim", "").strip()  # pieces queued before aim have none
     return "\n".join([
@@ -671,6 +728,8 @@ def message(p):
         *(["Aim: " + aim, "The goal is what must be done; the aim is how far to push the same line, in the same files, "
            "no new scope. Report the number you reached and what stopped you: an unclear goal, a missing check or a "
            "real limit."] if aim and not SMALL.fullmatch(aim) else []), "",
+        *(["Build against each requirement, and give a proof for each by its number in your report:",
+           *["%s %s" % r for r in requirements(p)], ""] if requirements(p) else []),
         "Change only these files (a path ending in / is a folder); nothing else may change:",
         *["- " + f for f in p["files"]], "",
         *([p["brief"], ""] if p.get("brief") else []),
@@ -864,6 +923,9 @@ def main():
     what.add_argument("--drop")
     p = sub.add_parser("handout")
     p.add_argument("--replay", action="store_true")
+    p = sub.add_parser("plan")  # warcamp-plan.sh, not a command of `shipyard`
+    p.add_argument("dir")
+    p.add_argument("--command", action="store_true")
     p = sub.add_parser("idle")  # warcamp-filter.py, not a command of `shipyard`
     for name in ("project", "sailor", "why"):
         p.add_argument(name)
@@ -871,6 +933,8 @@ def main():
     try:
         if args.cmd == "queue":
             return queue(args)
+        if args.cmd == "plan":
+            return plan(args)
         if args.cmd == "idle":
             return idle(args)
         return replay() if args.replay else handout()

@@ -51,15 +51,15 @@ A small fix (one area, nothing on money, sign-in or stored data) is one piece: n
 1. Run `wiki` and `wiki search "<topic>"`, read matches, have the checker compare them with code. Learn from wiki and live setup what the change runs behind (proxy, Cloudflare, Windows); send one proof command through it.
 2. `shipyard show <project>` lists sailors; read their agent.md and lessons.md (~/.warcamp/<project>/<name>/).
 3. Split by sailors' areas into every piece you can name now, sharing no files, as a JSON list: run `shipyard queue <repo dir> --file <file>`:
-   `[{"id": "parser", "goal": "...", "aim": "200 files/s", "files": ["src/parse/"], "prove": ["cargo test parse"], "brief": "...", "sailor": "rex", "heavy": true, "row":"<row-id>"},`
+   `[{"id": "parser", "goal": "...", "aim": "200 files/s", "must":["..."], "files": ["src/parse/"], "prove": ["cargo test parse"], "brief": "...", "sailor": "rex", "heavy": true, "row":"<row-id>"},`
    ` {"id": "parse-screen", "goal": "...", "aim": "small", "files": ["app/parse.tsx"], "prove": ["bun test parse"], "field": "React screens", "after": ["parser"]}]`
 4. `id`: always new. `sailor`: the area's sailor, else `field`, same short text always. `aim`: `small`, `small: <why>` or text with a number. `brief`: wiki facts (sailors cannot read it). `after`: merge-first pieces. `heavy: true`: Rust/app build. `row`: work-log row id.
 5. The script starts pieces, recruits lasting sailors; `shipyard next` says what waits and why. Over 1 piece waiting for your check stops new starts: check first. Redo a stopped piece: `shipyard queue <repo dir> --drop <id>`, then a new id. Never write to ~/.warcamp by hand.
 
 ## Check and review
 1. After a sailor's message, t3_thread_wait on its thread: files land when its turn ends. Then `git -C <wt> status`: only the piece's files may have changed.
-2. Plan: <wt>/docs/specs/<YYYY-MM-DD>-<mission>.md with the goal, `- [ ] **R1** ...` lines and `## Sign-off`.
-   S="$(dirname "$(readlink -f "$(command -v shipyard)")")"
+2. S="$(dirname "$(readlink -f "$(command -v shipyard)")")"
+   Plan: `bash $S/warcamp-plan.sh <wt>`; no `must`: hand-write <wt>/docs/specs/<YYYY-MM-DD>-<mission>.md: goal, `**R1**` checkboxes, `## Sign-off`.
    `bash $S/run-state.sh init <wt> fast-flow "<goal>" --spec <plan>`, then commit everything. No co-author lines.
 3. Start side by side in one step: Agent tool, subagent_type cstack:claude-reviewer, prompt starting `charles-dir: <wt>`, `charles-plan: <plan>`, `charles-base: origin/main`, a blank line, then what to look for; and the checker: proof commands, does the diff do what the piece asked.
 4. Send Critical and Required findings and failed proofs to the sailor together, at once, word for word. It runs each Repro first: where the fault shows, a failing test, then the fix; else no change, sending back command and output. Then the checker runs only the Repros it calls wrong and every one on money, sign-in or data loss. Record:
