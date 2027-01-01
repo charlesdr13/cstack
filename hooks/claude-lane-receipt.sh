@@ -53,7 +53,6 @@ if [ "$(jq -r '.hook_event_name // empty' <<<"$payload")" = "SubagentStop" ]; th
 else
   tool="$(jq -r '.tool_name // empty' <<<"$payload")"
   case "$tool" in Agent|Task) ;; *) exit 0 ;; esac
-  [ "$(jq -r '.tool_response.isAsync // false' <<<"$payload" 2>/dev/null)" = "true" ] && exit 0
   sub="$(jq -r '.tool_input.subagent_type // empty' <<<"$payload")"
   prompt="$(jq -r '.tool_input.prompt // empty' <<<"$payload")"
   final="$(jq -r '.tool_response | if type == "string" then .
@@ -72,7 +71,14 @@ esac
 # names the model that actually ran.
 model="${CHARLES_LANE_MODEL:-$model}"
 
+# Told to whoever spawned the reviewer, also at a background launch: the review is recorded once, so it is too late afterwards.
+if [ "$lane" = "review" ] && [ "$(jq -r '.hook_event_name // empty' <<<"$payload")" != "SubagentStop" ] && grep -q '^charles-run: ' <<<"$prompt"; then
+  jq -nc '{hookSpecificOutput:{hookEventName:"PostToolUse",additionalContext:"When you record this review with run-state.sh phase, add to the proof, above the count line, one line for each Critical and Required finding: \"finding <n>: proven\" or \"finding <n>: wrong\", <n> counted from 1 in the json list of the report."}}'
+fi
+[ "$(jq -r '.tool_response.isAsync // false' <<<"$payload" 2>/dev/null)" != "true" ] || exit 0
+
 # The reviewer's box is scratch: delete it whether or not a receipt follows.
+seen=""
 if [ "$lane" = "review" ]; then
   # Only ever a charles-review.* dir directly under the temp root: the prompt
   # passes through the orchestrator, so its path is not trusted on its own.
@@ -80,7 +86,11 @@ if [ "$lane" = "review" ]; then
   box="$(realpath -m "$box" 2>/dev/null || true)"
   tmp="$(realpath -m "${TMPDIR:-/tmp}")"
   case "$box" in "$tmp"/charles-review.*/*|"$tmp"/charles-review.*/) box="" ;; esac
-  case "$box" in "$tmp"/charles-review.*) [ -f "$box/.charles-review-box" ] && rm -rf "$box" ;; esac
+  case "$box" in "$tmp"/charles-review.*) if [ -f "$box/.charles-review-box" ]; then
+    # what the reviewer was shown, read before it goes: a later round is compared with it
+    seen="$(python3 -I "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../scripts/warcamp-roster.py" seen <"$box/changes.diff" 2>/dev/null)" || seen=""
+    rm -rf "$box"
+  fi ;; esac
 fi
 
 run_id="$(sed -n 's/^charles-run: //p' <<<"$prompt" | head -1)"
@@ -124,15 +134,17 @@ if [ "$lane" = "review" ] && [ -n "$final" ]; then
     | {verdict, findings: [.findings[] | {severity, title, file, repro} + (if has("line") then {line} else {} end)]}' 2>/dev/null)" || review=""
 fi
 # On stdin, not --argjson: one argument over 128 KB would stop jq and lose the event.
-end_record="$(printf '%s\n' "$start_record" "${review:-null}" | jq -nc --arg ts "$now" --arg model "$model" --argjson rc "$rc" \
-  'input as $start | input as $review | $start | .ts = $ts | .event = "end" | .engine = "claude" | .model = $model | .rc = $rc
+end_record="$(printf '%s\n' "$start_record" "${review:-null}" "${seen:-null}" | jq -nc --arg ts "$now" --arg model "$model" --argjson rc "$rc" \
+  'input as $start | input as $review | input as $seen | $start | .ts = $ts | .event = "end" | .engine = "claude" | .model = $model | .rc = $rc
+   | if $seen == null then . else .seen = $seen end
    | if $review == null then . else .review = $review end' 2>/dev/null)" || exit 0
 # The whole report, kept once per run; a failure is said on stderr and changes nothing else.
 if [ "$lane" = "review" ]; then
   printf '%s\n' "$end_record" "${review:-null}" "$(printf '%s' "$final" | jq -Rsc .)" \
     | jq -nc 'input as $e | input as $r | input as $text
         | $e | {kind: "review", run, flow_run_id, commit: .head, lane, engine, model, rc, text: $text,
-          findings: (if $r == null then null else [$r.findings[] | {severity, title, file, line, repro}] end)}' \
+          findings: (if $r == null then null else [$r.findings[] | {severity, title, file, line, repro}] end),
+          reviewer: ($e.inspector // "plain reviewer")}' \
     | charles_save_record "$dir" || true
 fi
 charles_append_line "$log" <<<"$end_record" 2>/dev/null || exit 0

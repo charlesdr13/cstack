@@ -3853,7 +3853,7 @@ rr_f="$RR/repo/.charles/records.jsonl"; mkdir -p "$RR/repo/.charles" "$RR/wt é 
 rr_review() { # rr_review RUN DIR TEXT [RC] : a review start, then the hook sees its reviewer finish
   jq -nc --arg r "$1" --arg d "$2" --arg h "$rr_head" '{ts:"t",event:"start",lane:"review",engine:"review",run:$r,dir:$d,task:"t",head:$h,flow_run_id:"flow-1"}' >> "$2/.charles/dispatches.jsonl"
   printf '%s' "$3" | jq -Rsc --arg p "charles-run: $1"$'\n'"charles-dir: $2" '{tool_name:"Agent",tool_input:{subagent_type:"cstack:claude-reviewer",prompt:$p},tool_response:.}' \
-    | CHARLES_LANE_RC="${4:-0}" bash "$RECEIPT" 2> "$RR/err"
+    | CHARLES_LANE_RC="${4:-0}" bash "$RECEIPT" > /dev/null 2> "$RR/err"
 }
 rr_one() { jq -e --arg r "$1" -s "map(select(.run == \$r)) | length == 1 and (.[0] | $2)" "$rr_f" >/dev/null 2>&1; }
 rr_t() { if [ "$2" -eq 0 ]; then echo "  PASS  records: $1"; pass=$((pass+1)); else echo "  FAIL  records: $1: $(cat "$RR/err" "$rr_f" 2>/dev/null | tail -c 900)"; fail=$((fail+1)); fi; }
@@ -3871,6 +3871,9 @@ rr_t "git ignores the record through info/exclude, and .gitignore is untouched" 
 rr_review rv-2 "$RR/repo" "$(rr_block '{"verdict":"SATISFIES PLAN","findings":[]}')"
 rr_one rv-2 '.round == 2 and .findings == []' && [ "$(grep -cxF '**/.charles/records.*' "$RR/repo/.git/info/exclude")" = 1 ]
 rr_t "a second review is round 2; an empty list is a real empty list; one exclude line" $?
+rr_one rv-2 '.reviewer == "plain reviewer"'; rr_t "a record names its reviewer" $?
+jq -nc '{kind:"implement",run:"no-name",text:"x",findings:null}' | bash -c '. "$1" && charles_save_record "$2"' _ "$REPO_ROOT/scripts/run-common.sh" "$RR/repo" \
+  && rr_one no-name 'has("reviewer") | not'; rr_t "a record handed in without a reviewer gets none" $?
 rr_review rv-3 "$RR/repo" "the reviewer broke off" 130
 rr_one rv-3 '.round == 3 and .rc == 130 and .findings == null and .text == "the reviewer broke off"'
 rr_t "a failed review is kept with its exit code" $?
@@ -3905,6 +3908,116 @@ mkdir -p "$RR/nogit"; rr_save n1 "$RR/nogit" && [ -s "$RR/nogit/.charles/records
 mkdir -p "$RR/badgit/.git"; ! rr_save n2 "$RR/badgit" && grep -q 'git cannot read' "$RR/err" && [ ! -e "$RR/badgit/.charles/records.jsonl" ]; rr_t "a repo git cannot read gets no record" $?
 rr_review rv-7 "$RR/repo" "$(rr_block '{"verdict":"GAPS FOUND","findings":[{"severity":"Nit","title":"t","line":{}}]}')"; rr_one rv-7 '.findings == null'
 rr_t "a finding whose line is no number or text leaves findings null" $?
+
+# --- [reviewer-score] who reviewed, and what became of each finding: warcamp-roster.py reviews
+SC="$BOX/score"; SR="$SC/scorerepo"; mkdir -p "$SC/tmp" "$WARCAMP_HOME/scorerepo"
+sc_git() { sl_git -C "$SR" "$@"; }
+sc_t() { if [ "$2" -eq 0 ]; then echo "  PASS  reviewer score: $1"; pass=$((pass+1)); else echo "  FAIL  reviewer score: $1: $(cat "$SC/err" "$SR/.charles/records.outcomes.json" 2>/dev/null | tail -c 1500)"; fail=$((fail+1)); fi; }
+sc_file='né w:x.txt'
+sl_git init -q -b main "$SR"; echo plan > "$SC/plan.md"
+seq -f 'old %g' 40 > "$SR/$sc_file"; printf '# p\n\n- [ ] **R1** x\n' > "$SR/plan.md"; touch "$SR/.charles.toml"
+sc_git add -A; sc_git commit -qm base; sc_git switch -qc feat
+sed -i -e 's/^old 3$/new three/' -e 's/^old 5$/new five/' "$SR/$sc_file"; sc_git commit -qam one
+printf '%s\n' "$SR" > "$WARCAMP_HOME/scorerepo/path"
+sc_run="$(bash "$RS" init "$SR" chat "score it" --spec plan.md 2>"$SC/err")"
+# sc_review '<findings json>' : a real claude review box from codex-run, then the hook sees its reviewer finish
+sc_review() {
+  local spawn final
+  spawn="$(TMPDIR="$SC/tmp" CHARLES_STATE_DIR="$SC/state" bash "$RUN_SH" --lane review --engine claude --dir "$SR" --plan "$SR/plan.md" --base main "check" 2>"$SC/err" | sed '1,/^PROMPT:$/d')"
+  sc_id="$(sed -n 's/^charles-run: //p' <<<"$spawn")"
+  final="$(printf 'report\n```json\n{"verdict":"GAPS FOUND","findings":%s}\n```' "$1")"
+  jq -nc --arg p "$spawn" --arg f "$final" '{hook_event_name:"PostToolUse",tool_name:"Agent",tool_input:{subagent_type:"cstack:claude-reviewer",prompt:$p},tool_response:$f}' \
+    | TMPDIR="$SC/tmp" bash "$RECEIPT" > "$SC/hook" 2>"$SC/err"
+  sleep 1 # each review and the reopen have their own second
+}
+sc_f() { jq -nc --arg s "$1" --arg t "$2" --arg f "$sc_file" --argjson l "$3" '{severity:$s,title:$t,file:$f,line:$l,repro:"none"}'; }
+sc_list() { local IFS=,; printf '[%s]' "$*"; }
+sc_phase() { bash "$RS" phase "$SR" review "$1" >/dev/null 2>"$SC/err"; }
+sc_score() { python3 -I "$REPO_ROOT/scripts/warcamp-roster.py" reviews "$SR" >"$SC/out" 2>"$SC/err"; }
+sc_q() { jq -e "$@" "$SR/.charles/records.outcomes.json" >/dev/null 2>&1; }
+
+sc_review '[]'; sc_a="$sc_id"
+jq -e '.hookSpecificOutput.additionalContext | test("finding <n>: proven")' "$SC/hook" >/dev/null; sc_t "the hook tells the captain how to record outcomes" $?
+jq -nc '{hook_event_name:"PostToolUse",tool_name:"Agent",tool_input:{subagent_type:"cstack:claude-reviewer",prompt:"charles-run: x"},tool_response:{isAsync:true}}' \
+  | bash "$RECEIPT" | jq -e '.hookSpecificOutput.additionalContext' >/dev/null; sc_t "a background review is told at its launch" $?
+sc_phase "0 proven, 0 dropped; open: 0"
+# two lines added on top shift everything; "new five" changes, "new three" does not; line 30 becomes part of the diff
+sed -i -e '1i added one\nadded two' -e 's/^new five$/newer five/' -e 's/^old 30$/new thirty/' "$SR/$sc_file"; sc_git commit -qam two
+printf 'Vera\n' > "$WARCAMP_HOME/scorerepo/inspector"
+sc_review "$(sc_list "$(sc_f Required same 5)" "$(sc_f Required changed 7)" "$(sc_f Nit nit 6)" "$(sc_f Required outside 22)" "$(sc_f Critical twice 5)")"; sc_b="$sc_id"
+rm "$WARCAMP_HOME/scorerepo/inspector"
+sc_phase $'finding 1: proven\nfinding 2: proven\nfinding 3: proven\nfinding 4: proven\nfinding 5: proven\n5 proven, 0 dropped; open: 0'
+sc_score
+sc_q --arg a "$sc_a" --arg b "$sc_b" '(.reviews | map({(.review): .}) | add) as $r
+  | $r[$a].reviewer == "plain reviewer" and $r[$b].reviewer == "Vera" and ($r[$b].findings | map(.outcome)) == ["proven","proven","proven","proven","proven"]'
+sc_t "the plain and the named reviewer; every recorded finding is proven" $?
+sc_q --arg a "$sc_a" --arg b "$sc_b" '[.reviews[] | .review as $r | .missed[] | [$r, .cause, .by, .finding]] == [[$a, "later round", $b, 1]] and .problems == []'
+sc_t "only the line the first round saw and that did not change is a miss: not the changed one, not the one outside its diff" $?
+jq -e --arg a "$sc_a" -s 'map(select(.event == "end" and .run == $a)) | .[0] | (has("reviewer") | not) and (.seen | length) == 1' "$SR/.charles/dispatches.jsonl" >/dev/null \
+  && [ "$(jq -r --arg a "$sc_a" 'select(.run == $a) | .reviewer' "$SR/.charles/records.jsonl")" = "plain reviewer" ]
+sc_t "the name is kept once, on the record" $?
+sc_review "$(sc_list "$(sc_f Required same 5)" "$(sc_f Required late 3)")"; sc_c="$sc_id"
+sc_phase $'finding 1: proven\nfinding 2: wrong\n1 proven, 1 dropped; open: 0'
+sc_score
+sc_q --arg c "$sc_c" '([.reviews[].missed[]] | length) == 1 and (.reviews[] | select(.review == $c) | .findings | map(.outcome) == ["proven","wrong"])'; sc_t "a fault proven again counts once, the round that reported it is not blamed, a finding recorded wrong is no miss" $?
+
+bash "$RS" close "$SR" done --force >/dev/null 2>&1
+sc_q '.reviews | length == 3'; sc_t "close writes the file" $?
+jq -nc '{hook_event_name:"SubagentStop",agent_type:"cstack:claude-reviewer",agent_transcript_path:"/dev/null"}' | bash "$RECEIPT" > "$SC/hook"
+[ ! -s "$SC/hook" ]; sc_t "the subagent's own stop is told nothing" $?
+bash "$RS" reopen "$SR" --run "$sc_run" >/dev/null 2>&1; sc_score
+sc_q --arg c "$sc_c" '[.reviews[] | .review as $r | .missed[] | select(.cause == "reopened") | $r] == [$c]'
+sc_t "a reopened run is a miss of the review that passed it" $?
+sc_merge="$(sc_git commit-tree -p main -m 'feat (#7)' 'feat^{tree}')"
+sc_back="$(sc_git commit-tree -p "$sc_merge" -m "Revert feat" -m "This reverts commit $sc_merge." 'main^{tree}')"
+bash "$RS" phase "$SR" ship $'pr: https://x.invalid/o/r/pull/7\nhead: h\nmerge commit: '"$sc_merge" >/dev/null 2>"$SC/err"
+sc_git update-ref refs/remotes/origin/main "$sc_merge"; sc_score
+sc_q '[.reviews[].missed[] | select(.cause == "reverted")] == []'; sc_t "a merge that stands is no miss" $?
+sc_git update-ref refs/remotes/origin/main "$sc_back"; sc_score
+sc_q --arg c "$sc_c" --arg back "$sc_merge" '[.reviews[] | .review as $r | .missed[] | select(.cause == "reverted") | [$r, .commit]] == [[$c, $back]]'
+sc_t "a reverted merge is a miss of the review that passed it" $?
+cp "$SR/.charles/records.outcomes.json" "$SC/first"
+for sc_log in records dispatches; do cp "$SR/.charles/$sc_log.jsonl" "$SC/$sc_log"; cat "$SC/$sc_log" >> "$SR/.charles/$sc_log.jsonl"; done
+sc_score; cmp -s "$SC/first" "$SR/.charles/records.outcomes.json"; sc_t "every event read twice counts once" $?
+cp "$SC/records" "$SR/.charles/records.jsonl"; cp "$SC/dispatches" "$SR/.charles/dispatches.jsonl"
+printf '{"half\n' >> "$SR/.charles/records.jsonl"
+jq -nc --arg f "$sc_run" '{kind:"review",run:"unread",flow_run_id:$f,rc:0,findings:null,ts:"2000-01-01T00:00:00Z"}, {kind:"review",run:"old",rc:0,findings:[]}, {kind:"review",run:"failed",rc:1,findings:[]}' >> "$SR/.charles/records.jsonl"
+cp "$SR/.charles/runs/$sc_run/RUN.md" "$SC/run.md"
+sed -i "s/^finding 2: wrong$/finding 2: wrong\nfinding 2: proven\nfinding 9: proven\nfinding 1: maybe/" "$SR/.charles/runs/$sc_run/RUN.md"
+sc_score
+sc_q --arg c "$sc_c" '([.reviews[].review] | index("unread") == null and index("failed") == null) and (.reviews[] | select(.review == "old") | .reviewer == null)
+  and (.reviews[] | select(.review == $c) | .findings[1].outcome == "unknown")
+  and ([.problems[] | select(test("cannot be read|both proven and wrong|names no finding"))] | length) >= 5' && grep -q '^problem: records.jsonl line' "$SC/err"
+sc_t "what cannot be read is said and not scored; an old record's reviewer stays unknown" $?
+cp "$SC/run.md" "$SR/.charles/runs/$sc_run/RUN.md"
+sc_md="$SR/.charles/runs/$sc_run/RUN.md"
+sc_missed() { sc_score && sc_q --arg k "$1" '[.reviews[].missed[] | select(.cause == $k)] | length == 0'; }
+sed -i '/^## Previous outcome (superseded by reopen/{h;s/.*reopen \(.*\))/## Previous abandoned marker (superseded by reopen \1)/;H;x}' "$sc_md"
+sc_missed reopened; sc_t "reopening an abandoned run is no miss" $?
+cp "$SC/run.md" "$sc_md"; sed -i 's/; open: 0$/; open: 1/' "$sc_md"
+sc_missed reopened && sc_missed reverted; sc_t "a run no review passed has nobody to tie a miss to" $?
+cp "$SC/run.md" "$sc_md"; cp "$SC/records" "$SR/.charles/records.jsonl"
+jq -c --arg c "$sc_c" 'select(.run != $c)' "$SC/records" > "$SR/.charles/records.jsonl"; sc_score
+sc_q --arg c "$sc_c" '[.problems[] | select(contains($c) and test("no record"))] | length == 1'; sc_t "a review whose record was lost is said" $?
+cp "$SC/records" "$SR/.charles/records.jsonl"
+rm "$SR/.charles/records.outcomes.json"; mkdir "$SR/.charles/records.outcomes.json"
+! sc_score && grep -q '^FAILED' "$SC/err" && [ "$(find "$SR/.charles" -name 'records.??????*' -type f ! -name '*.jsonl' ! -name '*.lock' | wc -l)" = 0 ]
+sc_t "a write that fails is said and leaves no half file" $?
+rmdir "$SR/.charles/records.outcomes.json"; sc_score
+python3 -I - "$REPO_ROOT/scripts/warcamp-roster.py" <<'PY'
+import runpy, sys
+m = runpy.run_path(sys.argv[1])
+seen = {"a:b c.py": ["abcd", [[1, 9]]]}
+assert m["place_of"]({"file": "a:b c.py", "line": 3}, seen) == ("a:b c.py", 3)
+assert m["place_of"]({"file": "b/a:b c.py:4-6", "line": None}, seen) == ("a:b c.py", 4)
+assert m["place_of"]({"file": "new", "line": "7-9"}, seen) == ("new", 7)
+assert m["seen_of"]('diff --git a/x b/x\nindex 11..2222 100644\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n a\n+++ b/fake\n') == {"x": ["2222", [[1, 2]]]}
+assert m["kept_seen"]({"x": ["--output=f", []], "y": ["abcd", [[1]]], "z": 1}) == {}
+PY
+sc_t "paths with a colon or a space, a diff line that looks like a header, a wrong-shaped entry" $?
+echo '!.charles/records.outcomes.json' > "$SR/.gitignore"; rm "$SR/.charles/records.outcomes.json"
+! sc_score && grep -q 'does not ignore' "$SC/err" && [ ! -e "$SR/.charles/records.outcomes.json" ]; sc_t "where git would not ignore the file, it is not written" $?
+rm "$SR/.gitignore"
 
 # --- [mission-capture: claude-lane] mission record, capture half (R1, R2, R4, R5)
 # R1: the lane headers survive a torn transcript line and a transcript that lost its

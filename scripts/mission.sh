@@ -151,5 +151,8 @@ jq --arg run "$ID" --arg flow "$flow" --arg goal "$goal" --arg state "$state" \
   | . as $o | . + {missing: [$o | to_entries[] | select(.value == null or .value == [] or (.key == "reviews" and $l.unread)) | .key]}' <<<"$LJ" > "$tmp" \
   && mv -f "$tmp" "$d/mission.json" || { rm -f "$tmp"; echo "mission.sh: cannot write $d/mission.json" >&2; exit 1; }
 
+# every review of this repo with its outcomes; run `warcamp-roster.py reviews <dir>` again to see a later revert
+! command -v timeout >/dev/null 2>&1 || timeout 8 python3 -I "$SCRIPT_DIR/warcamp-roster.py" reviews "$ROOT" >/dev/null || true
+
 miss="$(jq -r '.missing | join(" ")' "$d/mission.json")"
 if [ -z "$miss" ]; then echo "mission $ID: complete"; else echo "mission $ID: missing $miss"; fi
