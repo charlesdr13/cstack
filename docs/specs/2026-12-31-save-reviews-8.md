@@ -24,3 +24,17 @@ Aim: 100% of finished reviews and sailor turns leave one record, 0 records can e
 `bash scripts/selftest.sh`
 
 ## Sign-off
+
+Checked on 5c41e18 by a separate checker in fresh clones, unless a line names 71cbc58, the commit before the review fixes.
+
+- [x] **R1** Five real reviews and real-shaped sailor turns gave one record each with the fields filled; two reviews of one run were numbered 1 and 2 (71cbc58). One of each again on 5c41e18. 20 writers at once: 20 whole lines.
+- [x] **R2** The findings count equals the review's own list, and the text is the same by hash. A broken form is saved whole with findings null; an empty list stays an empty list (71cbc58).
+- [x] **R3** The line goes into `info/exclude` also when a tracked `.gitignore` covers the folder. After a switch to a branch without it, `git add -A` stages nothing; on 71cbc58 it staged the file.
+- [x] **R4** With an unwritable file the message is on stderr, and exit code and output equal the base (71cbc58). A refused save leaves the hook at exit 0 (5c41e18).
+- [x] **R5** All listed cases have a test, in the part `records` and the sailor-turn tests.
+- [x] **R6** None of those files changed.
+
+Whole self-test: 2506 passed, 0 failed, 174 s (base: 2487). With `omp` and `gitleaks` hidden, as on GitHub: 2473 passed, 0 failed, 170 s, two SKIP lines.
+Reviews: two. The first found the branch-switch leak, and the trial found that the new tests belonged to no part; both fixed in 5c41e18. The second found nothing that needs a fix.
+
+Left for later: 20 first writers at the same moment leave the exclude line more than once; a NUL byte in a report is dropped; a second report under the same run id is dropped without a word; a `line` given as a list removes the verdict from `dispatches.jsonl`; the round counts saved records; a killed sailor turn may carry the wrong model name. Not tried: a turn through the real sailor wrapper.
