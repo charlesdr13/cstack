@@ -823,15 +823,17 @@ target and the number reached, and how many answers the card lacks; then both gr
 jobs behind it, every job it did not count with the reason, and `keep`, `drop` or `not enough jobs yet` with the rule.
 It prints ids and counts only. What it cannot read is `unknown`, and unknown never keeps.
 
-- A captain's chat for a job is any chat, not a sailor's or a helper's, whose calls name the job exactly (id, branch,
-  worktree, run id, sailor's thread or pull request), wherever it started. A call that names no job and runs `shipyard`
+- A captain's chat for a job is one whose calls name the job exactly (id, branch, worktree, run id, sailor's thread or
+  pull request). A sailor's or helper's chat is not one, nor is a chat whose first folder is a worktree and not a repo's
+  main folder, or is gone. A call that names no job and runs `shipyard`
   is split among the open jobs that chat steers.
 - Tokens are `cache_read_input_tokens`: each model message counted once, split like its tool calls, and a message of
   words only goes where the message before it went.
 - Named right compares each step line of the mover's log with git, the run and the logs, never with chat text: same,
   different or no record. Commit, send, review, push, merge and close can be judged; any doubt is no record.
 - Only a job that ended without a merge and whose card lacked an answer failed for missing information.
-- The target is the number in the card's `target` answer; none or several is unknown.
+- The target is the one number in the card's `target` answer, the number reached the one on the report's last "reached"
+  line; none, several, or a line that says it was not reached or measured, is unknown.
 - A fault after merge is one the logs show: a revert, a reopen, a later review finding.
 
 A recruit is a lasting soldier with a person's name (folder `abel-tasman`, account `soldier-abel-tasman`;

@@ -13297,6 +13297,14 @@ inside = [(T - 5, dict(event="start", lane="implement", run="i2", soldier="rex",
 for did in ("send", "merge", "close"):
     cell("a sailor's commit in a finished turn, then %s" % did, said(d, head, did, [did], at=20, extra=inside[:]), "no record")
 cell("a sailor's commit is not the captain's", said(d, head, "commit", [], extra=inside), "no record")
+def turn_of(a, b=T + 12, **who):
+    first = (a, dict(event="start", lane="implement", run="i3", **who))
+    return [first] + ([(b, dict(event="end", lane="implement", run="i3", rc=0))] if b else [])
+cell("a sailor turn with no branch in the same folder", said(d, head, "commit", [], extra=turn_of(T + 5, soldier="rex", dir="/wt")), "no record")
+cell("a helper that started before the line", said(d, head, "commit", [], extra=turn_of(T - 5, branch="feat")), "no record")
+cell("a helper with no branch that started before the line", said(d, head, "commit", [], extra=turn_of(T - 5, dir="/wt")), "no record")
+cell("a helper that never ended", said(d, head, "commit", [], extra=turn_of(T - 5, None, branch="feat")), "no record")
+cell("a helper of another branch casts no doubt", said(d, head, "commit", [], extra=turn_of(T - 5, branch="else", dir="/wt")), "same")
 cell("the step asks for a commit first", said(d, head, "review", ["commit", "review"], made=made, command="commit everything, then review"), "no record")
 # a commit counts only up to the job's next line, and lines are read in time order
 same = dict(kind="captain", head=head, time=stamp(20))
@@ -13323,6 +13331,11 @@ ct_call a3 10:07:00 "$CTB" "shipyard next"
 ct_call a4 10:08:00 "$CTB" "git log deckhand-o5 far.py src/far"
 ct_call a5 10:09:00 "$CTM" "shipyard card o0"  # merged by now: its call is not handed to the open jobs
 ct_run; ct_one="$(grep -E '^without +proj/o5 ' <<<"$ct_out")"
+sl_git -C "$CTB" worktree add -q --detach "$CTW/by-hand"; mkdir -p "$CTW/by-hand/sub"
+for ct_w in "$CTW/by-hand" "$CTW/by-hand/sub" "$CTW/removed-since"; do
+  ct_call "w${#ct_w}" 10:10:00 "$ct_w" "git log s/deckhand-o5-o5"; tail -n 1 "$CTW/chats/p/steer.jsonl" > "$CTW/chats/p/hand${#ct_w}.jsonl"; sed -i '$d' "$CTW/chats/p/steer.jsonl"
+done
+ct_run; [ "$(grep -E '^without +proj/o5 ' <<<"$ct_out")" = "$ct_one" ]; ct_t "a chat that began in a worktree, also one since removed, is no captain's" $?
 [[ "$ct_one" == *" steps=5.5 "*" tokens=4090 "* ]]; ct_t "a chat that began in one repo: named calls and half of its shipyard call" $?
 ct_out="$(env WARCAMP_HOME="$CTW/wh" python3 -I "$REPO_ROOT/scripts/card-trial.py" --since 2027-01-10T00:00:00Z --chats "$CTW/chats" "$CTW/proj" "$CTB" 2>&1)"
 [ "$(grep -E '^without +proj/o5 ' <<<"$ct_out")" = "$ct_one" ]; ct_t "the same numbers for a job with one repo asked and with two" $?
@@ -13334,6 +13347,21 @@ import importlib.util, re, sys
 spec = importlib.util.spec_from_file_location("t", sys.argv[1]); t = importlib.util.module_from_spec(spec); spec.loader.exec_module(t)
 job = dict(words=["parser"], names=re.compile(r"(?<![\w./-])parser(?![\w/-]|\.\w)"), number="7", real="/r")
 said = lambda text, cwd="/r": t.names(dict(all=text, cwd=cwd), job)
+line = lambda s: (t.REACHED.findall(s) or [None])[-1]
+for s, want in (("Number reached: 150 files. Missing check.", "150"), ("**Number reached:** 1.8", "1.8"), ("reached 2,000 rows", "2,000"),
+                ("Number reached: not measured, the target was 200 files", None), ("Number reached: from 19 minutes to 1.8", None),
+                ("Number reached: 150, up from 90", None), ("Number reached: 200 was not reached", None),
+                ("Number reached: 200, I couldn't measure it", None), ("Number reached: p95 unchanged", None)):
+    assert t.reached_in(s) == want, (s, t.reached_in(s))
+assert t.reached_in("Number reached: 5\nNumber reached: not measured") is None and t.reached_in("no such line") is None
+assert t.one_number("p95 no slower than today") is None and t.one_number("p95 under 200ms") == "200" and t.one_number("v1.2") is None
+assert t.hit([(t.math.inf * -1, 0)], 5, 9) is False
+import tempfile, os
+f = tempfile.mkstemp()[1]
+open(f, "w").write('{"ts":"2027-01-02T00:00:00Z"}\n{"torn\n{"ts":"2027-01-01T00:00:00Z"}\n')
+rows, gaps = t.read_log(f, "ts"); os.unlink(f)
+noon = t.when("2027-01-01T12:00:00Z")
+assert t.hit(gaps, noon, noon), "a broken line between lines out of order"
 assert said("shipyard card parser") and said("is parser.") and said("--drop parser")
 assert not any(map(said, ("src/parser", "parser.py", "sql-parser", "parsers", "parser/x")))
 assert said("gh pr view 7") and said("gh pr view 7", "/r/sub")
@@ -13341,6 +13369,35 @@ assert not said("gh pr view 7", "/other") and not said("gh pr view 70") and not 
 print("ok")
 CTPY
 )"; [ "$ct_out" = ok ]; ct_t "a job is named by its exact id, or its pull request in its own repo" $?
+
+# a file that is not there is not a count of 0
+ct_new norecords; rm "$CTM/.charles/records.jsonl"; ct_run
+grep -qE '^with +proj/n2 .* faults-after-merge=unknown ' <<<"$ct_out"; ct_t "no records file: faults after merge are unknown" $?
+ct_last "and never keep" drop
+ct_new norecord; echo '{"ts":"2027-01-20T00:00:00Z","event":"start","lane":"review","run":"rv-late","flow_run_id":"run-n2","branch":"s/deckhand-n2-n2"}' >> "$CTM/.charles/dispatches.jsonl"; ct_run
+grep -qE '^with +proj/n2 .* rounds=1 .* faults-after-merge=unknown ' <<<"$ct_out"; ct_t "a later review whose findings were not kept leaves them unknown" $?
+ct_new noref; sl_git -C "$CTM" update-ref -d refs/remotes/origin/main
+for ct_n in $(seq 0 9); do printf -- '- [01:30Z] ship\n  ```\nmerge commit: %s\n  ```\n' "$(sl_git -C "$CTM" log --format=%H --grep="(#$((ct_n + 11)))" -F main)" > "$CTW/c$ct_n"; sed -i "/^## Open items/e cat '$CTW/c$ct_n'" "$CTM/.charles/runs/run-n$ct_n/RUN.md"; done; ct_run
+grep -qE '^with +proj/n2 .* minutes=90 .* faults-after-merge=unknown ' <<<"$ct_out"; ct_t "no default branch to read reverts from: unknown" $?
+
+# a short merge hash in the run's ship record is still found reverted
+ct_new short; sed -i '/"action": "pushed", "branch": "s\/deckhand-n3-n3"/d' "$CTM/.charles/dispatches.jsonl"
+ct_sha="$(sl_git -C "$CTM" log --format=%H --grep='(#14)' -F main)"
+printf -- '- [01:30Z] ship\n  ```\nmerge commit: %s\n  ```\n' "${ct_sha:0:9}" > "$CTW/c"; sed -i "/^## Open items/e cat '$CTW/c'" "$CTM/.charles/runs/run-n3/RUN.md"
+sl_git -C "$CTM" commit -q --allow-empty -m "Revert x
+
+This reverts commit $ct_sha."; sl_git -C "$CTM" update-ref refs/remotes/origin/main HEAD; ct_run
+grep -qE '^with +proj/n3 .* faults-after-merge=1 ' <<<"$ct_out"; ct_t "a revert of a merge known by its short hash" $?
+
+# a review that started and that the run never recorded
+ct_new norounds; sed -i '/review$/,+3d' "$CTM/.charles/runs/run-n3/RUN.md"; ct_run
+grep -qE '^with +proj/n3 .* rounds=unknown faults-review=unknown ' <<<"$ct_out"; ct_t "a started review with no recorded round is unknown, not 0" $?
+
+# a chat folder that cannot be read
+ct_new locked; mkdir "$CTW/chats/shut"; chmod 0 "$CTW/chats/shut"
+if [ -r "$CTW/chats/shut" ]; then echo "  SKIP  card-trial: this user can read a folder with no rights"
+else ct_run; ct_has "an unreadable chat folder is said" "unreadable spot(s) in the captain's chats"; ct_last "and nothing is kept over it" drop; fi
+chmod 700 "$CTW/chats/shut"
 
 ct_new dear read=5000; ct_run
 ct_last "more tokens with cards is drop" drop
@@ -13378,6 +13435,7 @@ ct_new torn-end; printf '{"type":"user","timestamp":"2027-02-01T00:00:00Z"}\n{"t
 ct_last "a half-written last line, after every merge, changes no job" keep
 
 ct_new nochat; rm -r "$CTW/chats"; ct_run
+ct_has "no chats: how many calls were no job's is unknown" "captain tool calls that were no job's: unknown"
 ct_has "no chats: unknown, never 0; the mover is judged from the records alone" "with    proj/n1  steps=unknown named-right=2/2 no-record=1 tokens=unknown"
 ct_row "unknown in the table" "tokens reread" "unknown \\(0 of 10 known\\)" "unknown \\(0 of 10 known\\)"
 ct_last "no chats never keeps" drop
