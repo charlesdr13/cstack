@@ -3953,6 +3953,11 @@ sc_q --arg a "$sc_a" --arg b "$sc_b" '(.reviews | map({(.review): .}) | add) as 
 sc_t "the plain and the named reviewer; every recorded finding is proven" $?
 sc_q --arg a "$sc_a" --arg b "$sc_b" '[.reviews[] | .review as $r | .missed[] | [$r, .cause, .by, .finding]] == [[$a, "later round", $b, 1]] and .problems == []'
 sc_t "only the line the first round saw and that did not change is a miss: not the changed one, not the one outside its diff" $?
+cp "$SR/.charles/records.jsonl" "$SC/whole"; cp "$SR/.charles/dispatches.jsonl" "$SC/whole.d"
+jq -c --arg a "$sc_a" 'select(.run == $a and .event == "end") | .run = "lost" | .ts = "2000-01-01T00:00:00Z"' "$SC/whole.d" >> "$SR/.charles/dispatches.jsonl"
+sc_score; sc_q '[.reviews[].missed[]] == [] and ([.problems[] | select(test("lost cannot be judged"))] | length) > 0'
+sc_t "an earlier round whose record was lost stops the blame" $?
+cp "$SC/whole" "$SR/.charles/records.jsonl"; cp "$SC/whole.d" "$SR/.charles/dispatches.jsonl"; sc_score
 jq -e --arg a "$sc_a" -s 'map(select(.event == "end" and .run == $a)) | .[0] | (has("reviewer") | not) and (.seen | length) == 1' "$SR/.charles/dispatches.jsonl" >/dev/null \
   && [ "$(jq -r --arg a "$sc_a" 'select(.run == $a) | .reviewer' "$SR/.charles/records.jsonl")" = "plain reviewer" ]
 sc_t "the name is kept once, on the record" $?
@@ -4005,7 +4010,7 @@ rm "$SR/.charles/records.outcomes.json"; mkdir "$SR/.charles/records.outcomes.js
 sc_t "a write that fails is said and leaves no half file" $?
 rmdir "$SR/.charles/records.outcomes.json"; sc_score
 python3 -I - "$REPO_ROOT/scripts/warcamp-roster.py" "$SR" <<'PY'
-import runpy, subprocess, sys
+import itertools, runpy, subprocess, sys
 m = runpy.run_path(sys.argv[1])
 seen = {"a:b c.py": ["abcd", [[1, 9]]]}
 assert m["place_of"]({"file": "a:b c.py", "line": 3}, seen) == ("a:b c.py", 3, 3)
@@ -4024,7 +4029,7 @@ def review(name, *findings, seen=(X, Y)):
 rows = [
     ("nothing said", [()], ["A"], 0),
     ("another file it saw, same line and title", [((Y, 5),)], ["A"], 0),
-    ("another file it saw, no line", [((Y, None),)], ["A"], 0),
+    ("another file it saw, no line", [((Y, None),)], [], 1),
     ("this file, other lines", [((X, "7-9"),)], ["A"], 0),
     ("this file by ./ and the root", [(("./" + X, 7), ("/w t/" + X, 8), ("b/" + X + ":9", None))], ["A"], 0),
     ("this file, the line", [((X, 5),)], [], 0),
@@ -4038,6 +4043,7 @@ rows = [
     ("the latest round that saw it", [(), ()], ["A2"], 0),
     ("a doubt in any round that saw it", [((X, None),), ()], [], 1),
     ("another round reported it, recorded wrong", [(), ((X, 5),)], [], 0),
+    ("two numbers in one line", [((X, "5, 9"),)], [], 1),
 ]
 for name, earlier, blamed, lines in rows:
     rounds = [review("A" + (str(i + 1) if i else ""), *said) for i, said in enumerate(earlier)] + [review("B", (X, 5))]
@@ -4053,7 +4059,45 @@ for name, later, blamed in (("unchanged", review("B", (X, "6-8")), ["A"]), ("one
     if name != "unchanged":
         later["seen"][X] = [new if name == "one line changed" else blob, [[1, 12]]]
     assert [run for run, _ in m["later_misses"](repo, [review("A"), later], [])] == blamed, name
-assert m["place_of"]({"file": "n", "line": "8-3"}, {}) == ("n", 8, 8)
+for line in ("8-3", "5, 9", "3\u20138", "5 ", 0, -1, 5.0, True):
+    assert m["place_of"]({"file": "n:4", "line": line}, {}) == ("n", None, None), line
+# a round that cannot be judged, or that saw part of the lines and may have reported, stops the blame
+def seen_to(name, last, *said):
+    return dict(review(name, *said), seen={X: [blob, [[1, last]]], Y: [blob, [[1, 9]]]})
+for name, rounds, later, lines in (
+        ("findings unreadable", [dict(review("A"), unread=True), review("A2")], 5, 1),
+        ("nothing kept of what it saw", [dict(review("A"), seen={}), review("A2")], 5, 1),
+        ("git has not its file", [dict(review("A"), seen={X: ["0000000", [[1, 9]]]}), review("A2")], 5, 1),
+        ("part seen, reported", [seen_to("A", 7, (X, 5)), review("A2")], "3-8", 1),
+        ("part seen, a short name", [seen_to("A", 7, ("x.sh", 1)), review("A2")], "3-8", 1),
+        ("the fault has no readable line", [review("A")], "5, 9", 1)):
+    problems = []
+    got = m["later_misses"](repo, rounds + [review("B", (X, later))], problems)
+    assert (got, len(problems)) == ([], lines), (name, got, problems)
+for said, shown in (((Y, 1), 7), ((X, 5), 2)):  # part seen, another file; none seen, anything
+    middle = seen_to("A2", shown, said)
+    middle["findings"][0]["outcome"] = "unknown"
+    assert [run for run, _ in m["later_misses"](repo, [review("A"), middle, review("B", (X, "3-8"))], [])] == ["A"], said
+# every pair of earlier rounds against one later fault, checked only for what must hold whoever is blamed
+twelve = subprocess.check_output(["git", "-C", repo, "hash-object", "-w", "--stdin"], input=b"x\n" * 12).decode().strip()
+saws = {"unreadable": [[1, 12]], "none": [[10, 12]], "part": [[1, 5]], "all": [[1, 12]]}
+says = {"nothing": [], "overlap": [(X, 5)], "elsewhere": [(X, 11)], "no line": [(X, None)], "5, 9": [(X, "5, 9")], "other file": [(Y, 5)]}
+def made(name, saw, say, outcome="unknown"):
+    v = review(name, *says[say])
+    v.update(unread=saw == "unreadable", seen={X: [twelve, saws[saw]], Y: [twelve, [[1, 12]]]})
+    for g in v["findings"]:
+        g["outcome"] = outcome
+    return v
+states, blames = list(itertools.product(saws, says)), 0
+for first, second, line in itertools.product(states, states, ("3-8", None, "5, 9")):
+    later = review("B", (X, line), seen=())
+    later["seen"] = {X: [twelve, [[1, 12]]]}
+    for run, _ in m["later_misses"](repo, [made("A", *first), made("A2", *second), later], []):
+        blames += 1
+        assert line == "3-8" and dict(A=first, A2=second)[run][0] == "all", (first, second, line, run)
+        for saw, say in (first, second):
+            assert saw != "unreadable" and not (saw in ("part", "all") and say in ("overlap", "no line", "5, 9")), (first, second, run)
+assert blames
 assert m["seen_of"]('diff --git a/x b/x\nindex 11..2222 100644\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n a\n+++ b/fake\n') == {"x": ["2222", [[1, 2]]]}
 assert m["kept_seen"]({"x": ["--output=f", []], "y": ["abcd", [[1]]], "z": 1}) == {}
 PY
@@ -4069,7 +4113,6 @@ sm_phase() { printf -- '- [10:00Z] review\n  ```\n%s proven, 0 dropped; open: %s
 sm_review() { jq -nc --arg r "$1" --arg t "2000-01-0$2T00:00:00Z" '{kind:"review",run:$r,flow_run_id:"f",rc:0,ts:$t,findings:[{severity:"Required",title:"t",file:"x",line:1}]}' >> "$SM/.charles/records.jsonl"; sm_phase "$1"; }
 sm_ship() { printf -- '- [10:00Z] ship\n  ```\nmerge commit: %s\n  ```\n' "$sm_m" >> "$SM/.charles/runs/f/RUN.md"; }
 sm_reopen() { printf '\n## Previous outcome (superseded by reopen 2000-01-0%sT00:00:00Z)\n' "$1" >> "$SM/.charles/runs/f/RUN.md"; }
-sm_byhand() { echo "{\"merge_commit\":\"$sm_m\",\"pr\":\"https://x.invalid/o/r/pull/7\"}" > "$SM/.charles/runs/f/mission.json"; }
 sm_is() { python3 -I "$REPO_ROOT/scripts/warcamp-roster.py" reviews "$SM" >"$SC/out" 2>"$SC/err" && jq -e "$@" "$SM/.charles/records.outcomes.json" >/dev/null; }
 # sm_row RULE NAME BLAMED NOBODY-LINES STEPS
 sm_row() {
@@ -4082,7 +4125,7 @@ sm_row revert 'the review before the ship, not one after it'  '[["A","reverted"]
 sm_row revert 'each merge, by its first ship record'          '[["A","reverted"],["D","reverted"]]' 0 'sm_review A 1; sm_ship; sm_merge "feat (#8)"; sm_review D 3; sm_ship; sm_review E 4; sm_ship'
 sm_row revert 'the last review is not on record'              '[]' 1 'sm_review A 1; sm_phase codex-2; sm_ship'
 sm_row revert 'the last review did not pass'                  '[]' 1 'sm_review A 1; sm_phase A 1; sm_ship'
-sm_row revert 'no ship record: a merge made another way'      '[]' 0 'sm_review A 1; sm_byhand'
+sm_row revert 'no ship record: a merge made another way'      '[]' 0 'sm_review A 1'
 # B. reopen: by time
 sm_row reopen 'the review before it'                          '[["A","reopened"]]' 0 'sm_review A 1; sm_reopen 2; sm_review D 3'
 sm_row reopen 'a later review with no record is not before it' '[["A","reopened"]]' 0 'sm_review A 1; sm_reopen 2; sm_phase 20000103-000000-5-review'

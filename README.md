@@ -572,9 +572,11 @@ faults it passed. Missed means only:
   not counted.
 - the run was reopened: the last review before the reopen.
 - a later round proved a Critical or Required finding: the latest earlier round
-  that saw every one of its lines, unchanged. Nobody is blamed when a finding of
-  such a round is on that file and overlaps those lines, or could be about the
-  fault (a file it was not shown by that name, no file, or this file with no line).
+  that saw every one of its lines, unchanged. Nobody is blamed when any earlier
+  round cannot be judged, may have reported it (it saw some of the lines and has
+  a finding on that file, on those lines if it saw them all), or saw some of the
+  lines and has a finding with no readable file or line. A line is readable as a
+  whole number or `a-b`, and a file only by the name that round was shown.
 
 A revert or reopen whose review did not pass or is not on record blames nobody.
 Where it cannot tell, it says so under `problems`, as it does for records that

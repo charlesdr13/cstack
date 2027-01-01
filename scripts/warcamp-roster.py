@@ -990,80 +990,68 @@ def place_of(finding, seen, roots=()):
     if name not in seen:
         name = re.sub(r"^(\./|b/)", "", name)
     line = finding.get("line")
-    span = re.match(r"\s*(\d+)(?:\s*-\s*(\d+))?", line) if isinstance(line, str) else None
-    first = last = line if type(line) is int else None
-    if span:
-        first, last = int(span.group(1)), int(span.group(2) or span.group(1))
-    if suffix:
-        low, high = int(suffix.group(1)), int(suffix.group(2) or suffix.group(1))
-        if first is None:
-            first, last = low, high
-        elif low <= first <= high:
-            last = max(last, high)
-    return name, first, None if first is None else max(first, last)
+    span = re.fullmatch(r"([1-9]\d{0,8})(?:-([1-9]\d{0,8}))?", str(line))  # the whole text, or it is not a line
+    spans = [(int(m.group(1)), int(m.group(2) or m.group(1))) for m in (span, suffix) if m]
+    if line is not None and not span or not spans or any(first > last for first, last in spans):
+        return name, None, None
+    return name, min(first for first, _ in spans), max(last for _, last in spans)
 
 
-def seen_before(repo, old, ranges, new, first, last):
-    """The numbers in blob `old` of lines first..last of blob `new`, [] unless `ranges` showed every one of them
-    and none changed; None: cannot tell."""
-    diff = git(repo, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U0", old, new, "--")
+def seen_of_lines(repo, old, ranges, new, first, last):
+    """The numbers in blob `old`, among those `ranges` showed, of the unchanged lines first..last of blob `new`;
+    None: cannot tell."""
+    diff = git(repo, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U0", new, old, "--")
     if diff is None or "\nBinary files " in diff:
         return None
     hunks = [(int(h.group(2) or 1), int(h.group(3)), int(h.group(4) or 1))
              for h in filter(None, map(HUNK.match, diff.split("\n")))]
-    found = []
-    for line in range(first, last + 1):  # stops at the first unseen line, however long the reported range is
-        before = line + sum(removed - added for removed, start, added in hunks if line >= start + max(added, 1))
-        changed = any(added and start <= line < start + added for _, start, added in hunks)
-        if changed or not any(a <= before <= b for a, b in ranges):
-            return []
-        found.append(before)
-    return found
+    found = set()
+    for line in (n for a, b in ranges for n in range(a, b + 1)):  # bounded by what was shown, not by what is reported
+        now = line + sum(removed - added for removed, start, added in hunks if line >= start + max(added, 1))
+        if first <= now <= last and not any(added and start <= line < start + added for _, start, added in hunks):
+            found.add(line)
+    return sorted(found)
 
 
 def later_misses(repo, rounds, problems):
     """R3c: a proven finding of a later round is a miss of the latest earlier round that saw every line of it unchanged,
-    and of nobody when any finding of such a round could be about it."""
+    and of nobody when any earlier round may have reported it or cannot be judged."""
     missed = {}
     for at, later in enumerate(rounds):
         for f in later["findings"]:
             if f["outcome"] != "proven" or f["severity"] not in SERIOUS or not at:
                 continue
             what = "%s finding %d" % (later["review"], f["n"])
-            name, line, end = place_of(f, later["seen"], later.get("roots", ()))
+            name, first, last = place_of(f, later["seen"], later.get("roots", ()))
             blob = later["seen"].get(name, [None])[0]
             if blob is None and later["commit"]:
                 blob = (git(repo, "rev-parse", "--verify", "-q", "%s:%s" % (later["commit"], name)) or "").strip()
-            if line is None or not blob:
-                problems.append("%s: cannot tell whether an earlier round missed it (no line in a known file)" % what)
+            if first is None or not blob:
+                problems.append("%s: no readable file or line, so nobody is blamed" % what)
                 continue
             passed = None
             for early in rounds[:at]:
-                if not early["seen"] or early["unread"]:
-                    problems.append("%s: cannot tell whether %s missed it (what it saw or said was not kept)"
-                                    % (what, early["review"]))
-                    continue
-                if name not in early["seen"]:
-                    continue
-                old, ranges = early["seen"][name]
-                before = seen_before(repo, old, ranges, blob, line, end)
-                if before is None:
-                    problems.append("%s: cannot tell whether %s missed it (git has not its file)" % (what, early["review"]))
-                if not before:
-                    continue
-                reported = unclear = False  # about something else only: a file it saw, and another one or other lines
-                for g in early["findings"]:
-                    other, first, last = place_of(g, early["seen"], early.get("roots", ()))
-                    if other == name and first is not None:
-                        reported = reported or any(first <= n <= last for n in before)
-                    else:
-                        unclear = unclear or other == name or other not in early["seen"]
-                if unclear and not reported:
-                    problems.append("%s: cannot tell whether %s reported it, so nobody is blamed" % (what, early["review"]))
-                if reported or unclear:
-                    passed = None
-                    break
-                passed = (early["review"], before[0])
+                old, ranges = early["seen"].get(name, (None, []))
+                lines = [] if old is None else seen_of_lines(repo, old, ranges, blob, first, last)
+                if early["unread"] or not early["seen"] or lines is None:
+                    doubt = "%s cannot be judged" % early["review"]
+                elif not lines:
+                    continue  # saw none of it: neither to blame nor to clear anyone
+                else:
+                    whole = len(lines) == last - first + 1
+                    said = [place_of(g, early["seen"], early.get("roots", ())) for g in early["findings"]]
+                    unplaced = any(other not in early["seen"] or start is None for other, start, _ in said)
+                    mine = [(start, end) for other, start, end in said if other == name]
+                    if whole and any(start is not None and any(start <= n <= end for n in lines) for start, end in mine):
+                        passed = None  # reported
+                        break
+                    if not unplaced and (whole or not mine):
+                        passed = (early["review"], lines[0]) if whole else passed
+                        continue
+                    doubt = "cannot tell whether %s reported it" % early["review"]
+                problems.append("%s: %s, so nobody is blamed" % (what, doubt))
+                passed = None
+                break
             if passed:  # two later rounds proving one line are one fault
                 missed.setdefault((passed[0], name, passed[1]),
                                   {"cause": "later round", "by": later["review"], "finding": f["n"]})
@@ -1097,6 +1085,8 @@ def score(repo):
     for run, end in ends.items():
         if "seen" in end and end.get("rc") == 0 and run not in reviews:
             problems.append("review %s: no record of it was kept, so it is not scored" % run)
+            reviews[run] = {"review": run, "flow_run_id": text(end, "flow_run_id") or None, "round": None,
+                            "ts": text(end, "ts"), "unread": True, "seen": {}, "findings": [], "missed": []}
 
     flows = {}
     for review in reviews.values():
