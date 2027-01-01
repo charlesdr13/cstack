@@ -30,6 +30,9 @@ Aim: 100% of new reviews have a reviewer name and an outcome for every Critical 
 - A finding is doubtful when its file is not exactly one that round saw, or when it is in the same file without a readable line. A line is readable only as a whole number or `a-b` with a not above b. A finding in another file that round saw is about something else, with or without a line. Doubt makes some real misses count for nobody; that is meant.
 - A file renamed between two rounds counts as not seen: nobody is blamed and it is not named.
 - A review recorded again after a reopen can be tied to that reopen.
+- What an earlier round saw is kept as the id of a git file version, not as text. When the branch is gone and git has cleaned that version up, by default after two weeks or more, a miss that was counted becomes "cannot be judged" in the next run of the count and is named under problems. Nothing reads the counts before then: the next piece, reviewer-crew-11, keeps those versions, and it is ordered before the first reader, reviewer-ranks-11.
+- A round that reported the same fault a few lines away from where it was proven is taken as having reported something else.
+- Two proven faults of one review that start on the same line count as one miss.
 - A rare case that is not listed here and blames the wrong review is fixed in a later piece: nothing reads the blame yet.
 - A run with no kept review at all is not in the file.
 - The same fault proven by two later rounds with different start lines can count twice.
