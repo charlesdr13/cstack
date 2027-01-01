@@ -1,0 +1,451 @@
+#!/usr/bin/env python3
+"""fault-cases.py --out DIR [--chats DIR] [REPO ...]   |   fault-cases.py --recheck CASE_FOLDER [--timeout S]
+
+Turns past reviewed runs into fault test cases: DIR/<repo>-<id>/<run>/case.json. A case holds the base,
+reviewed and merge commits, the plan and diff the review saw, and its findings. A finding is `unknown`
+until a record says otherwise; no old record does, only --recheck writes one. Every source is read only,
+and the output is private: a folder inside a git repo that does not ignore it is refused.
+
+--recheck runs each finding's repro (model-written shell) in throwaway checkouts of the reviewed and the
+merge commit, under bwrap: no network, the disk read-only except the checkout. Without bwrap nothing runs.
+"""
+import argparse
+import contextlib
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True  # Output goes only to --out: not even a __pycache__ beside the scripts
+_spec = importlib.util.spec_from_file_location(
+    "reflect", os.path.join(os.path.dirname(os.path.realpath(__file__)), "warcamp-reflect.py"))
+reflect = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(reflect)
+roster = reflect.roster
+git, text, maybe = roster.git, roster.text, roster.maybe
+
+KEPT = 100_000  # bytes of a repro's output that are saved
+SEVERITIES = ("Critical", "Required", "Nit")
+
+
+def die(message):
+    print("fault-cases: " + message, file=sys.stderr)
+    sys.exit(2)
+
+
+def refusal(path):
+    """Why nothing may be written into `path` (a real path), or None."""
+    top = path
+    while not os.path.isdir(top):
+        if os.path.lexists(top):
+            return "%s is not a folder" % top
+        top = os.path.dirname(top)
+    parts = top.split(os.sep)
+    marked = any(os.path.lexists(os.path.join(os.sep.join(parts[:n]) or os.sep, ".git")) for n in range(1, len(parts) + 1))
+    found = (git(top, "rev-parse", "--is-inside-git-dir", "--is-bare-repository") or "").split()
+    if not found:
+        return "git cannot read the repo around %s" % path if marked else None
+    if "true" in found:
+        return "%s is inside a git directory" % path
+    if git(top, "check-ignore", "-q", path + "/") is None or git(top, "--literal-pathspecs", "ls-files", "--", path) != "":
+        return "%s is inside a git repo that does not ignore it" % path
+    return None
+
+
+def write(root, path, data):
+    """Atomic and private. A link inside the output folder must not lead the write elsewhere."""
+    folder = os.path.dirname(path)
+    if os.path.realpath(folder) != folder or os.path.commonpath([root, folder]) != root:
+        die("%s is a link; nothing more is written" % folder)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    temp = os.path.join(folder, "." + os.path.basename(path) + ".tmp")
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(temp)  # left by a run that was killed
+    with os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temp, path)
+
+
+def dump(value):
+    return (json.dumps(value, indent=1, sort_keys=True) + "\n").encode()  # ASCII: a lone surrogate stays writable
+
+
+def load(path):
+    try:
+        value = json.loads(maybe(path) or "null")
+    except (ValueError, RecursionError):
+        return None
+    return value
+
+
+# ---- the sources -----------------------------------------------------------------------------------
+
+def valid(findings):
+    """The reviewer's findings form, as the receipt hook checks it; None when it cannot be read."""
+    if not isinstance(findings, list) or not all(
+            isinstance(f, dict) and f.get("severity") in SEVERITIES
+            and all(f.get(k) is None or isinstance(f[k], str) for k in ("title", "file", "repro"))
+            and (f.get("line") is None or type(f["line"]) in (int, float, str)) for f in findings):
+        return None
+    return findings
+
+
+def reported(final):
+    """The findings of a reviewer's report: its last ```json block, none of them cut off."""
+    closed = re.findall(r"(?:^|\n)```json[ \t]*\r?\n([\s\S]*?)\n```[ \t]*\r?(?=\n|$)", final)
+    if not closed or len(closed) != len(re.findall(r"(?:^|\n)```json[ \t]*\r?(?=\n|$)", final)):
+        return None
+    try:
+        data = json.loads(closed[-1])
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict) or data.get("verdict") not in ("SATISFIES PLAN", "GAPS FOUND", "CANNOT TELL"):
+        return None
+    return valid(data.get("findings"))
+
+
+def said(message):
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, str):
+        return content
+    return "\n".join(p["text"] for p in content if isinstance(p, dict) and p.get("type") == "text"
+                     and isinstance(p.get("text"), str)) if isinstance(content, list) else ""
+
+
+def chats(folder):
+    """review run id -> findings, from reviewer transcripts: the prompt names the run, the last text is the report."""
+    found = {}
+    for top, dirs, files in os.walk(folder):
+        dirs.sort()
+        for name in sorted(files):
+            if not name.endswith(".jsonl"):
+                continue
+            run, final = None, ""
+            try:
+                with open(os.path.join(top, name), encoding="utf-8", errors="replace") as log:
+                    for line in log:
+                        try:
+                            record = json.loads(line)
+                        except (ValueError, RecursionError):
+                            continue
+                        if not isinstance(record, dict):
+                            continue
+                        message = record.get("message")
+                        if record.get("type") == "assistant":
+                            final = said(message) or final
+                        elif run is None and isinstance(message, dict) and message.get("role") != "assistant":
+                            head = re.search(r"^charles-run: (\S+)[ \t\r]*$", said(message), re.M)
+                            run = head.group(1) if head else None
+            except OSError as e:
+                print("fault-cases: cannot read a chat log: %s" % e, file=sys.stderr)
+                continue
+            findings = reported(final) if run else None
+            if findings is not None:
+                found[run] = findings
+    return found
+
+
+def reviews_of(repo, records):
+    """review run id -> what the dispatch log and the saved reviews say about it."""
+    found = {}
+
+    def entry(r):
+        return found.setdefault(text(r, "run"), {
+            "run": text(r, "run"), "flow": "", "head": "", "dir": "", "ts": "", "spec": "", "done": False,
+            "logged": None, "saved": None})
+
+    def fill(e, r, **names):
+        for key, name in names.items():
+            e[key] = e[key] or text(r, name)
+
+    for r in records:
+        if text(r, "lane") != "review" or text(r, "event") not in ("start", "end") or not text(r, "run"):
+            continue
+        e = entry(r)
+        fill(e, r, flow="flow_run_id", head="head", dir="dir", ts="ts", spec="spec_path")
+        if r["event"] == "end" and r.get("rc") == 0:
+            e["done"] = True
+            if isinstance(r.get("review"), dict):
+                e["logged"] = valid(r["review"].get("findings"))
+    for line in maybe(os.path.join(repo, ".charles", "records.jsonl")).split("\n"):
+        try:
+            r = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(r, dict) or r.get("kind") != "review" or not text(r, "run"):
+            continue
+        e = entry(r)
+        fill(e, r, flow="flow_run_id", head="commit", ts="ts")
+        if r.get("rc") == 0:
+            e["done"] = True
+            e["saved"] = valid(r.get("findings"))
+    return found
+
+
+# ---- the cases -------------------------------------------------------------------------------------
+
+def commit(repo, sha):
+    return bool(re.fullmatch(r"[0-9a-f]{7,64}", sha)) and git(repo, "cat-file", "-e", sha + "^{commit}") is not None
+
+
+def finding(repo, review, f):
+    # findings_of makes the file relative to the review's folder; a made-up title keeps it from dropping the entry
+    where = reflect.findings_of(repo, "", {"dir": review["dir"], "review": {"findings": [{"title": "-", "file": f.get("file")}]}})
+    return {"severity": f["severity"], "title": f.get("title"), "file": where[0]["file"] or None, "line": f.get("line"),
+            "repro": f.get("repro"), "state": "unknown", "review": review["run"], "reviewed": review["head"]}
+
+
+def plan_of(repo, spec, review):
+    """The plan as it was in git at the reviewed commit; text None when it was not there."""
+    path = spec or review["spec"]
+    if not path:
+        return None
+    inside = path
+    for top in (review["dir"], repo):
+        if top and path.startswith(top.rstrip("/") + "/"):
+            inside = path[len(top.rstrip("/")) + 1:]
+            break
+    inside = os.path.normpath(inside)
+    outside = os.path.isabs(inside) or inside.split("/")[0] == ".."
+    return {"path": inside, "text": None if outside else git(repo, "show", "%s:%s" % (review["head"], inside))}
+
+
+def case_of(repo, run, records, reviews, chat):
+    """(case, None) or (None, why this run is not one)."""
+    folder = os.path.join(repo, ".charles", "runs", run)
+    md = maybe(os.path.join(folder, "RUN.md"))
+    parsed = roster.parse_run(md)
+    if not reviews:
+        return None, ("RUN.md names a review, but there is no review event or saved review" if parsed["reviews"]
+                      else "no review")
+    done = sorted((r for r in reviews if r["done"]), key=lambda r: (r["ts"], r["run"]))
+    if not done:
+        return None, "no review finished"
+    if not any(r["head"] for r in done):
+        return None, "no reviewed commit recorded"
+    usable = [r for r in done if commit(repo, r["head"])]
+    if not usable:
+        return None, "reviewed commit is not in the repo"
+    findings, unread, seen = None, [r["run"] for r in done if r not in usable], []
+    for r in usable:
+        got = next((g for g in (r["saved"], r["logged"], chat.get(r["run"])) if g is not None), None)
+        if got is None:
+            unread.append(r["run"])
+            continue
+        findings = (findings or []) + [finding(repo, r, f) for f in got]
+        seen.append((r, bool(got)))
+    first = next((r for r, some in seen if some), seen[0][0] if seen else usable[0])
+    mission = load(os.path.join(folder, "mission.json"))
+    mission = mission if isinstance(mission, dict) else {}
+    starts = sorted((text(r, "ts"), text(r, "head")) for r in records if text(r, "event") == "start"
+                    and text(r, "lane") == "implement" and text(r, "flow_run_id") == run and text(r, "head"))
+    shipped = re.search(r"^merge commit: (\S+)", parsed["ship"], re.M)
+    spec = re.search(r"^- spec: (.*)$", md, re.M)
+    return {"repo": repo, "run": run,
+            "base": text(mission, "base") or (starts[0][1] if starts else None),
+            "reviewed": first["head"],
+            "merge_commit": text(mission, "merge_commit") or (shipped.group(1) if shipped else None),
+            "plan": plan_of(repo, spec.group(1).strip() if spec else "", first),
+            "diff": reflect.diff_of(repo, {"head": first["head"]}),
+            "proof": parsed["reviews"],
+            "findings": findings, "unread_reviews": unread}, None
+
+
+def same(a):
+    return json.dumps([a.get(k) for k in ("review", "title", "repro", "reviewed", "merge_commit")])
+
+
+def apply(case, rechecked):
+    """The only record that names a finding's state is a recheck of it."""
+    real = {same(r) for r in rechecked if isinstance(r, dict) and r.get("state") == "real"} \
+        if isinstance(rechecked, list) else set()
+    for f in case["findings"] or []:
+        f["state"] = "real" if same(dict(f, merge_commit=case["merge_commit"])) in real else "unknown"
+
+
+def main_checkout(path):
+    common = git(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if common is None:
+        die("%s is not a git repo" % path)
+    common = common.rstrip("\n")
+    return os.path.realpath(os.path.dirname(common) if os.path.basename(common) == ".git" else path)
+
+
+def build(out, repos, chat_folder):
+    out = os.path.realpath(out)
+    why = refusal(out)
+    if why:
+        die(why + "; nothing was written")
+    if chat_folder and not os.path.isdir(chat_folder):
+        die("no folder at %s" % chat_folder)
+    repos = sorted({main_checkout(r) for r in repos})
+    chat = chats(chat_folder) if chat_folder else {}
+    cases = real = outside = 0
+    skipped = {}
+    for repo in repos:
+        records = roster.records_of(repo)
+        reviews = reviews_of(repo, records)
+        runs = {text(r, "flow_run_id") for r in records} | {r["flow"] for r in reviews.values()}
+        with contextlib.suppress(FileNotFoundError):
+            runs |= set(roster.folders(os.path.join(repo, ".charles", "runs")))
+        outside += sum(not r["flow"] for r in reviews.values())
+        name = "%s-%s" % (os.path.basename(repo), hashlib.sha256(os.fsencode(repo)).hexdigest()[:8])
+        # "soldier:<name>" is the log's stand-in for a sailor's turn, not a run
+        for run in sorted(r for r in runs if r and not r.startswith("soldier:")):
+            label = roster.printable("%s/%s" % (os.path.basename(repo), run), 200)
+            if run.startswith(".") or "/" in run or "\0" in run:
+                skipped.setdefault("unsafe run id", []).append(label)
+                continue
+            try:
+                case, why = case_of(repo, run, records, [r for r in reviews.values() if r["flow"] == run], chat)
+            except OSError as e:
+                case, why = None, "cannot read its files (%s)" % e.strerror
+            if why:
+                skipped.setdefault(why, []).append(label)
+                continue
+            folder = os.path.join(out, name, run)
+            apply(case, load(os.path.join(folder, "recheck.json")))
+            write(out, os.path.join(folder, "case.json"), dump(case))
+            cases += 1
+            real += any(f["state"] == "real" for f in case["findings"] or [])
+    lost = sum(map(len, skipped.values()))
+    print("cases: %d" % cases)
+    print("cases with a real finding: %d" % real)
+    print("skipped runs: %d" % lost)
+    for why in sorted(skipped):
+        print("  %s: %d" % (why, len(skipped[why])))
+        for label in skipped[why]:
+            print("    " + label)
+    print("past runs: %d" % (cases + lost))
+    if outside:
+        print("reviews outside any run (not counted): %d" % outside)
+
+
+# ---- recheck ---------------------------------------------------------------------------------------
+
+def sandbox(tmp, side, objects):
+    """No network, no other process, nothing writable but this checkout and its own /tmp."""
+    return ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--ro-bind", "/", "/", "--dev", "/dev",
+            "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run", "--ro-bind", objects, objects, "--bind", side, side,
+            "--chdir", side, "--clearenv", "--setenv", "PATH", os.environ.get("PATH", os.defpath),
+            "--setenv", "HOME", "/tmp", "--setenv", "LANG", "C.UTF-8", "--"]
+
+
+def run_repro(command, limit, log):
+    """The exit code, or None when it ran over the time limit."""
+    with open(log, "wb") as f:
+        child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT,
+                                 start_new_session=True)
+        try:
+            return child.wait(timeout=limit)
+        except subprocess.TimeoutExpired:
+            return None
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
+            child.wait()
+
+
+def tail(log):
+    with open(log, "rb") as f:
+        size = f.seek(0, os.SEEK_END)
+        f.seek(max(0, size - KEPT))
+        data = f.read()
+    return (b"[cut: the first %d bytes are not kept]\n" % (size - KEPT) if size > KEPT else b"") + data
+
+
+def check(repo, objects, f, merge, limit):
+    """(state, why, output): real only when the repro fails at the reviewed commit and passes at the merge."""
+    repro = (f.get("repro") or "").strip().strip("`").strip()
+    if not repro or re.match(r"none\b", repro, re.I):
+        return "unknown", "no repro command", b""
+    if not commit(repo, f.get("reviewed") or ""):
+        return "unknown", "reviewed commit is not in the repo", b""
+    if not commit(repo, merge or ""):
+        return "unknown", "no merge commit in the repo", b""
+    output, codes = b"", []
+    with tempfile.TemporaryDirectory(prefix="fault-cases-") as tmp:
+        tmp = os.path.realpath(tmp)
+        for label, sha in (("reviewed", f["reviewed"]), ("merge", merge)):
+            side, log = os.path.join(tmp, label), os.path.join(tmp, label + ".log")
+            # a shared clone, not `git worktree add`: neither this script nor the repro can touch the source repo
+            if (git(tmp, "clone", "-q", "--shared", "--no-checkout", repo, side) is None
+                    or git(side, "-c", "core.hooksPath=/dev/null", "checkout", "-q", "--detach", sha) is None):
+                return "unknown", "cannot check out the %s commit" % label, output
+            code = run_repro(sandbox(tmp, side, objects) + ["bash", "-c", repro], limit, log)
+            output += b"== %s %s: %s\n" % (label.encode(), sha.encode(),
+                                           b"over the time limit" if code is None else b"exit %d" % code) + tail(log) + b"\n"
+            codes.append(code)
+            # 126/127: the command could not run; below 0 or 128 and up: killed
+            if code is None or not 0 <= code < 126:
+                return "unknown", "the repro did not finish at the %s commit" % label, output
+            if label == "reviewed" and code == 0:
+                return "unknown", "no fault shows at the reviewed commit", output
+    if codes[1]:
+        return "unknown", "the fault still shows at the merge commit", output
+    return "real", "fails at the reviewed commit, passes at the merge", output
+
+
+def recheck(folder, limit):
+    folder = os.path.realpath(folder)
+    why = refusal(folder)
+    if why:
+        die(why + "; nothing was run")
+    case = load(os.path.join(folder, "case.json"))
+    if not (isinstance(case, dict) and isinstance(case.get("repo"), str) and isinstance(case.get("findings"), (list, type(None)))):
+        die("no readable case.json in %s" % folder)
+    repo, merge = case["repo"], case.get("merge_commit")
+    common = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if common is None:
+        die("%s is not a git repo" % repo)
+    objects = os.path.realpath(common.rstrip("\n"))
+    with tempfile.TemporaryDirectory(prefix="fault-cases-") as probe:
+        try:
+            works = subprocess.run(sandbox(probe, probe, objects) + ["true"], capture_output=True, timeout=60).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            works = False
+    if not works:
+        die("bwrap cannot make a sandbox without network here; nothing was run")
+    results = []
+    for n, f in enumerate(case["findings"] or [], 1):
+        state, why, output = check(repo, objects, f, merge, limit)
+        saved = "recheck-%d.txt" % n if output else None
+        if saved:
+            write(folder, os.path.join(folder, saved), output)
+        results.append(dict({k: f.get(k) for k in ("review", "title", "repro", "reviewed")},
+                            merge_commit=merge, state=state, why=why, output=saved))
+        print("finding %d: %s (%s): %s" % (n, state, why, roster.printable(f.get("title"), 200)))
+    write(folder, os.path.join(folder, "recheck.json"), dump(results))
+    apply(case, results)
+    write(folder, os.path.join(folder, "case.json"), dump(case))
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("repos", nargs="*", metavar="REPO", help="repos whose past runs are read (default: .)")
+    p.add_argument("--out", help="private folder for the cases")
+    p.add_argument("--chats", help="also read reviewer reports from Claude chat logs under this folder")
+    p.add_argument("--recheck", metavar="CASE_FOLDER", help="run the case's repros; never done unless asked")
+    p.add_argument("--timeout", type=int, default=300, help="seconds for one repro (default 300)")
+    a = p.parse_args()
+    if bool(a.out) == bool(a.recheck) or a.recheck and (a.repos or a.chats):
+        p.error("give --out DIR [REPO ...], or --recheck CASE_FOLDER alone")
+    if a.timeout < 1:
+        p.error("--timeout must be at least 1")
+    for s in (signal.SIGTERM, signal.SIGHUP):  # unwind, so the child is stopped and the checkouts removed
+        signal.signal(s, lambda number, _frame: sys.exit(128 + number))
+    if a.recheck:
+        recheck(a.recheck, a.timeout)
+    else:
+        build(a.out, a.repos or ["."], a.chats)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,27 @@
+# fault-cases-9
+
+Goal: One read-only script turns past runs into fault test cases: the code a review saw, its plan, the faults that were really there, and the fix
+Aim: every past run is either a case or listed with the reason it is not; two runs on the same data give 0 differences
+
+## Requirements
+
+- [ ] **R1** The script reads past runs (review events, RUN.md, mission.json, the saved reviews, git, and reviewer chats only with --chats) and writes one case per run with a review: repo, base commit, reviewed commit, plan text from git at that commit, merge commit, and each finding with severity, title, file, line, repro and state.
+- [ ] **R2** A finding's state is real or dropped only when a record says so. Everything else is unknown, never guessed.
+- [ ] **R3** Output goes only to the folder given with --out. A folder inside a git repo that does not ignore it is refused, and nothing is written.
+- [ ] **R4** Every source is read only. A test shows that no source file or repo changed after a run.
+- [ ] **R5** --recheck <case folder> runs a finding's repro in temporary worktrees at the reviewed and at the merge commit, with a time limit and no network. It says real only when the fault shows on the first and is gone on the second; anything else stays unknown with the output saved. It never runs unless asked, and removes its worktrees.
+- [ ] **R6** The end prints the number of cases, the cases with at least one real finding, and every skipped run by reason. Cases plus skipped runs add up to all past runs.
+- [ ] **R7** Two runs on the same data give byte-identical case files.
+
+## Accepted limits
+
+- R5: throwaway shared clones are used in place of git worktrees, so that neither git nor a repro can write into the source repo. They are removed in the same way.
+- R2: no record names a dropped finding today, so "dropped" is not written yet. The counts are never used to work out which one it was.
+- A run with several reviews is one case: its reviewed commit is that of the first review with findings, and each finding carries its own.
+- A repro that only prints a wrong result and exits 0 stays unknown.
+
+## Verification
+
+`bash scripts/selftest.sh`
+
+## Sign-off

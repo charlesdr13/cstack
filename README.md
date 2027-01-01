@@ -559,6 +559,23 @@ The pasted receipt line in a report is a courtesy: an agent can type it without
 running anything. The dispatch log is written by the wrapper itself and cannot be
 forged from inside a report, so that is what gets checked.
 
+## Fault cases
+
+`scripts/fault-cases.py --out <folder> [--chats <folder>] [repo ...]` turns past
+reviewed runs into test cases, one `case.json` per run: base, reviewed and merge
+commit, the plan and diff as the review saw them, and every finding. It reads the
+dispatch log, `RUN.md`, `mission.json`, the saved reviews and git (and reviewer
+chat logs only with `--chats`), and changes none of them. The output holds your
+code and reviews: a folder inside a git repo that does not ignore it is refused.
+It ends with the number of cases and every run that is not one, by reason.
+
+A finding's state is `unknown` unless a record says otherwise; the old records
+only count proven findings, they do not name them. `--recheck <case folder>` runs
+each finding's repro (a shell command a model wrote) in throwaway checkouts of
+the reviewed and the merge commit, under `bwrap`: no network, the disk read-only
+except the checkout. `real` means it failed at the first and passed at the
+second. Without a working `bwrap` nothing runs.
+
 ## UI polish is a router, not a flow
 
 `/cstack:ui` deliberately does **not** implement UI judgment.
