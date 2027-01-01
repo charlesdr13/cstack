@@ -837,8 +837,11 @@ It prints ids and counts only. What it cannot read is `unknown`, and unknown nev
   different or no record. Commit, send, review, push, merge and close can be judged; any doubt is no record.
 - Only a job that ended without a merge and whose card lacked an answer failed for missing information.
 - The target is the one number in the card's `target` answer, the number reached the one on the report's last "number reached"
-  line; none, several, one with a size suffix, or a line that says it was not reached or measured, is unknown.
-- A fault after merge is one the logs show: a revert, a reopen, a later review finding.
+  line, right after that label; none, several or one with a size suffix is unknown.
+- A job's merge is the first merge of any pull request of its branch. A fault after merge is one the logs show: a
+  revert, a reopen, a later review finding, another merge from the branch.
+- A skipped chat (begun in a worktree or a folder now gone) that named a job with a card leaves its steps and tokens
+  unknown. While a job with a card that started before the tenth is still open, it is too early to say.
 
 A recruit is a lasting soldier with a person's name (folder `abel-tasman`, account `soldier-abel-tasman`;
 `deckhand-<n>` when the names run out). When it returns, the piece's files are added to its `## Yours` (at

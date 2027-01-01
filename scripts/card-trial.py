@@ -13,13 +13,16 @@ captain step      one tool call of such a chat between the job's first start and
                   and runs `shipyard`, among the open jobs its chat steers. A job that did not merge is open until its
                   drop or its last run's close, else only to its last record. Unknown when a log line of its time is
                   unreadable or no chat log reaches back to its start.
+                  A job's merge is its first; a later merge of its branch counts as a fault after merge. A skipped chat
+                  that named a job with a card leaves its steps and tokens unknown.
 tokens reread     cache_read_input_tokens, each model message once, shared like its tool calls; a message of words only,
                   like the call before it.
 named right       each "step" line of mover.jsonl against git, the run and the logs: same, different or no record.
                   Same only when they prove it. Shown as same/(same + different).
-faults in review  the "N proven" of the run's recorded reviews.  after merge: reverts, reopens, later review findings.
+faults in review  the "N proven" of the run's recorded reviews.  after merge: reverts, reopens, later review findings
+                  and later merges.
 target, reached   the one number in the card's target answer, and on the report's last "reached" line; none, several,
-                  one with a size suffix, or a line that says "not", is unknown.
+                  one with a size suffix, is unknown. The report's number must come right after "number reached".
 card missing      how many answers or basic fields the job's card lacks. A job FAILED for missing information when it
                   ended without a merge and its card lacked one.
 """
@@ -52,10 +55,9 @@ MEASURES = (("steps", "captain steps"), ("right", "clerk steps named right"), ("
             ("minutes", "minutes start to merge"), ("rounds", "review rounds"), ("proven", "faults found in review"),
             ("after", "faults found after merge"))
 LACKS = re.compile(r"cannot read|could not be read|text was not kept|not recorded yet|names only|no review lists them")
-REACHED = re.compile(r"^\W*(?:the )?number (?:i |you )?reached\b(.*)$", re.I | re.M)
+REACHED = re.compile(r"^\W*(?:the )?number (?:i |you )?reached\b[ \t:*_]*(.*)$", re.I | re.M)
 NUMBER = re.compile(r"(?<![\w.,])\d+(?:[.,]\d+)*")  # a digit inside a word (p95, v1.2) is part of its name
-SCALE = re.compile(r"\s*(?:thousand|million|billion)\b", re.I)
-DENIED = re.compile(r"\bnot\b|\bnever\b|n't\b|\bunmeasured\b|\bunknown\b|\bunreached\b", re.I)
+SCALE = re.compile(r"\s*(?:thousand|million|billion)\b|\s+[a-z]\b", re.I)  # also a lone letter: "10 k"
 EVER = (-math.inf, math.inf)
 
 
@@ -81,9 +83,9 @@ def one_number(value):
 
 
 def reached_in(report):
-    """The number on the report's last "reached" line; None when that line does not plainly give one."""
+    """The number right after the label on the report's last "number reached" line; None without one there."""
     lines = REACHED.findall(report)
-    return one_number(lines[-1]) if lines and not DENIED.search(lines[-1]) else None
+    return one_number(lines[-1]) if lines and NUMBER.match(lines[-1]) else None
 
 
 def read_log(path, stamp):
@@ -219,7 +221,7 @@ def names(tool, job):
         return True
     # a bare number is another repo's pull request too, unless the call was made in this one
     return bool(job["number"] and under(tool["cwd"], job["real"])
-                and re.search(r"\bgh\s+pr\s+[a-z]+\s+%s\b" % job["number"], said))
+                and re.search(r"\bgh\s+pr\s+[a-z]+\s+(?:%s)\b" % job["number"], said))
 
 
 def open_at(job, at):
@@ -426,7 +428,6 @@ def jobs_of(main, project, broken):
     # later review findings are kept only here: no file is not "none found"
     if not os.path.exists(os.path.join(main, ".charles", "records.jsonl")):
         logs["records"] = [], [EVER]
-    pushed = hand.log_of(main)[1]
     landed, reverted = roster.merges(main)
     # with no branch to read, a merge cannot be shown not reverted
     readable = any(roster.git(main, "rev-parse", "-q", "--verify", r) for r in
@@ -447,24 +448,26 @@ def jobs_of(main, project, broken):
         if not starts:
             continue
         branches = {text(r, "branch") for _, r in starts} - {""}
-        branch = text(piece["start"] or starts[-1][1], "branch")
         lanes = [(at, r) for at, r in logs["dispatches"][0] if text(r, "branch") in branches and at >= job["start"]]
         runs = sorted({text(r, "flow_run_id") for _, r in lanes} - {""})
         runs = [r for r in runs if re.fullmatch(r"[^/\0:]+", r) and r not in (".", "..")]
         mds = [roster.maybe(os.path.join(main, ".charles", "runs", r, "RUN.md")) for r in runs]
         parsed = [roster.parse_run(md) for md in mds]
-        # the pull request that was pushed, else the merge ship.sh wrote into the run
-        commits = sorted(landed.get(pushed.get(branch), []), key=lambda c: c[1])
-        if not commits:
-            for run in parsed:
-                sha = re.search(r"^merge commit: ([0-9a-f]{7,64})\s*$", run["ship"], re.M)
+        # every pull request ever pushed from its branch, and every merge ship.sh wrote into its runs
+        links = {text(r, "pr") for _, r in lanes if r.get("action") == "pushed"} \
+            | {m for run in parsed for m in re.findall(r"^pr: (\S+)", run["ship"], re.M)}
+        links = {u for u in links if re.search(r"/pull/\d+$", u)}
+        numbers = sorted({u.rsplit("/", 1)[1] for u in links})
+        commits = dict(c for n in numbers for c in landed.get(n, []))
+        for run in parsed:
+            for sha in re.findall(r"^merge commit: ([0-9a-f]{7,64})\s*$", run["ship"], re.M):
                 # the whole hash: a revert names it in full
-                found = (sha and roster.git(main, "show", "-s", "--format=%H %ct", sha.group(1), "--") or "").split()
+                found = (roster.git(main, "show", "-s", "--format=%H %ct", sha, "--") or "").split()
                 if len(found) == 2 and found[1].isdigit():
-                    commits = [(found[0], int(found[1]))]
-        commits = [c for c in commits if c[1] >= int(job["start"])]
+                    commits[found[0]] = int(found[1])
+        commits = sorted((c for c in commits.items() if c[1] >= int(job["start"])), key=lambda c: c[1])
         if commits:
-            job["merge"] = commits[0][1]
+            job["merge"] = commits[0][1]  # the first one; what came after is a fault after merge
         else:
             job["ended"] = job["ended"] or bool(parsed) and all(run["state"] != "open" for run in parsed)
         entries = [(at, r) for at, r in logs["mover"][0] if r.get("id") == key]
@@ -482,9 +485,6 @@ def jobs_of(main, project, broken):
         job["dirs"] = {text(r, "dir") for _, r in lanes} | {text(r, "dir") for _, r in entries} \
             | {trees.get(b, "") for b in branches}
         job["dirs"] = {os.path.realpath(d) for d in job["dirs"] if d} - {job["real"]}
-        links = {text(r, "pr") for _, r in lanes if r.get("action") == "pushed"} \
-            | {m for run in parsed for m in re.findall(r"^pr: (\S+)", run["ship"], re.M)}
-        links = {u for u in links if re.search(r"/pull/\d+$", u)}
         # the sailor's name is left out: sailors are reused
         words = {text(r, "branch") for _, r in starts} | set(runs) | job["dirs"] | links \
             | {text(r, "dir") for _, r in lanes} | {text(r, "thread") for _, r in mine if r.get("event") == "seated"}
@@ -493,7 +493,7 @@ def jobs_of(main, project, broken):
         # the id is a plain word: not as a part of a path, a file or a longer name
         either.append(r"(?<![\w./-])%s(?![\w/-]|\.\w)" % re.escape(key))
         job.update(end=end, names=re.compile("|".join(either)), words=sorted(words | {key}),
-                   number=str(pushed.get(branch) or ""), steps=Fraction(0), tokens=Fraction(0), unread=False,
+                   number="|".join(numbers), steps=Fraction(0), tokens=Fraction(0), unread=False,
                    chats=set(), ref=ref, dispatches=logs["dispatches"][0], queue=mine, entries=entries)
 
         turns = {text(r, "run") for _, r in lanes} - {""}
@@ -518,7 +518,7 @@ def jobs_of(main, project, broken):
                  if r.get("event") == "start" and r.get("lane") == "review"
                  and (text(r, "branch") in branches or text(r, "flow_run_id") in runs)}
         done = {text(r, "run") for at, r in logs["dispatches"][0] if r.get("event") == "end" and r.get("rc") == 0
-                and text(r, "run") in asked and job["start"] <= at <= end}
+                and text(r, "run") in asked and at >= job["start"]}
         written = {r: len(run["reviews"]) for r, run in zip(runs, parsed)}
         told = told and all(n <= written.get(flow, 0) for flow, n in Counter(asked[r] for r in done).items())
         job["rounds"] = len(phases) if told else None
@@ -526,7 +526,7 @@ def jobs_of(main, project, broken):
         job["after"] = None
         # a review begun after the merge whose findings were never kept
         kept = {text(r, "run") for _, r in logs["records"][0] if r.get("kind") == "review"}
-        unkept = job["merge"] and any(r.get("event") == "start" and r.get("lane") == "review" and at > job["merge"]
+        unkept = job["merge"] and any(r.get("lane") == "review" and at > job["merge"]  # its start or its end
                                       and text(r, "run") not in kept and text(r, "run") in asked
                                       for at, r in logs["dispatches"][0])
         # what came after the merge can be anywhere later in the log
@@ -535,11 +535,12 @@ def jobs_of(main, project, broken):
             reopened = [when(s) for md in mds
                         for s in re.findall(r"^## Previous outcome \(superseded by reopen (\S+?)\)", md, re.M)]
             later = [f for at, r in logs["records"][0]
-                     if r.get("kind") == "review" and text(r, "flow_run_id") in runs and at > job["merge"]
+                     if r.get("kind") == "review" and at > job["merge"]
+                     and (text(r, "flow_run_id") in runs or text(r, "run") in asked)
                      for f in (r.get("findings") if isinstance(r.get("findings"), list) else [None])
                      if f is None or isinstance(f, dict) and f.get("severity") in ("Critical", "Required")]
             if None not in later and None not in reopened:
-                job["after"] = len(later) + sum(at > job["merge"] for at in reopened) \
+                job["after"] = len(later) + sum(at > job["merge"] for at in reopened) + len(commits) - 1 \
                     + any(sha in reverted for sha, _ in commits)
         # records that a hidden line would change make no comparison
         job["mover_gap"] = any(hit(logs[k][1], job["start"], math.inf) for k in ("mover", "dispatches", "queue"))
@@ -555,7 +556,8 @@ def measure(job, talk, oldest):
     gaps = [g for n, chat in enumerate(talk) if n in job["chats"] or job["real"] in chat["cwds"] or not chat["cwds"]
             for g in chat["gaps"]]
     # no chat log reaching back to the start: the old ones have been cleared away
-    seen = job["steps"] and not job["blind"] and oldest <= job["start"] and not hit(gaps, job["start"], job["end"])
+    # a skipped chat that named it holds calls that were not counted; too low only matters for a job with a card
+    seen = job["steps"] and not job["unheard"] and not job["blind"] and oldest <= job["start"] and not hit(gaps, job["start"], job["end"])
     count = compare(job) if job["entries"] and not job["mover_gap"] else None
     job["mover"] = count
     judged = count and count["same"] + count["different"]
@@ -650,8 +652,14 @@ def trial(jobs, since, queue_gap):
     first = min((j["start"] for j in old + new), default=math.inf)
     if queue_gap and hit(queue_gap, first, math.inf):
         why.append("a list has unreadable lines, so a job may not be counted or listed")
+    # slow jobs must not drop out of "the first ten" by being slow
+    open_ = [j for j in jobs if new and j["start"] is not None and since <= j["start"] < new[-1]["start"]
+             and j["merge"] is None and not j["ended"]]
     if len(old) < GROUP or len(new) < GROUP:
         return out, "not enough jobs yet", ["%d without cards and %d with, of %d each" % (len(old), len(new), GROUP)]
+    if open_:
+        return out, "not enough jobs yet", why + ["job(s) with a card started before the tenth are still open: %s"
+                                                  % " ".join("%s/%s" % (j["project"], j["id"]) for j in open_)]
     return out, "drop" if why else "keep", why
 
 
@@ -694,13 +702,14 @@ def main():
         started = [j for j in jobs if j["start"] is not None]
         messages, talk, left, oldest = chats(args.chats, set().union(*(j["dirs"] for j in jobs)) - mains, mains)
         nobody = share(messages, talk, started)
+        named = [j for j in counted if j["start"] is not None
+                 and any(open_at(j, t["at"]) and names(t, j) for calls in left for t in calls)]
         for j in counted:
             if j["start"] is not None and j["merge"] is not None:
+                j["unheard"] = j in named and j["start"] >= since
                 measure(j, talk, oldest)
         unread = sum(len(chat["gaps"]) for n, chat in enumerate(talk) if not chat["cwds"]
                      or any(j["counted"] and (j["real"] in chat["cwds"] or n in j.get("chats", ())) for j in jobs))
-        passed = sum(any(open_at(j, t["at"]) and names(t, j) for t in calls for j in started if j["counted"])
-                     for calls in left)
         jobs = counted
         nobody = "unknown" if not talk else "at least %d" % nobody if unread else nobody
         out, verdict, why = trial(jobs, since, queue_gaps)
@@ -715,7 +724,9 @@ def main():
     for problem in broken + (["%d unreadable spot(s) in the captain's chats" % unread] if unread else []):
         print(problem)
     print("captain tool calls that were no job's: %s" % nobody)
-    print("skipped chats (begun in a worktree or a folder now gone) that named a counted job: %d" % passed)
+    ids = sorted("%s/%s" % (j["project"], j["id"]) for j in named)
+    print("skipped chats (begun in a worktree or a folder now gone) that named a counted job: %d%s"
+          % (len(ids), " (%s)" % " ".join(ids) if ids else ""))
     for reason in why:
         print("not keep: " + reason)
     print("%s  [rule: %s]" % (verdict, RULE))

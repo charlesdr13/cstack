@@ -13351,12 +13351,14 @@ line = lambda s: (t.REACHED.findall(s) or [None])[-1]
 for s, want in (("Number reached: 150 files. Missing check.", "150"), ("**Number reached:** 1.8", "1.8"), ("Number reached: 2,000 rows", "2,000"),
                 ("Reached step 4 without errors", None), ("I reached 5 files", None), ("Number reached: 10k", None),
                 ("Number reached: not measured, the target was 200 files", None), ("Number reached: from 19 minutes to 1.8", None),
-                ("Number reached: 150, up from 90", None), ("Number reached: 200 was not reached", None),
-                ("Number reached: 200, I couldn't measure it", None), ("Number reached: p95 unchanged", None)):
+                ("Number reached: 150, up from 90", None), ("Number reached: p95 unchanged", None),
+                ("Number reached: none yet, the target was 200 files", None), ("Number reached: n/a (target 200)", None),
+                ("Number reached: pending, target 200", None), ("Number reached:\n150", None), ("Number reached: -5", None),
+                ("Number reached: 10 k rows", None)):
     assert t.reached_in(s) == want, (s, t.reached_in(s))
 assert t.reached_in("Number reached: 5\nNumber reached: not measured") is None and t.reached_in("no such line") is None
 assert t.one_number("p95 no slower than today") is None and t.one_number("p95 under 200 ms") == "200" and t.one_number("v1.2") is None
-for s in ("under 10k tokens", "1.5M rows", "1e6", "200ms", "10_000", "10 thousand rows", "~200", "-5", "3x faster"):
+for s in ("under 10k tokens", "1.5M rows", "1e6", "200ms", "10_000", "10 thousand rows", "~200", "-5", "3x faster", "10 k rows"):
     assert t.one_number(s) is None, s
 assert t.hit([(t.math.inf * -1, 0)], 5, 9) is False
 import tempfile, os
@@ -13466,6 +13468,44 @@ ct_has "a skipped chat that named a job is counted" "skipped chats (begun in a w
 ct_has "the mover total says how many jobs it is from" "no record, from 10 of 20 jobs"
 printf '{"torn\n' >> "$CTW/chats/p/captain.jsonl"; ct_run
 ct_has "with an unreadable chat line the count of no job's calls is a floor" "captain tool calls that were no job's: at least "
+
+# the first merge is the job's merge; whatever its branch merged or undid after it is a fault
+ct_merge() { # ct_merge TIME NUMBER: another merge on main
+  GIT_AUTHOR_DATE="$1" GIT_COMMITTER_DATE="$1" sl_git -C "$CTM" commit -q --allow-empty -m "fix (#$2)"; sl_git -C "$CTM" update-ref refs/remotes/origin/main HEAD
+}
+ct_push() { ct_ev '{"ts":"'"$1"'","event":"warcamp","action":"pushed","branch":"s/deckhand-n2-n2","pr":"https://example.invalid/pull/'"$2"'"}'; }
+ct_new second; ct_push 2027-01-10T07:00:00Z 90; ct_merge 2027-01-10T08:00:00Z 90; ct_run
+ct_proj n2 "minutes=90 " "a second pull request from the branch leaves the merge the first one"
+ct_proj n2 "faults-after-merge=1 " "and its merge is a fault after merge"
+ct_last "so nothing is kept" drop
+ct_new reopened; printf '\n## Previous outcome (superseded by reopen 2027-01-10T06:00:00Z)\n' >> "$CTM/.charles/runs/run-n2/RUN.md"
+ct_push 2027-01-10T07:00:00Z 90; ct_merge 2027-01-10T08:00:00Z 90; ct_run
+ct_proj n2 "faults-after-merge=2 " "a reopen before the second merge is still after the first"
+
+# a review under way at the merge, and a later finding that names its run but not the job's flow
+ct_new across; ct_ev '{"ts":"2027-01-10T05:00:00Z","event":"start","lane":"review","run":"rv-x","flow_run_id":"run-n2"}' \
+  '{"ts":"2027-01-10T06:00:00Z","event":"end","lane":"review","run":"rv-x","rc":1}'; ct_run
+ct_proj n2 "faults-after-merge=unknown " "a review that ran over the merge and kept no findings"
+ct_new byrun; ct_ev '{"ts":"2027-01-19T00:00:00Z","event":"start","lane":"review","run":"rv-y","branch":"s/deckhand-n2-n2","flow_run_id":"run-n2"}'
+echo '{"kind":"review","run":"rv-y","flow_run_id":"elsewhere","ts":"2027-01-20T00:00:00Z","findings":[{"severity":"Required"}]}' >> "$CTM/.charles/records.jsonl"; ct_run
+ct_proj n2 "faults-after-merge=1 " "a later finding kept under another flow id is still matched by its run"
+
+# a skipped chat that named a job with a card: its numbers cannot be whole
+ct_new hand
+ct_gone() { jq -nc --arg t "$1" --arg b "$2" '{type:"assistant",timestamp:$t,cwd:"/gone/tree",message:{id:("g"+$t),content:[{type:"tool_use",id:("u"+$t),name:"Bash",input:{command:("git log "+$b)}}],usage:{cache_read_input_tokens:5000}}}' >> "$CTW/chats/p/gone.jsonl"; }
+ct_gone 2027-01-01T00:15:00Z s/deckhand-o0-o0; ct_run
+ct_proj n0 "steps=3 " "a skipped chat about a job without a card changes no job with one"
+grep -qE '^without +proj/o0 +steps=4.5 ' <<<"$ct_out"; ct_t "and the job without a card keeps its number" $?
+ct_last "which can only make keep harder" keep
+ct_gone 2027-01-10T00:20:00Z s/deckhand-n0-n0; ct_run
+grep -qE '^with +proj/n0 +steps=unknown .* tokens=unknown ' <<<"$ct_out"; ct_t "a skipped chat about a job with a card leaves its steps and tokens unknown" $?
+ct_has "the jobs it named are said" "that named a counted job: 2 (proj/n0 proj/o0)"
+ct_last "and never keep" drop
+
+# the ten quickest to merge are not the first ten while an earlier job with a card is still open
+ct_new open-with new=11; sed -i '/"action": "pushed", "branch": "s\/deckhand-n3-n3"/d' "$CTM/.charles/dispatches.jsonl"; ct_run
+ct_has "the open job is said" "job(s) with a card started before the tenth are still open: proj/n3"
+ct_last "and it is too early to say" "not enough jobs yet"
 
 ct_new dear read=5000; ct_run
 ct_last "more tokens with cards is drop" drop
