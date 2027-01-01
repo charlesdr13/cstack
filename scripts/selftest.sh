@@ -13237,7 +13237,7 @@ def run(d, head, act, dids, at=10, made="", command="", judged=True, extra=(), m
         f.write(closed)
     line = dict(id="p", branch="feat", dir="/wt", head=head, run="r", kind="step", act=act, judged=judged,
                 command=command, time=stamp(0))
-    job = dict(main=d, ref="refs/heads/main", merge=merge, dispatches=turn + list(extra), queue=[],
+    job = dict(main=d, ref="refs/heads/main", merge=merge, merges=[merge] if merge else [], dispatches=turn + list(extra), queue=[],
                entries=[(T, line)] + [(t.when(m["time"]), m) for m in more])
     return t.compare(job)
 
@@ -13452,6 +13452,11 @@ ct_new report; ct_ev '{"ts":"2027-01-10T00:46:00Z","event":"start","lane":"imple
   '{"ts":"2027-01-10T00:47:00Z","event":"end","lane":"implement","run":"im2","rc":0}'; ct_run
 ct_proj n0 "reached=unknown " "a later turn with no kept report leaves the number unknown"
 
+ct_new report2; ct_ev '{"ts":"2027-01-10T00:46:00Z","event":"start","lane":"implement","run":"im2","branch":"s/deckhand-n0-n0","soldier":"deckhand-n0"}' \
+  '{"ts":"2027-01-10T00:47:00Z","event":"end","lane":"implement","run":"im2","rc":0}'
+echo '{"kind":"sailor","run":"im2","ts":"2027-01-10T00:47:00Z","text":"Fixed one more thing."}' >> "$CTM/.charles/records.jsonl"; ct_run
+ct_proj n0 "reached=unknown " "a later kept report without the line leaves the number unknown"
+
 # a broken line of the list or the log inside a job's time: its start, names or folder may be in it
 ct_new hidden; sed -i '/"id": "o3", "sailor"/i {"torn' "$CTW/wh/proj/queue.jsonl"; ct_run
 grep -qE '^without +proj/o3 +steps=unknown .* tokens=unknown minutes=unknown ' <<<"$ct_out"; ct_t "a broken list line before a job's start: its steps, tokens and time are unknown" $?
@@ -13478,6 +13483,10 @@ ct_new second; ct_push 2027-01-10T07:00:00Z 90; ct_merge 2027-01-10T08:00:00Z 90
 ct_proj n2 "minutes=90 " "a second pull request from the branch leaves the merge the first one"
 ct_proj n2 "faults-after-merge=1 " "and its merge is a fault after merge"
 ct_last "so nothing is kept" drop
+# and the mover is right to say merge before the second one too
+ct_new twice; ct_push 2027-01-10T07:00:00Z 90; ct_merge 2027-01-10T08:00:00Z 90; printf '\nclosed: 2027-01-10T08:05:00Z\n' >> "$CTM/.charles/runs/run-n2/RUN.md"
+echo '{"id":"n2","kind":"step","act":"merge","judged":true,"time":"2027-01-10T07:05:00Z","head":"'"$(sl_git -C "$CTM" rev-parse s/deckhand-n2-n2)"'","branch":"s/deckhand-n2-n2","dir":"'"$CTW"'/trees/deckhand-n2","run":"run-n2"}' >> "$CTS/mover.jsonl"; ct_run
+ct_proj n2 "named-right=3/3 " "every merge of the job counts as a merge done"
 ct_new reopened; printf '\n## Previous outcome (superseded by reopen 2027-01-10T06:00:00Z)\n' >> "$CTM/.charles/runs/run-n2/RUN.md"
 ct_push 2027-01-10T07:00:00Z 90; ct_merge 2027-01-10T08:00:00Z 90; ct_run
 ct_proj n2 "faults-after-merge=2 " "a reopen before the second merge is still after the first"
@@ -13578,6 +13587,29 @@ ct_new nousage; sed -i '0,/"cache_read_input_tokens": 500/s//"other": 500/' "$CT
 ct_has "a call with no token count leaves the tokens unknown, the step counted" "with    proj/n0  steps=3 named-right=2/2 no-record=1 tokens=unknown"
 ct_last "one unknown token count never keeps" drop
 
+# only the exact lines the card writer puts for a missing answer count, taken from the writer itself
+ct_out="$(python3 -I -B - "$REPO_ROOT/scripts/card-trial.py" 2>&1 <<'CTPY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("t", sys.argv[1]); t = importlib.util.module_from_spec(spec); spec.loader.exec_module(t)
+c = t.cards
+found = {"severity": "Required", "title": "t", "file": "a", "line": 1}
+written = (c.run_notes("/nowhere", "run-x")[0] + c.open_list([], 2, False) + c.open_list([{"findings": None}], 2, False)
+           + c.open_list([{"findings": None}], 0, True) + c.open_list([{"findings": []}], 2, True)[:1]
+           + c.open_list([{"findings": [found]}], 2, False)[:1] + c.open_list([{"findings": []}], 2, False)[:1])
+c.hand.records = lambda path: (_ for _ in ()).throw(OSError())
+c.roster.read = lambda path: "# Run\n- [01:00Z] review\n  open: 1\n"
+written += c.run_notes("/nowhere", "run-x")[0]
+assert len(written) == 8, written
+for line in written:
+    assert t.LACKS.fullmatch(line), line
+for line in ("Required: the importer cannot read empty files (a:1)", "cannot read empty files", "names only", "review 1: no review lists them",
+             "2 open; no review lists them in the help", "2 open of these 3 reported", "2 open; from an earlier review:"):
+    assert not t.LACKS.fullmatch(line), line
+print("ok")
+CTPY
+)"; [ "$ct_out" = ok ]; ct_t "a missing answer is only a line the card writer wrote whole" $?
+ct_new words; jq -c '.findings=["Required: the importer cannot read empty files"]' "$CTS/.cards/n4.json" > "$CTW/c" && mv "$CTW/c" "$CTS/.cards/n4.json"; ct_run
+grep -qE '^with +proj/n4 .* card-missing=0$' <<<"$ct_out"; ct_t "a finding about reading is no missing answer" $?
 ct_new lack; jq -c '.missing = ["settle_for","floor"]' "$CTS/.cards/n4.json" > "$CTW/c" && mv "$CTW/c" "$CTS/.cards/n4.json"; ct_run
 grep -qE '^with +proj/n4 .* card-missing=2$' <<<"$ct_out"; ct_t "a card that lacks answers says how many" $?
 ct_last "a merged job did not fail" keep

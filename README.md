@@ -838,7 +838,7 @@ It prints ids and counts only. What it cannot read is `unknown`, and an unknown 
 - Named right compares each step line of the mover's log with git, the run and the logs, never with chat text: same,
   different or no record. Commit, send, review, push, merge and close can be judged; any doubt is no record.
 - Only a job that ended without a merge and whose card lacked an answer failed for missing information.
-- The target is the one number in the card's `target` answer, the number reached the one on the report's last "number reached"
+- The target is the one number in the card's `target` answer, the number reached the one on the last sailor report's "number reached"
   line, right after that label; none, several or one with a size suffix is unknown.
 - A job's merge is the first merge of any pull request of its branch. A fault after merge is one the logs show: a
   revert, a reopen, a later review finding, another merge from the branch.

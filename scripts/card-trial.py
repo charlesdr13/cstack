@@ -22,8 +22,8 @@ named right       each "step" line of mover.jsonl against git, the run and the l
                   Same only when they prove it. Shown as same/(same + different).
 faults in review  the "N proven" of the run's recorded reviews.  after merge: reverts, reopens, later review findings
                   and later merges.
-target, reached   the one number in the card's target answer, and on the report's last "reached" line; none, several,
-                  one with a size suffix, is unknown. The report's number must come right after "number reached".
+target, reached   the one number in the card's target answer, and on the "number reached" line of the last sailor
+                  report, right after that label; none, several or one with a size suffix is unknown.
 card missing      how many answers or basic fields the job's card lacks. A job FAILED for missing information when it
                   ended without a merge and its card lacked one.
 """
@@ -55,7 +55,14 @@ COMMITS = ("commit", "merge commit", "sailor commit")
 MEASURES = (("steps", "captain steps"), ("right", "clerk steps named right"), ("tokens", "tokens reread"),
             ("minutes", "minutes start to merge"), ("rounds", "review rounds"), ("proven", "faults found in review"),
             ("after", "faults found after merge"))
-LACKS = re.compile(r"cannot read|could not be read|text was not kept|not recorded yet|names only|no review lists them")
+# the lines warcamp-card.py writes where an answer is missing, matched whole: a finding may use the same words
+LACKS = re.compile("|".join((
+    r"cannot read (?:RUN\.md of run .+|\.charles/records\.jsonl)",
+    r"\d+ open; their text was not kept",
+    r"(?:\d+ open; )?the reviewer's list could not be read: see \.charles/records\.jsonl",
+    r"\d+ open at the last record; the list is not recorded yet",
+    r"\d+ open; the last list names only \d+",
+    r"\d+ open; no review lists them")))
 REACHED = re.compile(r"^\W*(?:the )?number (?:i |you )?reached\b[ \t:*_]*(.*)$", re.I | re.M)
 NUMBER = re.compile(r"(?<![\w.,])\d+(?:[.,]\d+)*")  # a digit inside a word (p95, v1.2) is part of its name
 SCALE = re.compile(r"\s*(?:thousand|million|billion)\b|\s+[a-z]\b", re.I)  # also a lone letter: "10 k"
@@ -327,8 +334,7 @@ def events(job, line, later):
         closed = re.search(r"^closed: (\S+)$", md, re.M)
         if closed and when(closed.group(1)) is not None:
             found.append((when(closed.group(1)), "close", ""))
-    if job["merge"]:
-        found.append((job["merge"], "merge", ""))
+    found += [(at, "merge", "") for at in job["merges"]]
     # nothing was committed for this line after the next line of the piece was written
     tip = text(later, "head") if later else "refs/heads/" + branch
     made = commits_after(job["main"], text(line, "head"), tip, job["ref"]) if branch else None
@@ -412,7 +418,7 @@ def carded(project, piece):
         | {k for k in ("goal", "files", "prove", "stage", "next") if not card.get(k)}
     block_ = card.get("target_block")
     target = block_.get("target") if isinstance(block_, dict) else None
-    return len(lacking) + sum(bool(LACKS.search(str(v))) for v in notes), one_number(target)
+    return len(lacking) + sum(bool(LACKS.fullmatch(str(v))) for v in notes), one_number(target)
 
 
 def jobs_of(main, project, broken):
@@ -443,7 +449,7 @@ def jobs_of(main, project, broken):
         mine = [(at, r) for at, r in logs["queue"][0] if r.get("id") == key]
         starts = [(at, r) for at, r in mine if r.get("event") == "start"]
         job = {"project": project, "id": key, "piece": piece, "main": main, "real": os.path.realpath(main),
-               "start": min((at for at, _ in starts), default=None), "merge": None, "dropped": piece["dropped"],
+               "start": min((at for at, _ in starts), default=None), "merge": None, "merges": [], "dropped": piece["dropped"],
                "ended": piece["dropped"], "counted": False, "dirs": set()}
         jobs.append(job)
         if not starts:
@@ -467,6 +473,7 @@ def jobs_of(main, project, broken):
                 if len(found) == 2 and found[1].isdigit():
                     commits[found[0]] = int(found[1])
         commits = sorted((c for c in commits.items() if c[1] >= int(job["start"])), key=lambda c: c[1])
+        job["merges"] = [at for _, at in commits]
         if commits:
             job["merge"] = commits[0][1]  # the first one; what came after is a fault after merge
         # closed runs end a job only when its branch shows nothing later; in doubt it is still open
@@ -506,13 +513,12 @@ def jobs_of(main, project, broken):
 
         turns = {text(r, "run") for _, r in lanes} - {""}
         reports = [r for _, r in logs["records"][0] if r.get("kind") == "sailor" and text(r, "run") in turns]
-        said = [(text(r, "run"), text(r, "text")) for r in reports if REACHED.search(text(r, "text"))]
         lost = hit(logs["records"][1], job["start"], math.inf)
         # a later turn whose report was not kept may have said something else
         ended = [text(r, "run") for _, r in logs["dispatches"][0]
                  if r.get("event") == "end" and r.get("lane") == "implement" and text(r, "run") in turns]
         unsaved = ended and ended[-1] not in {text(r, "run") for r in reports}
-        job["reached"] = reached_in(said[-1][1]) if said and not lost and not unsaved else None
+        job["reached"] = reached_in(text(reports[-1], "text")) if reports and not lost and not unsaved else None
 
         # a run that cannot be read, or a log line that hides one, leaves its counts unknown
         whole = runs and all(mds) and not hit(logs["dispatches"][1], job["start"], end)
