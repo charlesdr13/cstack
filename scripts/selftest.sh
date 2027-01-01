@@ -3845,6 +3845,67 @@ else
 fi
 
 
+# --- [records] the private record of every finished review: .charles/records.jsonl in the run root
+RR="$BOX/records"; mkdir -p "$RR"; rr_git() { sl_git -C "$RR/repo" "$@"; }
+sl_git init -q -b main "$RR/repo"; echo a > "$RR/repo/a"; echo '*.log' > "$RR/repo/.gitignore"; rr_git add -A; rr_git commit -qm base
+rr_git worktree add -q -b side "$RR/wt é 1"; rr_head="$(rr_git rev-parse HEAD)"
+rr_f="$RR/repo/.charles/records.jsonl"; mkdir -p "$RR/repo/.charles" "$RR/wt é 1/.charles"
+rr_review() { # rr_review RUN DIR TEXT [RC] : a review start, then the hook sees its reviewer finish
+  jq -nc --arg r "$1" --arg d "$2" --arg h "$rr_head" '{ts:"t",event:"start",lane:"review",engine:"review",run:$r,dir:$d,task:"t",head:$h,flow_run_id:"flow-1"}' >> "$2/.charles/dispatches.jsonl"
+  printf '%s' "$3" | jq -Rsc --arg p "charles-run: $1"$'\n'"charles-dir: $2" '{tool_name:"Agent",tool_input:{subagent_type:"cstack:claude-reviewer",prompt:$p},tool_response:.}' \
+    | CHARLES_LANE_RC="${4:-0}" bash "$RECEIPT" 2> "$RR/err"
+}
+rr_one() { jq -e --arg r "$1" -s "map(select(.run == \$r)) | length == 1 and (.[0] | $2)" "$rr_f" >/dev/null 2>&1; }
+rr_t() { if [ "$2" -eq 0 ]; then echo "  PASS  records: $1"; pass=$((pass+1)); else echo "  FAIL  records: $1: $(cat "$RR/err" "$rr_f" 2>/dev/null | tail -c 900)"; fail=$((fail+1)); fi; }
+rr_block() { printf 'Prose é "kept"\\n\n\n```json\n%s\n```' "$1"; }
+rr_text="$(rr_block '{"verdict":"GAPS FOUND","findings":[{"severity":"Required","title":"t","file":"a","line":7,"repro":"false","extra":1}]}')"
+rr_status="$(rr_git status --porcelain -uall)"
+rr_review rv-1 "$RR/wt é 1" "$rr_text"
+[ ! -e "$RR/wt é 1/.charles/records.jsonl" ] && rr_one rv-1 '.kind == "review" and .flow_run_id == "flow-1" and .round == 1 and .commit == "'"$rr_head"'" and .lane == "review" and .engine == "claude" and .model == "opus" and .rc == 0 and (.ts | test("Z$"))
+  and .findings == [{severity:"Required",title:"t",file:"a",line:7,repro:"false"}]' && [ "$(jq -r .text "$rr_f")" = "$rr_text" ] && [ "$(stat -c %a "$rr_f")" = 600 ]
+rr_t "a review from a worktree leaves one private line in the main checkout, whole text and findings" $?
+# git status of the repo, which ignores no .charles, shows nothing of the record (dispatches.jsonl was there before)
+! rr_git status --porcelain -uall | grep -q 'records' && [ "$(rr_git status --porcelain -uall | grep -v dispatches)" = "$(grep -v dispatches <<<"$rr_status")" ] \
+  && [ "$(cat "$RR/repo/.gitignore")" = '*.log' ] && rr_git add -A -n | { ! grep -q records; }
+rr_t "git ignores the record through info/exclude, and .gitignore is untouched" $?
+rr_review rv-2 "$RR/repo" "$(rr_block '{"verdict":"SATISFIES PLAN","findings":[]}')"
+rr_one rv-2 '.round == 2 and .findings == []' && [ "$(grep -cxF '**/.charles/records.*' "$RR/repo/.git/info/exclude")" = 1 ]
+rr_t "a second review is round 2; an empty list is a real empty list; one exclude line" $?
+rr_review rv-3 "$RR/repo" "the reviewer broke off" 130
+rr_one rv-3 '.round == 3 and .rc == 130 and .findings == null and .text == "the reviewer broke off"'
+rr_t "a failed review is kept with its exit code" $?
+rr_bad="$(rr_block '{"verdict":"GAPS FOUND","findings":[')"
+rr_review rv-4 "$RR/repo" "$rr_bad"
+rr_review rv-5 "$RR/repo" "$(rr_block '{"verdict":"SATISFIES PLAN","findings":[]}')"$'\n```json\n{"verdict":"GAPS FOUND","findings":[{"severity":"Cri'
+rr_one rv-4 '.findings == null' && [ "$(jq -r 'select(.run == "rv-4").text' "$rr_f")" = "$rr_bad" ] && rr_one rv-5 '.findings == null and (.text | endswith("Cri"))'
+rr_t "a broken or cut-off findings block keeps the whole text, findings null" $?
+rr_review rv-big "$RR/repo" "$(head -c 300000 /dev/zero | tr '\0' x)"; rr_one rv-big '.text | length == 300000'
+rr_t "a report larger than one argument may be is kept whole" $?
+rr_save() { jq -nc --arg r "$1" '{kind:"review",run:$r,flow_run_id:"flow-2",text:"x",findings:null}' | bash -c '. "$1" && charles_save_record "$2"' _ "$REPO_ROOT/scripts/run-common.sh" "${2:-$RR/repo}" 2> "$RR/err"; }
+for rr_i in 1 2 3 4 5 6 7 8; do rr_save "p-$rr_i" & done; rr_save same & rr_save same & wait
+[ "$(jq -s '[.[] | select(.flow_run_id == "flow-2") | .round] | sort == [range(1; 10)]' "$rr_f")" = true ]
+rr_t "writers at once: every line whole, rounds 1 to 9, the same run once" $?
+printf '{"half' >> "$rr_f"; rr_save after-torn && [ "$(tail -n 1 "$rr_f" | jq -r .run)" = after-torn ]
+rr_t "a half-written line costs only itself" $?
+echo '!.charles/records.jsonl' >> "$RR/repo/.gitignore"; rr_n="$(wc -l < "$rr_f")"
+! rr_save unignored && grep -q 'record NOT saved' "$RR/err" && [ "$(wc -l < "$rr_f")" = "$rr_n" ]
+rr_t "where git would not ignore it, nothing is written and it is said" $?
+rr_save unignored; rr_save unignored; [ "$(grep -cxF '**/.charles/records.*' "$RR/repo/.git/info/exclude")" = 1 ]; rr_t "refused saves add no second exclude line" $?
+sl_git init -q -b main "$RR/br"; sl_git -C "$RR/br" commit -q --allow-empty -m base; sl_git -C "$RR/br" branch old
+echo '.charles/' > "$RR/br/.gitignore"; sl_git -C "$RR/br" add .gitignore; sl_git -C "$RR/br" commit -qm ignore
+rr_save on-main "$RR/br"; sl_git -C "$RR/br" checkout -q old; sl_git -C "$RR/br" add -A
+[ -s "$RR/br/.charles/records.jsonl" ] && ! sl_git -C "$RR/br" diff --cached --name-only | grep -q records
+rr_t "a record saved where .gitignore covers .charles stays out of a branch that does not" $?
+echo '*.log' > "$RR/repo/.gitignore"; mv "$rr_f" "$RR/kept"; mkdir "$rr_f"
+rr_review rv-6 "$RR/repo" "text"; rr_rc=$?
+[ "$rr_rc" -eq 0 ] && grep -q 'record NOT saved' "$RR/err" && jq -se 'any(.run == "rv-6" and .event == "end")' "$RR/repo/.charles/dispatches.jsonl" >/dev/null
+rr_t "a record that cannot be written is said, and the review's end and exit code stay" $?
+rmdir "$rr_f"
+mkdir -p "$RR/nogit"; rr_save n1 "$RR/nogit" && [ -s "$RR/nogit/.charles/records.jsonl" ]; rr_t "outside a git repo the record is kept" $?
+mkdir -p "$RR/badgit/.git"; ! rr_save n2 "$RR/badgit" && grep -q 'git cannot read' "$RR/err" && [ ! -e "$RR/badgit/.charles/records.jsonl" ]; rr_t "a repo git cannot read gets no record" $?
+rr_review rv-7 "$RR/repo" "$(rr_block '{"verdict":"GAPS FOUND","findings":[{"severity":"Nit","title":"t","line":{}}]}')"; rr_one rv-7 '.findings == null'
+rr_t "a finding whose line is no number or text leaves findings null" $?
+
 # --- [mission-capture: claude-lane] mission record, capture half (R1, R2, R4, R5)
 # R1: the lane headers survive a torn transcript line and a transcript that lost its
 # first lines (the prompt then lives only inside an api-request-blob record).
@@ -9200,6 +9261,32 @@ rm -r "$WT_/seat3.sweeping"; : | wt_talk "$S"; [ ! -e "$WT_/seat3.soldier" ] && 
 wt_git -C "$WT_/proj" worktree add -q -b seat5 "$WT_/seat5"; wt_h5="$WT_/home/.claude/projects/$(sed 's/[^a-zA-Z0-9]/-/g' <<<"$WT_/seat5")"; mkdir -p "$wt_h5"; echo mine > "$wt_h5/keep"
 wt_bad=""; (S="$WT_/seat5"; wt_no history 'is a real folder' "${wt_args[@]}"; [ -z "$wt_bad" ]) || wt_bad=history
 [ -z "$wt_bad" ] && [ ! -L "$wt_h5" ] && [ "$(cat "$wt_h5/keep")" = mine ]; wt_t "a real history folder for the worktree is refused and left alone" $?
+
+# every turn also leaves its whole report in the run root's private record
+wt_rec="$WT_/proj/.charles/records.jsonl"; wt_srec() { jq -rs "map(select(.kind == \"sailor\")) | $1" "$wt_rec" 2>/dev/null; }
+wt_send() { jq -nc --arg m "$1" '{type:"assistant",session_id:"S1",message:{role:"assistant",content:[{type:"text",text:"x"},{type:"tool_use",id:"t1",name:"mcp__t3-code__j5_send_message",input:{to:"cap-1",message:$m}}]}}'; }
+rm -f "$wt_rec" "$S/.charles/dispatches.jsonl"
+wt_send $'report é "one"\nline two' > "$WT_/ctl/big"; echo big > "$WT_/ctl/mode"
+{ wt_user r; echo @result; wt_user s; echo @result; } | wt_talk "$S"
+[ "$(wt_srec length)" = 2 ] && [ "$(wt_srec '.[0].text')" = $'report é "one"\nline two\n\ndone' ] \
+  && [ "$(wt_srec '.[0] | [.flow_run_id, .round, .lane, .engine, .model, .rc, .findings] | tojson')" = '["soldier:rex",0,"implement","claude","sonnet",0,null]' ] \
+  && [ "$(wt_srec '.[0].commit')" = "$(wt_git -C "$S" rev-parse HEAD)" ] && [ "$(wt_srec '.[0].run')" = "$(wt_log | jq -r .run | head -1)" ] \
+  && [ "$(wt_srec '.[1].text')" = "$(wt_srec '.[0].text')" ] && ! wt_git -C "$WT_/proj" status --porcelain -uall | grep -q records
+wt_t "each sailor turn leaves one record with what it sent and its result" $? "$(cat "$wt_rec" 2>/dev/null)"
+rm -f "$wt_rec" "$S/.charles/dispatches.jsonl"; wt_send 'sent before the kill' > "$WT_/ctl/big"; printf 'big' > "$WT_/ctl/mode"
+sed -i 's/    big) cat "$here\/ctl\/big" ;;/&\n    killed) cat "$here\/ctl\/big"; sleep 20 9>\&- \& wait ;;/' "$WT_/bin/claude"; echo killed > "$WT_/ctl/mode"
+{ wt_user k; echo @assistant; echo @assistant; echo @kill; } | wt_talk "$S"; rm -f "$WT_/ctl/mode"; : | wt_talk "$S"
+[ "$(wt_srec 'map([.rc, .text] | tojson) | join(" ")')" = '[125,"sent before the kill"]' ]
+wt_t "a killed session's turn is recorded by the next one, with what it had sent" $? "$(cat "$wt_rec" 2>/dev/null)"
+rm -f "$wt_rec" "$S/.charles/dispatches.jsonl"; echo 'junk.txt is in the way' > "$WT_/ctl/fail-in"
+{ wt_user d; echo @result; } | wt_talk "$S"; rm -f "$WT_/ctl/fail-in"
+[ "$(wt_srec length)" = 1 ] && [ "$(wt_srec '.[0] | .rc')" = 125 ] && [[ "$(wt_srec '.[0].text')" == *junk.txt* ]]
+wt_t "a turn that never reached claude is recorded with why" $? "$(cat "$wt_rec" 2>/dev/null)"
+rm -f "$wt_rec"; mkdir "$wt_rec"; rm -f "$S/.charles/dispatches.jsonl"
+{ wt_user u; echo @result; } | wt_talk "$S"; wt_rc=$?
+[ "$wt_rc" -eq 0 ] && [ "$(wt_ends)" = 0 ] && grep -q 'record NOT saved' "$WT_/out/err"
+wt_t "a record that cannot be written is said and changes nothing else" $?
+rmdir "$wt_rec"
 
 # --- [thread-folders: soldier-threads] soldier threads: several repos, temp folders, the real sync
 # an app project over several repos: the chat starts in a folder without .git that holds one worktree per repo

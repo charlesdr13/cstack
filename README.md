@@ -546,6 +546,15 @@ model. That log is what makes the receipt rule enforceable. `scripts/verify-rece
 reads it and exits 0 (a lane ran), 1 (nothing ran — discard the report), or 2
 (dispatches exist but all failed, e.g. `rc=143` when the harness killed one).
 
+The reports themselves are kept too. Every finished Claude review and every
+sailor turn adds one line to `.charles/records.jsonl` in the main checkout: kind,
+run, flow run, round, commit, lane, engine, model, exit code, time, the full text,
+and a review's findings (severity, title, file, line, repro). `findings: null`
+means the report's findings block could not be read, not that there were none.
+Only you can read the file, and the clone's `.git/info/exclude` keeps it out of
+commits; a record that cannot be saved is said on stderr. Codex, Grok and omp
+reviews are not kept.
+
 The pasted receipt line in a report is a courtesy: an agent can type it without
 running anything. The dispatch log is written by the wrapper itself and cannot be
 forged from inside a report, so that is what gets checked.

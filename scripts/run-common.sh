@@ -85,6 +85,48 @@ charles_append_receipt() { # charles_append_receipt DIR FILE < record
   mkdir -p "$(dirname "$main")" 2>/dev/null && charles_append_line "$main" <<<"$rec" 2>/dev/null || true
 }
 
+# Keep one finished review or sailor turn, with its whole text, in the run root's private records.jsonl.
+# On stdin: {kind,run,flow_run_id,commit,lane,engine,model,rc,text,findings}; round and ts are set here.
+# A second record of the same run is not added. 1, said on stderr, when it is not saved.
+charles_save_record() { # charles_save_record DIR < record
+  local rec root f x excl
+  rec="$(cat)"
+  _unsaved() { echo "cstack: record NOT saved for $1: $2" >&2; return 1; }
+  [ -n "$rec" ] || { _unsaved "$1" "empty record"; return 1; }
+  root="$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE; charles_run_root "$1")" && mkdir -p "$root/.charles" \
+    || { _unsaved "$1" "no run folder"; return 1; }
+  f="$root/.charles/records.jsonl"
+  # Not every repo ignores .charles: this clone's exclude does, never the repo's .gitignore.
+  local -a g=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -C "$root")
+  if [ "$("${g[@]}" rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
+    # The line goes in even where a .gitignore covers .charles today: another branch's may not.
+    excl="$("${g[@]}" rev-parse --path-format=absolute --git-path info/exclude)" && mkdir -p "${excl%/*}" \
+      && { grep -qxF '**/.charles/records.*' "$excl" 2>/dev/null || charles_append_line "$excl" <<<'**/.charles/records.*'; } \
+      || { _unsaved "$1" "cannot write this clone's info/exclude"; return 1; }
+    for x in records.jsonl records.lock; do
+      "${g[@]}" check-ignore -q ".charles/$x" \
+        || { _unsaved "$1" "git does not ignore $root/.charles/$x (tracked, or un-ignored by a .gitignore)"; return 1; }
+    done
+  elif [ -e "$root/.git" ]; then
+    _unsaved "$1" "git cannot read $root"; return 1
+  fi
+  (
+    umask 077
+    if command -v flock >/dev/null 2>&1; then flock -w 10 7 || exit 1; fi
+    : >> "$f" || exit 1
+    # seen: records of this run; done: finished reviews of its flow run
+    # only the ids go on the command line: the whole record can be larger than one argument may be
+    ids="$(jq -c '[.kind, .run, .flow_run_id]' <<<"$rec")" || exit 1
+    read -r seen done_n < <(jq -nrR --argjson i "$ids" '[inputs | fromjson? | objects]
+      | "\(map(select(.kind == $i[0] and .run == $i[1])) | length) \(map(select(.kind == "review" and .flow_run_id == $i[2])) | length)"' "$f") || exit 1
+    [ "$seen" = 0 ] || exit 0
+    line="$(jq -c --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson n "$done_n" '
+      {kind, run, flow_run_id, round: (if .flow_run_id == null then null elif .kind == "review" then $n + 1 else $n end),
+       commit, lane, engine, model, rc, ts: $ts, text, findings}' <<<"$rec")" && [ -n "$line" ] || exit 1
+    charles_append_line "$f" <<<"$line"
+  ) 7>>"$root/.charles/records.lock" || { _unsaved "$1" "cannot write $f"; return 1; }
+}
+
 # One soldier's folder: ${WARCAMP_HOME:-~/.warcamp}/<run root's basename>/<name>.
 charles_soldier_dir() { # charles_soldier_dir ROOT NAME
   printf '%s/%s/%s\n' "${WARCAMP_HOME:-$HOME/.warcamp}" "$(basename -- "$1")" "$2"

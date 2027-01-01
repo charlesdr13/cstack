@@ -37,6 +37,7 @@ out_lock = threading.Lock()
 turn = None       # the open turn's start record
 turns = 0
 session = ""
+said = []         # what the open turn sent its captain
 model = "sonnet"
 
 
@@ -104,6 +105,37 @@ def receipt(record):
     return done.returncode == 0
 
 
+def save_record(record, rc, result):
+    """The turn's whole report, kept once per run; a failure is said on stderr by charles_save_record."""
+    try:
+        with open(os.path.join(STATE, "said")) as f:
+            sent = json.load(f)  # also what a killed session sent
+    except (OSError, ValueError):
+        sent = []
+    text = "\n\n".join(t for t in [*sent, result] if t)
+    row = {"kind": "sailor", "run": record["run"], "flow_run_id": record.get("flow_run_id"),
+           "commit": record.get("head"), "lane": record["lane"], "engine": record["engine"], "model": model,
+           "rc": rc, "text": text.encode("utf-8", "replace").decode(), "findings": None}
+    subprocess.run(["bash", "-c", '. "$1" && charles_save_record "$2"', "_",
+                    os.path.join(CFG["dir"], "run-common.sh"), CFG["wt"]],
+                   input=(json.dumps(row) + "\n").encode(), stdout=subprocess.DEVNULL, cwd="/")
+
+
+def keep_said(message):
+    """The reports in an assistant message, on disk at once: the session may not live to its result."""
+    body = message.get("message")
+    content = body.get("content") if isinstance(body, dict) else None
+    sent = [b["input"]["message"] for b in content if isinstance(b, dict) and b.get("type") == "tool_use"
+            and b.get("name") == "mcp__t3-code__j5_send_message" and isinstance(b.get("input"), dict)
+            and isinstance(b["input"].get("message"), str)] if isinstance(content, list) else []
+    if sent:
+        said.extend(sent)
+        try:
+            write_file("said", json.dumps(said))
+        except OSError as e:
+            print("warcamp-filter: cannot keep the sailor's report: %s" % e, file=sys.stderr)
+
+
 def now():
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -120,6 +152,8 @@ def start_turn():
     if os.path.exists(os.path.join(STATE, "turn")):
         return False
     turns += 1
+    said.clear()
+    remove("said")
     record = {"ts": now(), "event": "start", "lane": "implement", "engine": "claude",
               "run": f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}-{turns}-implement",
               "dir": CFG["wt"], "task": "C13 thread", "soldier": CFG["name"],
@@ -134,7 +168,8 @@ def start_turn():
     return True
 
 
-def end_turn(record, rc):
+def end_turn(record, rc, result=""):
+    save_record(record, rc, result)
     if receipt({**record, "ts": now(), "event": "end", "model": model, "rc": rc}):
         remove("turn")
 
@@ -218,7 +253,7 @@ def user_line(message):
             elif reason is None:
                 write_file("unlanded", "")
             if reason is not None:
-                close(125)
+                close(125, reason)
                 send(failed_result({"duration_ms": 0, "duration_api_ms": 0, "num_turns": 0, "total_cost_usd": 0,
                                     "usage": {}, "modelUsage": {}, "permission_denials": [],
                                     "session_id": session, "uuid": str(uuid.uuid4())}, reason))
@@ -226,10 +261,10 @@ def user_line(message):
     return message
 
 
-def close(rc):
+def close(rc, result=""):
     global turn
     if turn is not None:
-        end_turn(turn, rc)
+        end_turn(turn, rc, result)
         turn = None
 
 
@@ -308,12 +343,15 @@ def pump_out(claude):
                         write_file("unlanded", "")
                     else:
                         claude.terminate()  # work nobody recorded would pass the rank check
+                keep_said(message)
         elif SOLDIER_MODE and kind == "result":
             with turn_lock:
                 reason = sync("out")
                 if reason is None:
                     remove("unlanded")
-                close(0 if reason is None else 125)
+                errors = message.get("errors")
+                result = message.get("result") or ("\n".join(map(str, errors)) if isinstance(errors, list) else "")
+                close(0 if reason is None else 125, str(result))
             if reason is not None:
                 line = failed_result(message, reason)
         send(line)

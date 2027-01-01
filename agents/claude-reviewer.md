@@ -73,8 +73,9 @@ Then, as the very last thing in the report, one fenced `json` block restating th
 verdict and every finding for a script to read (an empty list when there are none):
 
 ```json
-{"verdict":"SATISFIES PLAN|GAPS FOUND|CANNOT TELL","findings":[{"severity":"Critical|Required|Nit","title":"...","file":"...","repro":"..."}]}
+{"verdict":"SATISFIES PLAN|GAPS FOUND|CANNOT TELL","findings":[{"severity":"Critical|Required|Nit","title":"...","file":"...","line":1,"repro":"..."}]}
 ```
 
-Use one verdict and one severity per finding, exactly as spelled above; `repro` is
-the finding's `Repro:` command, or "none".
+Use one verdict and one severity per finding, exactly as spelled above; `line` is
+the line number in `file` (`null` if none), and `repro` is the finding's `Repro:`
+command, or "none".
