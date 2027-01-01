@@ -32,12 +32,12 @@ What any test asserts, the merge guard, the captain block, the question check, t
 
 ## Sign-off
 
-Code commit 71779ba, 16-core machine, three reviews, the last two without a required finding.
+Code commit 542dde2, 16-core machine, four reviews, the last three without a required finding. 542dde2 came after GitHub's first run was red on a part that only skips; since 71779ba only the judging of a SKIP line and its tests changed.
 
-- [x] **R1** Whole run with no arguments: 161 s on 71779ba with nothing else started, 2464 passed, 0 failed.
+- [x] **R1** Two whole runs with no arguments on 542dde2: 171 and 157 s, 2470 passed, 0 failed.
 - [x] **R2** `--serial` on 7572f4c: 1383 s, exit 0, 2461 passed. `--only self-test-parts` on 71779ba: five times green.
-- [x] **R3** `--serial` and side by side on 7572f4c: 2455 unique lines each, no difference once temp paths are replaced. da9e37c adds three checks, 71779ba none. `--serial` was not run again on 71779ba.
-- [x] **R4** One test for each case in `self-test-parts`. On da9e37c a part that ended early gave `RED parent-walk: no total line`, exit 1.
+- [x] **R3** `--serial` and side by side on 7572f4c: 2455 unique lines each, no difference once temp paths are replaced. Side by side, da9e37c adds three checks, 71779ba none, 542dde2 six, and none went missing. `--serial` was not run again after 7572f4c.
+- [x] **R4** One test for each case in `self-test-parts`. On 542dde2 a part that ended early after a SKIP line gave `RED parent-walk: no total line`, and one that printed nothing gave `RED parent-walk: no result`, both exit 1. With `omp` and `gitleaks` hidden, 6bf89a3 is red as on GitHub and 542dde2 is green: 2437 passed, 0 failed, both SKIP lines shown before the total.
 - [x] **R5** On da9e37c a broken check gave its FAIL line, the part's name and the ready `--only` line, exit 1. That line alone gave the same fault.
 - [x] **R6** Five runs in a row on 71779ba with a second whole run beside each: 280 to 300 s, all exit 0, 2464 passed, 0 failed. The second chain's five runs were green too.
 - [x] **R7** On da9e37c TERM gave exit 143 and INT 130, with no process or temp folder left after 10 seconds. That code did not change in 71779ba.
