@@ -205,6 +205,22 @@ def build(repo, p, fact, old, why, seen):
     return card
 
 
+def look(repo, project):
+    """(what build needs of the repo, why each queued piece waits), read once for a pass."""
+    worked, pushed = hand.log_of(repo)
+    seen = hand.worktrees(repo), roster.merges(repo)[0], pushed, worked
+    why = dict(re.findall(r"^waiting: (\S+)  (.*)$",
+                          roster.maybe(os.path.join(roster.HOME, project, "waiting")), re.M))
+    return seen, why
+
+
+def current(repo, p, fact, old, why, seen):
+    """(the card as it stands now, the fact it was made from)"""
+    if fact and fact["stage"].startswith("cannot ") and finished(old, text(p["start"], "branch")):
+        fact = None
+    return build(repo, p, fact or None, old, why, seen), fact
+
+
 def refresh(repo, project, facts, only=None):
     """Writes the cards of the project's list; returns (cards by id, damaged cards, cards not written)."""
     cards, damaged, failed = {}, [], []
@@ -212,10 +228,7 @@ def refresh(repo, project, facts, only=None):
     # one writer at a time, so a pass that read an older card cannot write it over a newer one
     with hand.locked(os.path.join(project, ".cards", ".lock")):
         # read under the lock, so a writer that waited does not write what it saw before the wait
-        worked, pushed = hand.log_of(repo)
-        seen = hand.worktrees(repo), roster.merges(repo)[0], pushed, worked
-        why = dict(re.findall(r"^waiting: (\S+)  (.*)$",
-                              roster.maybe(os.path.join(roster.HOME, project, "waiting")), re.M))
+        seen, why = look(repo, project)
         for key, p in hand.pieces(project).items():
             if only not in (None, key):
                 continue
@@ -226,9 +239,7 @@ def refresh(repo, project, facts, only=None):
                 if fact and old and str(old.get("updated")) > fact["at"]:
                     cards[key] = old
                     continue
-                if fact and fact["stage"].startswith("cannot ") and finished(old, text(p["start"], "branch")):
-                    fact = None
-                card = build(repo, p, fact or None, old, why.get(key), seen)
+                card, fact = current(repo, p, fact, old, why.get(key), seen)
                 cards[key] = card
                 same = {k: v for k, v in (old or {}).items() if k != "updated"} \
                     == {k: v for k, v in card.items() if k != "updated"}
